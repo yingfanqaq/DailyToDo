@@ -1,0 +1,14 @@
+{
+  "identifier": "default",
+  "description": "Default capability for DailyTodo",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:window:default",
+    "opener:default",
+    "global-shortcut:default",
+    "clipboard-manager:allow-write-text",
+    "clipboard-manager:allow-write-html",
+    "clipboard-manager:allow-write-image"
+  ]
+}

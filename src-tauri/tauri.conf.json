@@ -1,0 +1,44 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "DailyTodo",
+  "version": "0.1.0",
+  "identifier": "com.yingfanqaq.dailytodo",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build",
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "DailyTodo",
+        "label": "main",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 360,
+        "minHeight": 420,
+        "resizable": true,
+        "fullscreen": false
+      }
+    ],
+    "security": {
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "$APPDATA/**",
+          "$APPDATA/com.yingfanqaq.dailytodo/**",
+          "$HOME/Library/Application Support/com.yingfanqaq.dailytodo/**"
+        ]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "app",
+    "icon": [
+      "icons/icon.png"
+    ]
+  }
+}
