@@ -1,7 +1,6 @@
 import {
   type ClipboardEvent as ReactClipboardEvent,
   type MouseEvent as ReactMouseEvent,
-  type ReactNode,
   useEffect,
   useMemo,
   useRef,
@@ -11,6 +10,36 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { register, unregisterAll } from "@tauri-apps/plugin-global-shortcut";
 import { api } from "./api";
 import RichEditor from "./components/RichEditor";
+import { FieldHint, SortableListItem, Lightbox } from "./components/SharedUI";
+import { useLightbox } from "./hooks/useLightbox";
+import { useStatusToast } from "./hooks/useStatusToast";
+import { useDragSort } from "./hooks/useDragSort";
+import {
+  todayYmd,
+  formatDate,
+  formatDateTime,
+  formatPoints,
+  formatPointsDelta,
+  taskSourceText,
+  taskStatusText,
+  taskEventBadge,
+  taskEventTitle,
+  htmlToPlainText,
+  journalPreviewHtml,
+  toOptionalNumber,
+  toDecimalOrDefault,
+  sortByLayout,
+  isEditableTarget
+} from "./utils/format";
+import {
+  shortcutLabels,
+  getShortcutLabels,
+  shortcutOrder,
+  normalizeGlobalAccelerator,
+  shortcutMatches,
+  applyTheme,
+  THEME_PRESETS
+} from "./utils/shortcuts";
 import {
   applyClipboardEventPayload,
   buildImageHtml,
@@ -28,6 +57,8 @@ import {
   subscribeClipboardDebug,
   type ClipboardDebugEntry
 } from "./utils/clipboardDebug";
+import { useI18n, localeLabels, localeList } from "./i18n";
+import type { Locale } from "./i18n";
 import type {
   AppSettings,
   DailyJournalEntry,
@@ -54,7 +85,6 @@ type TaskCreateMode = "task" | "template";
 
 type SaveMode = "replace" | "merge";
 
-type SortScope = "habit" | "task" | "reward";
 type JournalSearchMode = "all" | "range" | "day";
 type ActionNoteDialogKind = "task" | "habit";
 
@@ -63,39 +93,6 @@ type ActionNoteDialogState = {
   targetId: string;
   targetLabel: string;
   note: string;
-};
-
-const THEME_PRESETS: Record<string, ThemeConfig> = {
-  fresh: {
-    presetId: "fresh",
-    primaryColor: "#1f7a7a",
-    accentColor: "#f59e0b",
-    bgTint: "#f4f7f5",
-    opacity: 0.94,
-    radiusScale: 1,
-    fontScale: 1,
-    shadowLevel: 2
-  },
-  focus: {
-    presetId: "focus",
-    primaryColor: "#0b4d7a",
-    accentColor: "#ef4444",
-    bgTint: "#f3f6fb",
-    opacity: 0.9,
-    radiusScale: 0.95,
-    fontScale: 1,
-    shadowLevel: 2
-  },
-  warm: {
-    presetId: "warm",
-    primaryColor: "#92400e",
-    accentColor: "#16a34a",
-    bgTint: "#fcf8f3",
-    opacity: 0.93,
-    radiusScale: 1.1,
-    fontScale: 1.03,
-    shadowLevel: 1
-  }
 };
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -124,255 +121,15 @@ const DEFAULT_LAYOUT: ListLayoutConfig = {
   rewardOrder: []
 };
 
-const todayYmd = () => {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-};
-
-const shortcutLabels: Record<string, string> = {
-  show_points: "显示当前积分",
-  open_habits: "打开习惯页",
-  open_tasks: "打开任务页",
-  open_rewards: "打开商城页",
-  new_task: "新建任务",
-  new_habit: "新建习惯",
-  complete_task: "完成当前任务",
-  redeem_reward: "兑换当前商品",
-  toggle_overlay: "切换悬浮窗",
-  focus_app: "聚焦应用",
-  quick_new_task: "全局快速加任务",
-  quick_checkin: "全局快速打卡",
-  quick_redeem: "全局快速兑换",
-  quick_panel: "全局快捷面板"
-};
-
-const shortcutOrder: Record<string, number> = {
-  show_points: 0,
-  open_habits: 1,
-  open_tasks: 2,
-  open_rewards: 3,
-  new_task: 4,
-  new_habit: 5,
-  complete_task: 6,
-  redeem_reward: 7,
-  toggle_overlay: 8,
-  focus_app: 9,
-  quick_new_task: 10,
-  quick_checkin: 11,
-  quick_redeem: 12,
-  quick_panel: 13
-};
-
-function normalizeGlobalAccelerator(input: string): string {
-  return input
-    .split("+")
-    .map((token) => token.trim())
-    .filter(Boolean)
-    .map((token) => {
-      const lower = token.toLowerCase();
-      if (lower === "cmd") return "Command";
-      if (lower === "ctrl") return "Control";
-      if (lower === "option") return "Alt";
-      if (lower === "esc") return "Escape";
-      return token.length === 1 ? token.toUpperCase() : token;
-    })
-    .join("+");
-}
-
-function parseShortcut(accelerator: string) {
-  const tokens = accelerator
-    .split("+")
-    .map((token) => token.trim().toLowerCase())
-    .filter(Boolean);
-
-  const expects = {
-    meta: false,
-    ctrl: false,
-    alt: false,
-    shift: false,
-    key: ""
-  };
-
-  for (const token of tokens) {
-    if (token === "cmd" || token === "meta") expects.meta = true;
-    else if (token === "ctrl" || token === "control") expects.ctrl = true;
-    else if (token === "option" || token === "alt") expects.alt = true;
-    else if (token === "shift") expects.shift = true;
-    else expects.key = token;
-  }
-
-  return expects;
-}
-
-function shortcutMatches(event: KeyboardEvent, accelerator: string): boolean {
-  const parsed = parseShortcut(accelerator);
-  const key = event.key.toLowerCase();
-
-  const normalizedKey = key === " " ? "space" : key;
-  const expectedKey = parsed.key === "return" ? "enter" : parsed.key;
-
-  if (!expectedKey) return false;
-  if (normalizedKey !== expectedKey) return false;
-
-  if (event.metaKey !== parsed.meta) return false;
-  if (event.ctrlKey !== parsed.ctrl) return false;
-  if (event.altKey !== parsed.alt) return false;
-  if (event.shiftKey !== parsed.shift) return false;
-
-  return true;
-}
-
-function applyTheme(theme: ThemeConfig) {
-  const root = document.documentElement;
-  root.style.setProperty("--primary", theme.primaryColor);
-  root.style.setProperty("--accent", theme.accentColor);
-  root.style.setProperty("--bg-tint", theme.bgTint);
-  root.style.setProperty("--app-opacity", String(theme.opacity));
-  root.style.setProperty("--radius-scale", String(theme.radiusScale));
-  root.style.setProperty("--font-scale", String(theme.fontScale));
-  root.style.setProperty("--shadow-level", String(theme.shadowLevel));
-}
-
-function formatDate(value: string) {
-  return value.replace(/T.*/, "");
-}
-
-function formatDateTime(value: string | null): string {
-  if (!value) return "-";
-  return value.replace("T", " ").replace(/([+-]\d{2}:\d{2}|Z)$/, "");
-}
-
-function formatPoints(value: number): string {
-  const rounded = Math.round(value * 100) / 100;
-  if (Object.is(rounded, -0)) return "0";
-  if (Number.isInteger(rounded)) return String(rounded);
-  return rounded.toFixed(2).replace(/\.?0+$/, "");
-}
-
-function taskSourceText(sourceType: string): string {
-  return sourceType === "template" ? "预设模板" : "临时任务";
-}
-
-function taskStatusText(status: string): string {
-  return status === "done" ? "已完成" : "已过期";
-}
-
-function taskEventBadge(sourceType: string): string {
-  return sourceType === "task_penalty" ? "PENALTY" : "PAUSE";
-}
-
-function taskEventTitle(sourceType: string): string {
-  return sourceType === "task_penalty" ? "扣分记录" : "暂停日影响记录";
-}
-
-function formatPointsDelta(value: number): string {
-  if (value > 0) return `+${formatPoints(value)}`;
-  return formatPoints(value);
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  const element = target instanceof Element ? target : null;
-  if (!element) return false;
-  if (element.closest(".ProseMirror")) return true;
-  if (element.closest("[contenteditable='true']")) return true;
-  const editableTag = element.closest("input, textarea, select");
-  return Boolean(editableTag);
-}
-
-function htmlToPlainText(html: string): string {
-  const doc = new DOMParser().parseFromString(html || "", "text/html");
-  return (doc.body.textContent || "").replace(/\s+/g, " ").trim();
-}
-
-function journalPreviewHtml(contentHtml?: string | null): string {
-  const raw = contentHtml?.trim() ?? "";
-  return raw ? raw : "<p>（空记录）</p>";
-}
-
-function sortByLayout<T extends { id: string }>(items: T[], order: string[]): T[] {
-  if (items.length <= 1) return items;
-  const rank = new Map<string, number>();
-  order.forEach((id, index) => rank.set(id, index));
-  return [...items].sort((a, b) => {
-    const ar = rank.get(a.id);
-    const br = rank.get(b.id);
-    if (ar === undefined && br === undefined) return 0;
-    if (ar === undefined) return 1;
-    if (br === undefined) return -1;
-    return ar - br;
-  });
-}
-
-function toOptionalNumber(value: string): number | null {
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  const parsed = Number(trimmed);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
-function toDecimalOrDefault(value: string, fallback = 0): number {
-  const trimmed = value.trim();
-  if (!trimmed) return fallback;
-  const parsed = Number(trimmed);
-  if (!Number.isFinite(parsed)) return fallback;
-  return Math.round(parsed * 100) / 100;
-}
-
-function FieldHint({ hint, children }: { hint: string; children: ReactNode }) {
-  return (
-    <div className="hint-field" data-hint={hint}>
-      {children}
-    </div>
-  );
-}
-
-function SortableListItem({
-  scope,
-  itemId,
-  className,
-  onClick,
-  onSortMouseDown,
-  children
-}: {
-  scope: SortScope;
-  itemId: string;
-  className?: string;
-  onClick?: () => void;
-  onSortMouseDown: (event: ReactMouseEvent<HTMLLIElement>, scope: SortScope, id: string) => void;
-  children: ReactNode;
-}) {
-  return (
-    <li
-      className={["sortable-row", className ?? ""].join(" ").trim()}
-      data-sort-scope={scope}
-      data-sort-id={itemId}
-      onClick={onClick}
-      onMouseDown={(event) => onSortMouseDown(event, scope, itemId)}
-    >
-      {children}
-    </li>
-  );
-}
-
 export default function App() {
   const contentRef = useRef<HTMLElement | null>(null);
-  const pointerSortStateRef = useRef<{
-    scope: SortScope;
-    sourceId: string;
-    active: boolean;
-    targetId: string | null;
-    position: "before" | "after";
-  } | null>(null);
-  const pointerSortCleanupRef = useRef<(() => void) | null>(null);
+
+  const { status, statusKey, error, setError, showStatus, clearError } = useStatusToast();
+  const lightbox = useLightbox();
+  const { t, locale, setLocale } = useI18n();
 
   const [activeTab, setActiveTab] = useState<TabKey>("dashboard");
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [status, setStatus] = useState<string>("");
-  const [statusKey, setStatusKey] = useState(0);
 
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [overlay, setOverlay] = useState<OverlayState>(DEFAULT_OVERLAY);
@@ -429,11 +186,12 @@ export default function App() {
   const [taskHistoryQuery, setTaskHistoryQuery] = useState("");
   const [isTaskDayPaused, setIsTaskDayPaused] = useState(false);
   const [rewardQuery, setRewardQuery] = useState("");
-  const [dropIndicator, setDropIndicator] = useState<{
-    scope: SortScope;
-    id: string;
-    position: "before" | "after";
-  } | null>(null);
+
+  const { dropIndicator, handleSortMouseDown } = useDragSort(
+    layoutConfig,
+    setLayoutConfig,
+    (msg) => setError(msg)
+  );
 
   const [shortcuts, setShortcuts] = useState<ShortcutBinding[]>([]);
   const [shortcutDrafts, setShortcutDrafts] = useState<Record<string, ShortcutBinding>>({});
@@ -698,14 +456,6 @@ export default function App() {
   }, [shortcuts]);
 
   useEffect(() => {
-    return () => {
-      pointerSortCleanupRef.current?.();
-      pointerSortCleanupRef.current = null;
-      document.body.classList.remove("sorting-active");
-    };
-  }, []);
-
-  useEffect(() => {
     setSelectedPreviewImageSrc(null);
   }, [activeTab, quickNoteInlineEditId]);
 
@@ -855,14 +605,6 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [journalToday, journalTodayDraft]);
 
-  const showStatus = (message: string) => {
-    setStatus(message);
-    setStatusKey((value) => value + 1);
-    window.setTimeout(() => {
-      setStatus((current) => (current === message ? "" : current));
-    }, 2000);
-  };
-
   const beginEditHabit = (habit: Habit) => {
     setSelectedHabitId(habit.id);
     setHabitEditId(habit.id);
@@ -885,7 +627,7 @@ export default function App() {
     });
     setHabitEditId(null);
     await loadAll({ preserveScroll: true });
-    showStatus("习惯修改已保存。");
+    showStatus(t("habit.saved"));
   };
 
   const beginEditTask = (task: DailyTask) => {
@@ -912,7 +654,7 @@ export default function App() {
     });
     setTaskEditId(null);
     await loadAll({ preserveScroll: true });
-    showStatus("任务修改已保存。");
+    showStatus(t("task.taskSaved"));
   };
 
   const beginEditTemplate = (template: TaskTemplate) => {
@@ -940,7 +682,7 @@ export default function App() {
     });
     setTemplateEditId(null);
     await loadAll({ preserveScroll: true });
-    showStatus("预设模板修改已保存。");
+    showStatus(t("task.templateSaved"));
   };
 
   const beginEditReward = (item: RewardItem) => {
@@ -968,7 +710,7 @@ export default function App() {
     });
     setRewardEditId(null);
     await loadAll({ preserveScroll: true });
-    showStatus("商品修改已保存。");
+    showStatus(t("reward.saved"));
   };
 
   const completeTaskById = async (taskId: string | null, note?: string) => {
@@ -977,7 +719,7 @@ export default function App() {
     await api.completeDailyTask(id, note?.trim() ? note.trim() : undefined);
     setSelectedTaskId(null);
     await loadAll({ preserveScroll: true });
-    showStatus("任务完成，积分已增加。");
+    showStatus(t("task.completeDone"));
   };
 
   const pauseTodayTaskFlow = async () => {
@@ -985,10 +727,10 @@ export default function App() {
       const result: PauseDayResult = await api.pauseTaskDay();
       await loadAll({ preserveScroll: true });
       if (result.alreadyPaused) {
-        showStatus(`今天(${result.pauseDate})已是暂停日。`);
+        showStatus(t("task.pauseAlready", { date: result.pauseDate }));
       } else {
         showStatus(
-          `已暂停 ${result.pauseDate}：无积分完成${result.completedWithoutPoints}项，顺延跨天${result.deferredCarryOverTasks}项。`
+          t("task.pauseResult", { date: result.pauseDate, completed: String(result.completedWithoutPoints), deferred: String(result.deferredCarryOverTasks) })
         );
       }
     } catch (err) {
@@ -1002,7 +744,7 @@ export default function App() {
     await api.checkinHabit(id, note?.trim() ? note.trim() : undefined);
     setSelectedHabitId(id);
     await loadAll({ preserveScroll: true });
-    showStatus("习惯打卡成功。");
+    showStatus(t("habit.checkinSuccess"));
   };
 
   const redeemById = async (rewardId: string | null) => {
@@ -1011,7 +753,7 @@ export default function App() {
     await api.redeemReward(id);
     setSelectedRewardId(id);
     await loadAll({ preserveScroll: true });
-    showStatus("兑换成功，已扣除积分。");
+    showStatus(t("reward.redeemed"));
   };
 
   const openTaskActionNoteDialog = (taskId: string | null) => {
@@ -1022,7 +764,7 @@ export default function App() {
     setActionNoteDialog({
       kind: "task",
       targetId: id,
-      targetLabel: task?.title ?? "任务",
+      targetLabel: task?.title ?? t("actionNote.taskLabel"),
       note: ""
     });
   };
@@ -1035,7 +777,7 @@ export default function App() {
     setActionNoteDialog({
       kind: "habit",
       targetId: id,
-      targetLabel: habit?.name ?? "习惯",
+      targetLabel: habit?.name ?? t("actionNote.habitLabel"),
       note: ""
     });
   };
@@ -1053,166 +795,6 @@ export default function App() {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
-  };
-
-  const reorderSection = async (
-    scope: SortScope,
-    sourceId: string,
-    targetId: string,
-    position: "before" | "after"
-  ) => {
-    const currentOrder =
-      scope === "habit"
-        ? orderedHabits.map((item) => item.id)
-        : scope === "task"
-          ? orderedTasks.map((item) => item.id)
-          : orderedRewards.map((item) => item.id);
-    const nextOrder = [...currentOrder];
-    const sourceIndex = nextOrder.indexOf(sourceId);
-    const targetIndex = nextOrder.indexOf(targetId);
-    if (sourceIndex < 0 || targetIndex < 0) return;
-    if (sourceId === targetId) return;
-
-    const [moved] = nextOrder.splice(sourceIndex, 1);
-    const adjustedTarget = sourceIndex < targetIndex ? targetIndex - 1 : targetIndex;
-    const insertIndex = position === "before" ? adjustedTarget : adjustedTarget + 1;
-    nextOrder.splice(insertIndex, 0, moved);
-    if (nextOrder.join("|") === currentOrder.join("|")) return;
-
-    const nextLayout: ListLayoutConfig =
-      scope === "habit"
-        ? { ...layoutConfig, habitOrder: nextOrder }
-        : scope === "task"
-          ? { ...layoutConfig, taskOrder: nextOrder }
-          : { ...layoutConfig, rewardOrder: nextOrder };
-
-    setLayoutConfig(nextLayout);
-    await api.saveListLayoutConfig(nextLayout);
-  };
-
-  const handleSortMouseDown = (
-    event: ReactMouseEvent<HTMLLIElement>,
-    scope: SortScope,
-    sourceId: string
-  ) => {
-    if (event.button !== 0) return;
-    const target = event.target as HTMLElement;
-    if (target.closest("button, input, select, textarea, a, label, [contenteditable='true'], [data-no-drag='true']")) {
-      return;
-    }
-
-    const startX = event.clientX;
-    const startY = event.clientY;
-
-    pointerSortCleanupRef.current?.();
-    pointerSortCleanupRef.current = null;
-    pointerSortStateRef.current = {
-      scope,
-      sourceId,
-      active: false,
-      targetId: null,
-      position: "before"
-    };
-
-    const onMouseMove = (moveEvent: MouseEvent) => {
-      const state = pointerSortStateRef.current;
-      if (!state) return;
-
-      const dx = Math.abs(moveEvent.clientX - startX);
-      const dy = Math.abs(moveEvent.clientY - startY);
-      if (!state.active && dx + dy < 6) return;
-
-      if (!state.active) {
-        state.active = true;
-        document.body.classList.add("sorting-active");
-      }
-
-      moveEvent.preventDefault();
-
-      const content = contentRef.current;
-      if (content) {
-        const bounds = content.getBoundingClientRect();
-        const threshold = 36;
-        if (moveEvent.clientY < bounds.top + threshold) {
-          content.scrollBy({ top: -14, behavior: "auto" });
-        } else if (moveEvent.clientY > bounds.bottom - threshold) {
-          content.scrollBy({ top: 14, behavior: "auto" });
-        }
-      }
-
-      const hit = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY) as HTMLElement | null;
-      const row = hit?.closest("li[data-sort-scope][data-sort-id]") as HTMLLIElement | null;
-      if (!row) {
-        state.targetId = null;
-        setDropIndicator(null);
-        return;
-      }
-      const targetScope = row.dataset.sortScope as SortScope | undefined;
-      const targetId = row.dataset.sortId;
-      if (!targetId || targetScope !== state.scope) {
-        state.targetId = null;
-        setDropIndicator(null);
-        return;
-      }
-
-      const rect = row.getBoundingClientRect();
-      const position: "before" | "after" =
-        moveEvent.clientY < rect.top + rect.height / 2 ? "before" : "after";
-      state.targetId = targetId;
-      state.position = position;
-      setDropIndicator({ scope: state.scope, id: targetId, position });
-    };
-
-    const finish = () => {
-      const state = pointerSortStateRef.current;
-      if (!state) return;
-
-      pointerSortCleanupRef.current?.();
-      pointerSortCleanupRef.current = null;
-      pointerSortStateRef.current = null;
-      document.body.classList.remove("sorting-active");
-      setDropIndicator(null);
-
-      if (!state.active || !state.targetId || state.targetId === state.sourceId) return;
-
-      void reorderSection(state.scope, state.sourceId, state.targetId, state.position)
-        .then(() => showStatus("排序已更新。"))
-        .catch((err) => setError(err instanceof Error ? err.message : String(err)));
-    };
-
-    const onMouseUp = () => {
-      finish();
-    };
-
-    const onWindowBlur = () => {
-      finish();
-    };
-
-    const onVisibilityChange = () => {
-      if (document.visibilityState !== "visible") {
-        finish();
-      }
-    };
-
-    const onEscape = (keyEvent: KeyboardEvent) => {
-      if (keyEvent.key === "Escape") {
-        finish();
-      }
-    };
-
-    pointerSortCleanupRef.current = () => {
-      window.removeEventListener("mousemove", onMouseMove);
-      window.removeEventListener("mouseup", onMouseUp);
-      window.removeEventListener("blur", onWindowBlur);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      window.removeEventListener("keydown", onEscape);
-    };
-
-    window.addEventListener("mousemove", onMouseMove);
-    window.addEventListener("mouseup", onMouseUp);
-    window.addEventListener("blur", onWindowBlur);
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    window.addEventListener("keydown", onEscape);
   };
 
   const beginEditQuickNote = (note: QuickNote) => {
@@ -1248,7 +830,7 @@ export default function App() {
       setQuickNoteInlineEditId(null);
       setQuickNoteInlineDraft("");
       setQuickNotes(await api.listQuickNotes(undefined, 5000));
-      showStatus("记录已新增。");
+      showStatus(t("note.created"));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -1264,7 +846,7 @@ export default function App() {
       });
       cancelQuickNoteInlineEdit();
       setQuickNotes(await api.listQuickNotes(undefined, 5000));
-      showStatus("记录已更新。");
+      showStatus(t("note.saved"));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -1277,7 +859,7 @@ export default function App() {
         cancelQuickNoteInlineEdit();
       }
       setQuickNotes(await api.listQuickNotes(undefined, 5000));
-      showStatus("记录已删除。");
+      showStatus(t("note.deleted"));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -1289,9 +871,9 @@ export default function App() {
       if (navigator?.clipboard?.writeText) {
         await navigator.clipboard.writeText(report);
       } else {
-        throw new Error("当前环境不支持 navigator.clipboard.writeText");
+        throw new Error(t("clipboard.unsupported"));
       }
-      showStatus("复制调试日志已复制。");
+      showStatus(t("settings.logCopied"));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -1299,7 +881,7 @@ export default function App() {
 
   const clearClipboardDebugReport = () => {
     clearClipboardDebugLogs();
-    showStatus("复制调试日志已清空。");
+    showStatus(t("settings.logCleared"));
   };
 
   const copyPreviewImageSource = async (source: string) => {
@@ -1313,12 +895,12 @@ export default function App() {
       logClipboardDebug("preview", "copy_image_success", {
         sourceLength: source.length
       });
-      showStatus("图片已复制。");
+      showStatus(t("image.copied"));
     } catch (err) {
       logClipboardDebug("preview", "copy_image_failed", {
         error: err instanceof Error ? err.message : String(err)
       }, "error");
-      showStatus("复制图片失败，请重试。");
+      showStatus(t("image.copyFailed"));
     }
   };
 
@@ -1439,6 +1021,19 @@ export default function App() {
     setSelectedPreviewImageSrc(src);
   };
 
+  const handlePreviewDoubleClick = (event: ReactMouseEvent<HTMLElement>) => {
+    const target = event.target as HTMLElement;
+    const image = target.closest("img");
+    if (!image) return;
+
+    const src = image.getAttribute("src")?.trim() || "";
+    if (src) {
+      event.preventDefault();
+      event.stopPropagation();
+      lightbox.open(src);
+    }
+  };
+
   const handlePreviewContextMenu = (event: ReactMouseEvent<HTMLElement>) => {
     const target = event.target as HTMLElement;
     const image = target.closest("img");
@@ -1466,7 +1061,7 @@ export default function App() {
       setJournalTodayDraft(journalTodayDraft);
       setJournalReview(await api.listDailyJournalReview());
       setJournalHistory(await api.listDailyJournalHistory(undefined, undefined, 5000));
-      showStatus("每日总结已保存。");
+      showStatus(t("journal.todaySaved"));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -1504,7 +1099,7 @@ export default function App() {
       }
 
       cancelJournalReviewEdit();
-      showStatus(`已保存 ${saved.entryDate} 的复习记录。`);
+      showStatus(t("journal.reviewSaved", { date: saved.entryDate }));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -1542,7 +1137,7 @@ export default function App() {
       }
 
       cancelJournalHistoryEdit();
-      showStatus(`已保存 ${saved.entryDate} 的历史记录。`);
+      showStatus(t("journal.historySaved", { date: saved.entryDate }));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -1564,15 +1159,15 @@ export default function App() {
         }
         setOverlay(latest);
         if (latest.enabled) {
-          showStatus("退出悬浮未生效，请重试一次。");
+          showStatus(t("overlay.exitFailed"));
         } else {
-          showStatus("已退出悬浮窗模式。");
+          showStatus(t("overlay.exited"));
         }
       } else {
         await api.enableOverlayWindow();
         const latest = await api.getOverlayState();
         setOverlay(latest);
-        showStatus("悬浮窗模式已开启。");
+        showStatus(t("overlay.entered"));
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -1584,7 +1179,7 @@ export default function App() {
       switch (actionId) {
         case "show_points":
           setShowPointsPanel(true);
-          showStatus(`当前积分: ${formatPoints(points)}`);
+          showStatus(t("points.current", { points: formatPoints(points) }));
           break;
         case "open_habits":
           setActiveTab("habits");
@@ -1722,7 +1317,7 @@ export default function App() {
         missedTaskPenaltyRate: settings.missedTaskPenaltyRate
       });
       setSettings(updated);
-      showStatus("设置已保存。");
+      showStatus(t("settings.basicSaved"));
       await loadAll({ showLoading: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -1733,7 +1328,7 @@ export default function App() {
     setSavingLaunchOnLogin(true);
     try {
       setLaunchOnLogin(await api.setLaunchOnLoginEnabled(launchOnLogin));
-      showStatus("开机启动设置已保存。");
+      showStatus(t("settings.launchSaved"));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -1745,7 +1340,7 @@ export default function App() {
     try {
       const updated = await api.saveThemeConfig(theme);
       setTheme(updated);
-      showStatus("主题已保存。");
+      showStatus(t("settings.themeSaved"));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -1755,7 +1350,7 @@ export default function App() {
     try {
       const updated = await api.resetThemeConfig();
       setTheme(updated);
-      showStatus("主题已恢复默认。");
+      showStatus(t("settings.themeReset"));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -1765,7 +1360,7 @@ export default function App() {
     try {
       const updated = await api.updateOverlayState(overlay);
       setOverlay(updated);
-      showStatus("悬浮窗参数已更新。");
+      showStatus(t("settings.overlaySaved"));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -1776,7 +1371,7 @@ export default function App() {
       await api.saveShortcutBinding(binding);
       const all = await api.listShortcutBindings();
       setShortcuts(all);
-      showStatus("快捷键已保存。");
+      showStatus(t("settings.shortcutSaved"));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -1786,7 +1381,7 @@ export default function App() {
     try {
       const all = await api.resetShortcutBindings();
       setShortcuts(all);
-      showStatus("快捷键已恢复默认。");
+      showStatus(t("settings.shortcutsReset"));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -1802,7 +1397,7 @@ export default function App() {
       anchor.download = `dailytodo-backup-${todayYmd()}.json`;
       anchor.click();
       URL.revokeObjectURL(url);
-      showStatus("数据导出成功。");
+      showStatus(t("settings.exported"));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -1814,7 +1409,7 @@ export default function App() {
       const text = await file.text();
       await api.importData(text, importMode);
       await loadAll({ showLoading: true });
-      showStatus("数据导入成功。");
+      showStatus(t("settings.imported"));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -1824,7 +1419,7 @@ export default function App() {
     return (
       <div className="loading-shell">
         <h1>DailyTodo</h1>
-        <p>正在加载你的本地数据...</p>
+        <p>{t("app.loading")}</p>
       </div>
     );
   }
@@ -1837,16 +1432,16 @@ export default function App() {
       <header className="app-header card">
         <div>
           <h1>DailyTodo</h1>
-          <p>本地离线 · 你的个人任务系统</p>
+          <p>{t("app.subtitle")}</p>
         </div>
         <button className="points-highlight" onClick={() => setShowPointsPanel(true)}>
-          <span>当前积分</span>
+          <span>{t("app.currentPoints")}</span>
           <strong>{formatPoints(points)}</strong>
-          <small>快捷键: Cmd+0</small>
+          <small>{t("app.shortcutHint")}</small>
         </button>
         <div className="header-actions">
-          <button onClick={() => void toggleOverlay()}>{overlay.enabled ? "退出悬浮" : "开启悬浮"}</button>
-          <button onClick={() => void loadAll({ showLoading: true })}>刷新</button>
+          <button onClick={() => void toggleOverlay()}>{overlay.enabled ? t("app.exitOverlay") : t("app.enterOverlay")}</button>
+          <button onClick={() => void loadAll({ showLoading: true })}>{t("app.refresh")}</button>
         </div>
       </header>
 
@@ -1858,13 +1453,13 @@ export default function App() {
               className={tab === activeTab ? "active" : ""}
               onClick={() => setActiveTab(tab)}
             >
-              {tab === "dashboard" && "仪表盘"}
-              {tab === "habits" && "习惯"}
-              {tab === "tasks" && "每日任务"}
-              {tab === "rewards" && "积分商城"}
-              {tab === "notes" && "随手记录"}
-              {tab === "journal" && "每日总结"}
-              {tab === "settings" && "设置"}
+              {tab === "dashboard" && t("tab.dashboard")}
+              {tab === "habits" && t("tab.habits")}
+              {tab === "tasks" && t("tab.tasks")}
+              {tab === "rewards" && t("tab.rewards")}
+              {tab === "notes" && t("tab.notes")}
+              {tab === "journal" && t("tab.journal")}
+              {tab === "settings" && t("tab.settings")}
             </button>
           ))}
         </aside>
@@ -1879,23 +1474,23 @@ export default function App() {
             <div className="tab-grid">
               <div className="metric-card">
                 <strong>{dashboard.pendingTasks}</strong>
-                <span>待完成任务</span>
+                <span>{t("dash.pendingTasks")}</span>
               </div>
               <div className="metric-card">
                 <strong>{dashboard.carryOverTasks}</strong>
-                <span>跨天保留任务</span>
+                <span>{t("dash.carryOverTasks")}</span>
               </div>
               <div className="metric-card">
                 <strong>{dashboard.completedToday}</strong>
-                <span>今日完成</span>
+                <span>{t("dash.completedToday")}</span>
               </div>
               <div className="metric-card">
                 <strong>{dashboard.habitCount}</strong>
-                <span>习惯数量</span>
+                <span>{t("dash.habitCount")}</span>
               </div>
 
               <div className="panel card-inner">
-                <h3>今日任务速览</h3>
+                <h3>{t("dash.taskQuickLook")}</h3>
                 <ul className="simple-list">
                   {orderedTasks.slice(0, 8).map((task) => (
                     <li
@@ -1910,15 +1505,15 @@ export default function App() {
                       <span>{formatPointsDelta(task.points)}</span>
                     </li>
                   ))}
-                  {orderedTasks.length === 0 && <li className="empty">今天还没有待办任务</li>}
+                  {orderedTasks.length === 0 && <li className="empty">{t("dash.noTasks")}</li>}
                 </ul>
                 <div className="row-actions">
-                  <button onClick={() => openTaskActionNoteDialog(selectedTaskId)}>完成选中任务</button>
+                  <button onClick={() => openTaskActionNoteDialog(selectedTaskId)}>{t("dash.completeSelected")}</button>
                 </div>
               </div>
 
               <div className="panel card-inner">
-                <h3>习惯速打卡</h3>
+                <h3>{t("dash.habitQuickCheckin")}</h3>
                 <ul className="simple-list">
                   {orderedHabits
                     .filter((habit) => !habit.isArchived)
@@ -1933,10 +1528,10 @@ export default function App() {
                         <span>{formatPointsDelta(habit.pointsPerCheckin)}</span>
                       </li>
                     ))}
-                  {orderedHabits.length === 0 && <li className="empty">先添加一个习惯</li>}
+                  {orderedHabits.length === 0 && <li className="empty">{t("dash.addHabitFirst")}</li>}
                 </ul>
                 <div className="row-actions">
-                  <button onClick={() => openHabitActionNoteDialog(selectedHabitId)}>打卡选中习惯</button>
+                  <button onClick={() => openHabitActionNoteDialog(selectedHabitId)}>{t("dash.checkinSelected")}</button>
                 </div>
               </div>
             </div>
@@ -1944,12 +1539,12 @@ export default function App() {
 
           {activeTab === "habits" && (
             <div className="tab-section">
-              <h2>习惯</h2>
+              <h2>{t("habit.title")}</h2>
               <p className="helper-text">
-                说明: “停用”表示暂时不参与打卡推荐，但数据会保留，后续可重新启用。支持搜索与上下拖动排序。
+                {t("habit.desc")}
               </p>
               <input
-                placeholder="搜索习惯名称"
+                placeholder={t("habit.searchPlaceholder")}
                 value={habitQuery}
                 onChange={(event) => setHabitQuery(event.target.value)}
               />
@@ -1966,52 +1561,52 @@ export default function App() {
                       });
                       setHabitForm({ name: "", pointsPerCheckin: "", dailyLimitCount: "" });
                       await loadAll({ preserveScroll: true });
-                      showStatus("习惯已创建。");
+                      showStatus(t("habit.created"));
                     } catch (err) {
                       setError(err instanceof Error ? err.message : String(err));
                     }
                   })();
                 }}
               >
-                <FieldHint hint="习惯名称: 用于显示和搜索。\n建议: 6~40 字，避免和其他习惯重名。">
+                <FieldHint hint={t("habit.nameHint")}>
                   <input
-                    placeholder="习惯名称"
+                    placeholder={t("habit.namePlaceholder")}
                     value={habitForm.name}
                     onChange={(event) => setHabitForm((prev) => ({ ...prev, name: event.target.value }))}
                     required
                   />
                 </FieldHint>
-                <FieldHint hint="每次积分: 支持小数与负数。\n规范: 可为空，保存时空值按 0 处理。">
+                <FieldHint hint={t("habit.pointsHint")}>
                   <input
                     type="number"
                     step="0.01"
-                    placeholder="可填正负积分"
+                    placeholder={t("habit.pointsPlaceholder")}
                     value={habitForm.pointsPerCheckin}
                     onChange={(event) =>
                       setHabitForm((prev) => ({ ...prev, pointsPerCheckin: event.target.value }))
                     }
                   />
                 </FieldHint>
-                <FieldHint hint="每日上限: 限制同一习惯每天最多打卡次数。\n规范: 留空=不限，填写时必须 >= 1。">
+                <FieldHint hint={t("habit.limitHint")}>
                   <input
                     type="number"
                     min={1}
-                    placeholder="每日上限(可空)"
+                    placeholder={t("habit.limitPlaceholder")}
                     value={habitForm.dailyLimitCount}
                     onChange={(event) =>
                       setHabitForm((prev) => ({ ...prev, dailyLimitCount: event.target.value }))
                     }
                   />
                 </FieldHint>
-                <button type="submit">添加习惯</button>
+                <button type="submit">{t("habit.add")}</button>
               </form>
 
               {habitEditId && (
                 <div className="panel card-inner">
-                  <h3>编辑习惯</h3>
+                  <h3>{t("habit.editTitle")}</h3>
                   <div className="form-grid">
                     <input
-                      placeholder="习惯名称"
+                      placeholder={t("habit.namePlaceholder")}
                       value={habitEditForm.name}
                       onChange={(event) =>
                         setHabitEditForm((prev) => ({ ...prev, name: event.target.value }))
@@ -2020,7 +1615,7 @@ export default function App() {
                     <input
                       type="number"
                       step="0.01"
-                      placeholder="可填正负积分"
+                      placeholder={t("habit.pointsPlaceholder")}
                       value={habitEditForm.pointsPerCheckin}
                       onChange={(event) =>
                         setHabitEditForm((prev) => ({
@@ -2032,14 +1627,14 @@ export default function App() {
                     <input
                       type="number"
                       min={1}
-                      placeholder="每日上限(可空)"
+                      placeholder={t("habit.limitPlaceholder")}
                       value={habitEditForm.dailyLimitCount}
                       onChange={(event) =>
                         setHabitEditForm((prev) => ({ ...prev, dailyLimitCount: event.target.value }))
                       }
                     />
                     <label className="inline-check">
-                      停用
+                      {t("habit.archive")}
                       <input
                         type="checkbox"
                         checked={habitEditForm.isArchived}
@@ -2050,14 +1645,14 @@ export default function App() {
                     </label>
                   </div>
                   <div className="row-actions">
-                    <button onClick={() => void saveHabitEdit()}>保存修改</button>
+                    <button onClick={() => void saveHabitEdit()}>{t("habit.saveEdit")}</button>
                     <button
                       className="ghost"
                       onClick={() => {
                         setHabitEditId(null);
                       }}
                     >
-                      取消
+                      {t("habit.cancel")}
                     </button>
                   </div>
                 </div>
@@ -2082,15 +1677,15 @@ export default function App() {
                   >
                         <div>
                           <strong>
-                            <span className="drag-handle" title="拖动排序">
+                            <span className="drag-handle" title={t("habit.dragSort")}>
                               ↕
                             </span>
                             {habit.name}
                           </strong>
                           <p>
-                            {formatPointsDelta(habit.pointsPerCheckin)} 分 / 次
-                            {habit.dailyLimitCount ? ` · 每日上限 ${habit.dailyLimitCount} 次` : " · 不限次"}
-                            {habit.isArchived ? " · 已停用" : ""}
+                            {t("habit.pointsPerCheckin", { delta: formatPointsDelta(habit.pointsPerCheckin) })}
+                            {habit.dailyLimitCount ? ` · ${t("habit.dailyLimit", { count: String(habit.dailyLimitCount) })}` : ` · ${t("habit.noLimit")}`}
+                            {habit.isArchived ? ` · ${t("habit.archived")}` : ""}
                           </p>
                         </div>
                         <div className="row-actions">
@@ -2101,7 +1696,7 @@ export default function App() {
                             }}
                             disabled={habit.isArchived}
                           >
-                            打卡
+                            {t("habit.checkin")}
                           </button>
                           <button
                             className="ghost"
@@ -2110,7 +1705,7 @@ export default function App() {
                               beginEditHabit(habit);
                             }}
                           >
-                            编辑
+                            {t("task.templateEdit")}
                           </button>
                           <button
                             onClick={(event) => {
@@ -2128,7 +1723,7 @@ export default function App() {
                                 .catch((err) => setError(err instanceof Error ? err.message : String(err)));
                             }}
                           >
-                            {habit.isArchived ? "启用" : "停用"}
+                            {habit.isArchived ? t("habit.enable") : t("habit.disable")}
                           </button>
                           <button
                             className="danger"
@@ -2140,20 +1735,20 @@ export default function App() {
                                 .catch((err) => setError(err instanceof Error ? err.message : String(err)));
                             }}
                           >
-                            删除
+                            {t("task.templateDelete")}
                           </button>
                         </div>
                   </SortableListItem>
                 ))}
-                {filteredHabits.length === 0 && <li className="empty">没有匹配的习惯</li>}
+                {filteredHabits.length === 0 && <li className="empty">{t("habit.noMatch")}</li>}
               </ul>
 
               <div className="panel card-inner">
                 <div className="history-toolbar">
-                  <h3>习惯打卡历史</h3>
+                  <h3>{t("habit.historyTitle")}</h3>
                   <input
                     className="history-search-input"
-                    placeholder="搜索习惯历史（名称/备注/时间）"
+                    placeholder={t("habit.historySearch")}
                     value={habitHistoryQuery}
                     onChange={(event) => setHabitHistoryQuery(event.target.value)}
                   />
@@ -2164,16 +1759,16 @@ export default function App() {
                       <div>
                         <strong>{entry.habitName}</strong>
                         <p className="history-meta">
-                          积分变化: {formatPointsDelta(entry.delta)} · 时间: {formatDateTime(entry.createdAt)}
+                          {t("habit.historyDelta", { delta: formatPointsDelta(entry.delta), time: formatDateTime(entry.createdAt) })}
                         </p>
                         <p className="history-meta">
-                          备注: {entry.note?.trim() ? entry.note : "-"} · 习惯ID: {entry.habitId}
+                          {t("habit.historyNote", { note: entry.note?.trim() ? entry.note : "-", id: entry.habitId })}
                         </p>
                       </div>
                       <span className="history-badge habit">HABIT</span>
                     </li>
                   ))}
-                  {filteredHabitHistory.length === 0 && <li className="empty">暂无习惯历史记录</li>}
+                  {filteredHabitHistory.length === 0 && <li className="empty">{t("habit.noHistory")}</li>}
                 </ul>
               </div>
             </div>
@@ -2181,13 +1776,13 @@ export default function App() {
 
           {activeTab === "tasks" && (
             <div className="tab-section">
-              <h2>每日任务</h2>
+              <h2>{t("task.title")}</h2>
               <p className="helper-text">
-                支持搜索与上下拖动排序，聚焦输入框可查看字段规范提示。
-                {isTaskDayPaused ? " 今日已启用任务暂停日：任务冻结且不计倒计时/扣分。" : ""}
+                {t("task.desc")}
+                {isTaskDayPaused ? t("task.pauseNotice") : ""}
               </p>
               <input
-                placeholder="搜索任务标题或日期"
+                placeholder={t("task.searchPlaceholder")}
                 value={taskQuery}
                 onChange={(event) => setTaskQuery(event.target.value)}
               />
@@ -2207,7 +1802,7 @@ export default function App() {
                             : null,
                           isActive: true
                         });
-                        showStatus("预设任务模板已添加。");
+                        showStatus(t("task.templateAdded"));
                       } else {
                         await api.createTask({
                           title: taskForm.title,
@@ -2218,7 +1813,7 @@ export default function App() {
                             ? toOptionalNumber(taskForm.retentionDaysOverride)
                             : null
                         });
-                        showStatus("任务已添加到今日列表。");
+                        showStatus(t("task.taskAdded"));
                       }
                       setTaskForm({
                         title: "",
@@ -2233,24 +1828,24 @@ export default function App() {
                   })();
                 }}
               >
-                <FieldHint hint="创建类型: 临时任务仅加入当天；预设模板会按天自动生成。\n建议: 重复性事务选模板。">
+                <FieldHint hint={t("task.createTypeHint")}>
                   <select
                     value={taskCreateMode}
                     onChange={(event) => setTaskCreateMode(event.target.value as TaskCreateMode)}
                   >
-                    <option value="task">添加当天临时任务</option>
-                    <option value="template">添加每日预设模板</option>
+                    <option value="task">{t("task.createAdHoc")}</option>
+                    <option value="template">{t("task.createTemplate")}</option>
                   </select>
                 </FieldHint>
-                <FieldHint hint="标题: 任务在列表里的显示名称。\n建议: 用动词开头，避免含糊命名。">
+                <FieldHint hint={t("task.titleHint")}>
                   <input
-                    placeholder={taskCreateMode === "template" ? "模板标题" : "任务标题"}
+                    placeholder={taskCreateMode === "template" ? t("task.templateTitlePlaceholder") : t("task.taskTitlePlaceholder")}
                     value={taskForm.title}
                     onChange={(event) => setTaskForm((prev) => ({ ...prev, title: event.target.value }))}
                     required
                   />
                 </FieldHint>
-                <FieldHint hint="积分: 完成后增减的积分，支持小数。\n规范: 可为空，保存时空值按 0 处理。">
+                <FieldHint hint={t("task.pointsHint")}>
                   <input
                     type="number"
                     min={0}
@@ -2259,7 +1854,7 @@ export default function App() {
                     onChange={(event) => setTaskForm((prev) => ({ ...prev, points: event.target.value }))}
                   />
                 </FieldHint>
-                <FieldHint hint="保留策略: 当天清除=次日过期；保留 k 天=跨天继续显示。">
+                <FieldHint hint={t("task.retentionHint")}>
                   <select
                     value={taskForm.retentionMode}
                     onChange={(event) =>
@@ -2269,16 +1864,16 @@ export default function App() {
                       }))
                     }
                   >
-                    <option value="expire_today">当天清除</option>
-                    <option value="retain_k_days">最多保留 k 天</option>
+                    <option value="expire_today">{t("task.retentionExpire")}</option>
+                    <option value="retain_k_days">{t("task.retentionKeep")}</option>
                   </select>
                 </FieldHint>
                 {taskForm.retentionMode === "retain_k_days" && (
-                <FieldHint hint={`保留天数 k: 不填则用全局默认 ${settings.defaultRetentionDays} 天。\n规范: 必须是 >= 0 的整数，0 表示当天清除。`}>
+                <FieldHint hint={t("task.retentionDaysHint", { days: String(settings.defaultRetentionDays) })}>
                   <input
                     type="number"
                     min={0}
-                    placeholder={`k天(默认${settings.defaultRetentionDays})`}
+                    placeholder={t("task.retentionDaysPlaceholder", { days: String(settings.defaultRetentionDays) })}
                     value={taskForm.retentionDaysOverride}
                     onChange={(event) =>
                       setTaskForm((prev) => ({ ...prev, retentionDaysOverride: event.target.value }))
@@ -2286,15 +1881,15 @@ export default function App() {
                     />
                   </FieldHint>
                 )}
-                <button type="submit">保存</button>
+                <button type="submit">{t("task.save")}</button>
               </form>
 
               {taskEditId && (
                 <div className="panel card-inner">
-                  <h3>编辑选中任务</h3>
+                  <h3>{t("task.editTitle")}</h3>
                   <div className="form-grid">
                     <input
-                      placeholder="任务标题"
+                      placeholder={t("task.taskTitlePlaceholder")}
                       value={taskEditForm.title}
                       onChange={(event) =>
                         setTaskEditForm((prev) => ({ ...prev, title: event.target.value }))
@@ -2318,14 +1913,14 @@ export default function App() {
                         }))
                       }
                     >
-                      <option value="expire_today">当天清除</option>
-                      <option value="retain_k_days">最多保留 k 天</option>
+                      <option value="expire_today">{t("task.retentionExpire")}</option>
+                      <option value="retain_k_days">{t("task.retentionKeep")}</option>
                     </select>
                     {taskEditForm.retentionMode === "retain_k_days" && (
                       <input
                         type="number"
                         min={0}
-                        placeholder={`k天(默认${settings.defaultRetentionDays})`}
+                        placeholder={t("task.retentionDaysPlaceholder", { days: String(settings.defaultRetentionDays) })}
                         value={taskEditForm.retentionDaysOverride}
                         onChange={(event) =>
                           setTaskEditForm((prev) => ({ ...prev, retentionDaysOverride: event.target.value }))
@@ -2334,7 +1929,7 @@ export default function App() {
                     )}
                   </div>
                   <div className="row-actions">
-                    <button onClick={() => void saveTaskEdit()}>保存任务修改</button>
+                    <button onClick={() => void saveTaskEdit()}>{t("task.saveEdit")}</button>
                     <button
                       className="danger"
                       onClick={() =>
@@ -2343,15 +1938,15 @@ export default function App() {
                           .then(() => loadAll({ preserveScroll: true }))
                           .then(() => {
                             setTaskEditId(null);
-                            showStatus("任务已删除。");
+                            showStatus(t("task.taskDeleted"));
                           })
                           .catch((err) => setError(err instanceof Error ? err.message : String(err)))
                       }
                     >
-                      删除任务
+                      {t("task.deleteTask")}
                     </button>
                     <button className="ghost" onClick={() => setTaskEditId(null)}>
-                      取消
+                      {t("task.cancel")}
                     </button>
                   </div>
                 </div>
@@ -2359,7 +1954,7 @@ export default function App() {
 
               <div className="columns">
                 <div className="panel card-inner">
-                  <h3>今日任务</h3>
+                  <h3>{t("task.todayTitle")}</h3>
                   <ul className="entity-list compact">
                     {todayTasks.map((task) => (
                       <SortableListItem
@@ -2379,12 +1974,12 @@ export default function App() {
                       >
                             <div>
                               <strong>
-                                <span className="drag-handle" title="拖动排序">
+                                <span className="drag-handle" title={t("habit.dragSort")}>
                                   ↕
                                 </span>
                                 {task.title}
                               </strong>
-                              <p>{formatPointsDelta(task.points)} 分</p>
+                              <p>{t("task.points", { delta: formatPointsDelta(task.points) })} </p>
                             </div>
                             <div className="row-actions">
                               <button
@@ -2393,7 +1988,7 @@ export default function App() {
                                   openTaskActionNoteDialog(task.id);
                                 }}
                               >
-                                完成
+                                {t("task.complete")}
                               </button>
                               <button
                                 className="ghost"
@@ -2402,16 +1997,16 @@ export default function App() {
                                   beginEditTask(task);
                                 }}
                               >
-                                编辑
+                                {t("task.edit")}
                               </button>
                             </div>
                       </SortableListItem>
                     ))}
-                    {todayTasks.length === 0 && <li className="empty">暂无今日任务</li>}
+                    {todayTasks.length === 0 && <li className="empty">{t("task.noToday")}</li>}
                   </ul>
                 </div>
                 <div className="panel card-inner">
-                  <h3>跨天保留任务</h3>
+                  <h3>{t("task.carryOverTitle")}</h3>
                   <ul className="entity-list compact">
                     {carryOverTasks.map((task) => (
                       <SortableListItem
@@ -2431,12 +2026,12 @@ export default function App() {
                       >
                             <div>
                               <strong>
-                                <span className="drag-handle" title="拖动排序">
+                                <span className="drag-handle" title={t("habit.dragSort")}>
                                   ↕
                                 </span>
                                 [{task.originDate}] {task.title}
                               </strong>
-                              <p>{formatPointsDelta(task.points)} 分</p>
+                              <p>{t("task.points", { delta: formatPointsDelta(task.points) })} </p>
                             </div>
                             <div className="row-actions">
                               <button
@@ -2445,7 +2040,7 @@ export default function App() {
                                   openTaskActionNoteDialog(task.id);
                                 }}
                               >
-                                完成
+                                {t("task.complete")}
                               </button>
                               <button
                                 className="ghost"
@@ -2454,32 +2049,32 @@ export default function App() {
                                   beginEditTask(task);
                                 }}
                               >
-                                编辑
+                                {t("task.edit")}
                               </button>
                             </div>
                       </SortableListItem>
                     ))}
-                    {carryOverTasks.length === 0 && <li className="empty">没有跨天任务</li>}
+                    {carryOverTasks.length === 0 && <li className="empty">{t("task.noCarryOver")}</li>}
                   </ul>
                 </div>
               </div>
 
               <div className="row-actions">
-                <button onClick={() => openTaskActionNoteDialog(selectedTaskId)}>完成选中任务</button>
+                <button onClick={() => openTaskActionNoteDialog(selectedTaskId)}>{t("task.completeSelected")}</button>
                 <button
                   className={isTaskDayPaused ? "ghost" : ""}
                   onClick={() => void pauseTodayTaskFlow()}
                 >
-                  {isTaskDayPaused ? "今日已暂停" : "暂停今日任务流"}
+                  {isTaskDayPaused ? t("task.alreadyPaused") : t("task.pauseToday")}
                 </button>
               </div>
 
               <div className="panel card-inner">
-                <h3>预设模板管理</h3>
+                <h3>{t("task.templateMgmt")}</h3>
                 {templateEditId && (
                   <div className="form-grid form-edit">
                     <input
-                      placeholder="模板标题"
+                      placeholder={t("task.templateTitlePlaceholder")}
                       value={templateEditForm.title}
                       onChange={(event) =>
                         setTemplateEditForm((prev) => ({ ...prev, title: event.target.value }))
@@ -2503,14 +2098,14 @@ export default function App() {
                         }))
                       }
                     >
-                      <option value="expire_today">当天清除</option>
-                      <option value="retain_k_days">最多保留 k 天</option>
+                      <option value="expire_today">{t("task.retentionExpire")}</option>
+                      <option value="retain_k_days">{t("task.retentionKeep")}</option>
                     </select>
                     {templateEditForm.retentionMode === "retain_k_days" && (
                       <input
                         type="number"
                         min={0}
-                        placeholder={`k天(默认${settings.defaultRetentionDays})`}
+                        placeholder={t("task.retentionDaysPlaceholder", { days: String(settings.defaultRetentionDays) })}
                         value={templateEditForm.retentionDaysOverride}
                         onChange={(event) =>
                           setTemplateEditForm((prev) => ({
@@ -2521,7 +2116,7 @@ export default function App() {
                       />
                     )}
                     <label className="inline-check">
-                      启用
+                      {t("task.templateEnabled")}
                       <input
                         type="checkbox"
                         checked={templateEditForm.isActive}
@@ -2531,9 +2126,9 @@ export default function App() {
                       />
                     </label>
                     <div className="row-actions">
-                      <button onClick={() => void saveTemplateEdit()}>保存模板</button>
+                      <button onClick={() => void saveTemplateEdit()}>{t("task.saveTemplate")}</button>
                       <button className="ghost" onClick={() => setTemplateEditId(null)}>
-                        取消
+                        {t("task.cancel")}
                       </button>
                     </div>
                   </div>
@@ -2544,14 +2139,14 @@ export default function App() {
                       <div>
                         <strong>{template.title}</strong>
                         <p>
-                          {formatPointsDelta(template.points)} 分 · {template.retentionMode === "expire_today" ? "当天清除" : "保留k天"}
-                          {template.retentionDaysOverride !== null ? `(${template.retentionDaysOverride})` : "(跟随全局k)"}
-                          {template.isActive ? " · 已启用" : " · 已停用"}
+                          {t("task.points", { delta: formatPointsDelta(template.points) })} · {template.retentionMode === "expire_today" ? t("task.templateRetainExpire") : t("task.templateRetainKeep")}
+                          {template.retentionDaysOverride !== null ? `(${template.retentionDaysOverride})` : `(${t("task.templateFollowGlobal")})`}
+                          {template.isActive ? ` · ${t("task.templateActive")}` : ` · ${t("task.templateInactive")}`}
                         </p>
                       </div>
                       <div className="row-actions">
                         <button className="ghost" onClick={() => beginEditTemplate(template)}>
-                          编辑
+                          {t("task.templateEdit")}
                         </button>
                         <button
                           onClick={() =>
@@ -2568,7 +2163,7 @@ export default function App() {
                               .catch((err) => setError(err instanceof Error ? err.message : String(err)))
                           }
                         >
-                          {template.isActive ? "停用" : "启用"}
+                          {template.isActive ? t("task.templateDisable") : t("task.templateEnable")}
                         </button>
                         <button
                           className="danger"
@@ -2579,21 +2174,21 @@ export default function App() {
                               .catch((err) => setError(err instanceof Error ? err.message : String(err)))
                           }
                         >
-                          删除
+                          {t("task.templateDelete")}
                         </button>
                       </div>
                     </li>
                   ))}
-                  {templates.length === 0 && <li className="empty">暂无预设模板</li>}
+                  {templates.length === 0 && <li className="empty">{t("task.noTemplate")}</li>}
                 </ul>
               </div>
 
               <div className="panel card-inner">
                 <div className="history-toolbar">
-                  <h3>任务历史（完成/过期/扣分/暂停影响）</h3>
+                  <h3>{t("task.historyTitle")}</h3>
                   <input
                     className="history-search-input"
-                    placeholder="搜索任务历史（标题/日期/状态/备注/暂停）"
+                    placeholder={t("task.historySearch")}
                     value={taskHistoryQuery}
                     onChange={(event) => setTaskHistoryQuery(event.target.value)}
                   />
@@ -2605,13 +2200,13 @@ export default function App() {
                         <div>
                           <strong>{item.task.title}</strong>
                           <p className="history-meta">
-                            状态: {taskStatusText(item.task.status)} · 来源: {taskSourceText(item.task.sourceType)} · 分值: {formatPointsDelta(item.task.points)}
+                            {t("task.historyStatus", { status: taskStatusText(item.task.status, t), source: taskSourceText(item.task.sourceType, t), points: formatPointsDelta(item.task.points) })}
                           </p>
                           <p className="history-meta">
-                            任务日期: {item.task.taskDate} · 到期日期: {item.task.expiresAtDate} · 完成时间: {formatDateTime(item.task.completedAt)}
+                            {t("task.historyDate", { taskDate: item.task.taskDate, expiresDate: item.task.expiresAtDate, completedAt: formatDateTime(item.task.completedAt) })}
                           </p>
                           <p className="history-meta">
-                            备注: {item.task.completionNote?.trim() ? item.task.completionNote : "-"}
+                            {t("task.historyNote", { note: item.task.completionNote?.trim() ? item.task.completionNote : "-" })}
                           </p>
                         </div>
                         <span className={`history-badge ${item.task.status === "done" ? "done" : "expired"}`}>
@@ -2623,13 +2218,13 @@ export default function App() {
                         <div>
                           <strong>{item.entry.taskTitle}</strong>
                           <p className="history-meta">
-                            {taskEventTitle(item.entry.sourceType)}日期: {item.entry.penaltyDate || "-"} · 积分变化: {formatPointsDelta(item.entry.delta)}
+                            {t("task.eventDate", { title: taskEventTitle(item.entry.sourceType, t), date: item.entry.penaltyDate || "-", delta: formatPointsDelta(item.entry.delta) })}
                           </p>
                           <p className="history-meta">
-                            记录时间: {formatDateTime(item.entry.createdAt)} · 任务ID: {item.entry.taskId === "__pause_day__" ? "-" : item.entry.taskId}
+                            {t("task.eventTime", { time: formatDateTime(item.entry.createdAt), id: item.entry.taskId === "__pause_day__" ? "-" : item.entry.taskId })}
                           </p>
                           <p className="history-meta">
-                            备注: {item.entry.note?.trim() ? item.entry.note : "-"}
+                            {t("task.eventNote", { note: item.entry.note?.trim() ? item.entry.note : "-" })}
                           </p>
                         </div>
                         <span className={`history-badge ${item.entry.sourceType === "task_penalty" ? "penalty" : "habit"}`}>
@@ -2638,7 +2233,7 @@ export default function App() {
                       </li>
                     )
                   )}
-                  {mergedTaskHistory.length === 0 && <li className="empty">暂无任务历史记录</li>}
+                  {mergedTaskHistory.length === 0 && <li className="empty">{t("task.noHistory")}</li>}
                 </ul>
               </div>
             </div>
@@ -2646,10 +2241,10 @@ export default function App() {
 
           {activeTab === "rewards" && (
             <div className="tab-section">
-              <h2>积分商城</h2>
-              <p className="helper-text">支持搜索与上下拖动排序，聚焦输入框可查看字段规范提示。</p>
+              <h2>{t("reward.title")}</h2>
+              <p className="helper-text">{t("reward.desc")}</p>
               <input
-                placeholder="搜索商品名称"
+                placeholder={t("reward.searchPlaceholder")}
                 value={rewardQuery}
                 onChange={(event) => setRewardQuery(event.target.value)}
               />
@@ -2677,22 +2272,22 @@ export default function App() {
                         maxRedeemInWindow: "1"
                       });
                       await loadAll({ preserveScroll: true });
-                      showStatus("商品已添加。");
+                      showStatus(t("reward.created"));
                     } catch (err) {
                       setError(err instanceof Error ? err.message : String(err));
                     }
                   })();
                 }}
               >
-                <FieldHint hint="商品名称: 用于兑换列表展示。\n建议: 清晰描述兑换内容。">
+                <FieldHint hint={t("reward.nameHint")}>
                   <input
-                    placeholder="商品名称"
+                    placeholder={t("reward.namePlaceholder")}
                     value={rewardForm.name}
                     onChange={(event) => setRewardForm((prev) => ({ ...prev, name: event.target.value }))}
                     required
                   />
                 </FieldHint>
-                <FieldHint hint="价格积分: 兑换该商品扣除的积分，支持小数。\n规范: 可为空，保存时空值按 0 处理。">
+                <FieldHint hint={t("reward.priceHint")}>
                   <input
                     type="number"
                     min={0}
@@ -2703,7 +2298,7 @@ export default function App() {
                     }
                   />
                 </FieldHint>
-                <FieldHint hint="限购方式: 永久不限购 或 按周期限购。">
+                <FieldHint hint={t("reward.limitHint")}>
                   <select
                     value={rewardForm.limitType}
                     onChange={(event) =>
@@ -2713,13 +2308,13 @@ export default function App() {
                       }))
                     }
                   >
-                    <option value="unlimited">永久不限购</option>
-                    <option value="window">按周期限购</option>
+                    <option value="unlimited">{t("reward.limitUnlimited")}</option>
+                    <option value="window">{t("reward.limitWindow")}</option>
                   </select>
                 </FieldHint>
                 {rewardForm.limitType === "window" && (
                   <>
-                    <FieldHint hint="周期天数 N: 统计近 N 天内的兑换次数。\n规范: 必须是 >= 1 的整数。">
+                    <FieldHint hint={t("reward.windowDaysHint")}>
                       <input
                         type="number"
                         min={1}
@@ -2727,10 +2322,10 @@ export default function App() {
                         onChange={(event) =>
                           setRewardForm((prev) => ({ ...prev, windowDays: event.target.value }))
                         }
-                        placeholder="周期天数N"
+                        placeholder={t("reward.windowDaysPlaceholder")}
                       />
                     </FieldHint>
-                    <FieldHint hint="上限份数 M: 每个周期内最多可兑换 M 次。\n规范: 必须是 >= 1 的整数。">
+                    <FieldHint hint={t("reward.maxRedeemHint")}>
                       <input
                         type="number"
                         min={1}
@@ -2738,20 +2333,20 @@ export default function App() {
                         onChange={(event) =>
                           setRewardForm((prev) => ({ ...prev, maxRedeemInWindow: event.target.value }))
                         }
-                        placeholder="每周期最多M份"
+                        placeholder={t("reward.maxRedeemPlaceholder")}
                       />
                     </FieldHint>
                   </>
                 )}
-                <button type="submit">添加商品</button>
+                <button type="submit">{t("reward.add")}</button>
               </form>
 
               {rewardEditId && (
                 <div className="panel card-inner">
-                  <h3>编辑商品</h3>
+                  <h3>{t("reward.editTitle")}</h3>
                   <div className="form-grid">
                     <input
-                      placeholder="商品名称"
+                      placeholder={t("reward.namePlaceholder")}
                       value={rewardEditForm.name}
                       onChange={(event) =>
                         setRewardEditForm((prev) => ({ ...prev, name: event.target.value }))
@@ -2775,15 +2370,15 @@ export default function App() {
                         }))
                       }
                     >
-                      <option value="unlimited">永久不限购</option>
-                      <option value="window">按周期限购</option>
+                      <option value="unlimited">{t("reward.limitUnlimited")}</option>
+                      <option value="window">{t("reward.limitWindow")}</option>
                     </select>
                     {rewardEditForm.limitType === "window" && (
                       <>
                         <input
                           type="number"
                           min={1}
-                          placeholder="周期天数N"
+                          placeholder={t("reward.windowDaysPlaceholder")}
                           value={rewardEditForm.windowDays}
                           onChange={(event) =>
                             setRewardEditForm((prev) => ({ ...prev, windowDays: event.target.value }))
@@ -2792,7 +2387,7 @@ export default function App() {
                         <input
                           type="number"
                           min={1}
-                          placeholder="每周期最多M份"
+                          placeholder={t("reward.maxRedeemPlaceholder")}
                           value={rewardEditForm.maxRedeemInWindow}
                           onChange={(event) =>
                             setRewardEditForm((prev) => ({
@@ -2805,9 +2400,9 @@ export default function App() {
                     )}
                   </div>
                   <div className="row-actions">
-                    <button onClick={() => void saveRewardEdit()}>保存商品修改</button>
+                    <button onClick={() => void saveRewardEdit()}>{t("reward.saveEdit")}</button>
                     <button className="ghost" onClick={() => setRewardEditId(null)}>
-                      取消
+                      {t("reward.cancel")}
                     </button>
                   </div>
                 </div>
@@ -2832,22 +2427,22 @@ export default function App() {
                   >
                         <div>
                           <strong>
-                            <span className="drag-handle" title="拖动排序">
+                            <span className="drag-handle" title={t("habit.dragSort")}>
                               ↕
                             </span>
                             {item.name}
                           </strong>
                           <p>
-                            价格 {formatPoints(item.costPoints)} 分 ·
+                            {t("reward.price", { points: formatPoints(item.costPoints) })}
                             {item.limitType === "unlimited"
-                              ? " 永久不限购"
-                              : ` ${item.windowDays}天内最多${item.maxRedeemInWindow}份`}
+                              ? ` ${t("reward.unlimitedTag")}`
+                              : ` ${t("reward.windowTag", { days: String(item.windowDays), max: String(item.maxRedeemInWindow) })}`}
                           </p>
                         </div>
                         <div className="row-actions">
-                          <button onClick={() => void redeemById(item.id)}>兑换</button>
+                          <button onClick={() => void redeemById(item.id)}>{t("reward.redeem")}</button>
                           <button className="ghost" onClick={() => beginEditReward(item)}>
-                            编辑
+                            {t("reward.edit")}
                           </button>
                           <button
                             className="danger"
@@ -2858,28 +2453,28 @@ export default function App() {
                                 .catch((err) => setError(err instanceof Error ? err.message : String(err)))
                             }
                           >
-                            删除
+                            {t("reward.delete")}
                           </button>
                         </div>
                   </SortableListItem>
                 ))}
-                {filteredRewards.length === 0 && <li className="empty">暂无商品</li>}
+                {filteredRewards.length === 0 && <li className="empty">{t("reward.noMatch")}</li>}
               </ul>
 
               <div className="panel card-inner">
-                <h3>兑换历史</h3>
+                <h3>{t("reward.historyTitle")}</h3>
                 <ul className="entity-list compact history-list">
                   {redemptionLogs.slice(0, 80).map((log) => (
                     <li key={log.id}>
                       <div>
-                        <strong>{rewardNameMap.get(log.rewardItemId) ?? "已删除商品"}</strong>
+                        <strong>{rewardNameMap.get(log.rewardItemId) ?? t("reward.deletedItem")}</strong>
                         <p className="history-meta">
-                          扣分: -{formatPoints(log.costPoints)} · 时间: {formatDateTime(log.redeemedAt)}
+                          {t("reward.historyDelta", { points: formatPoints(log.costPoints), time: formatDateTime(log.redeemedAt) })}
                         </p>
                       </div>
                     </li>
                   ))}
-                  {redemptionLogs.length === 0 && <li className="empty">暂无兑换记录</li>}
+                  {redemptionLogs.length === 0 && <li className="empty">{t("reward.noHistory")}</li>}
                 </ul>
               </div>
             </div>
@@ -2887,15 +2482,15 @@ export default function App() {
 
           {activeTab === "notes" && (
             <div className="tab-section">
-              <h2>随手记录</h2>
-              <p className="helper-text">支持搜索、编辑、粘贴图片并拖动右下角缩放。粗体/斜体快捷键: Cmd+B / Cmd+I。</p>
+              <h2>{t("note.title")}</h2>
+              <p className="helper-text">{t("note.desc")}</p>
               <div className="row-actions">
                 <input
-                  placeholder="搜索正文"
+                  placeholder={t("note.searchPlaceholder")}
                   value={quickNoteQuery}
                   onChange={(event) => setQuickNoteQuery(event.target.value)}
                 />
-                <button onClick={newQuickNote}>+ 新建记录</button>
+                <button onClick={newQuickNote}>{t("note.new")}</button>
                 {showQuickNoteCreator && (
                   <button
                     className="ghost"
@@ -2904,7 +2499,7 @@ export default function App() {
                       setQuickNoteCreateDraft("");
                     }}
                   >
-                    取消新建
+                    {t("note.cancelNew")}
                   </button>
                 )}
               </div>
@@ -2915,10 +2510,11 @@ export default function App() {
                     editorKey="quick-note-create"
                     value={quickNoteCreateDraft}
                     onChange={setQuickNoteCreateDraft}
-                    placeholder="输入内容，支持富文本和图片..."
+                    placeholder={t("note.editorPlaceholder")}
+                    onImageDoubleClick={lightbox.open}
                   />
                   <div className="row-actions">
-                    <button onClick={() => void saveQuickNoteCreate()}>保存新记录</button>
+                    <button onClick={() => void saveQuickNoteCreate()}>{t("note.saveNew")}</button>
                     <button
                       className="ghost"
                       onClick={() => {
@@ -2926,7 +2522,7 @@ export default function App() {
                         setQuickNoteCreateDraft("");
                       }}
                     >
-                      取消
+                      {t("note.cancel")}
                     </button>
                   </div>
                 </div>
@@ -2947,17 +2543,19 @@ export default function App() {
                             editorKey={`quick-note-inline-${note.id}`}
                             value={quickNoteInlineDraft}
                             onChange={setQuickNoteInlineDraft}
-                            placeholder="编辑记录..."
+                            placeholder={t("note.editorPlaceholder")}
+                            onImageDoubleClick={lightbox.open}
                           />
                         ) : (
                           <div
                             className="note-preview"
                             tabIndex={0}
                             onClick={handlePreviewContentClick}
+                            onDoubleClick={handlePreviewDoubleClick}
                             onCopy={handlePreviewCopy}
                             onContextMenu={handlePreviewContextMenu}
                             dangerouslySetInnerHTML={{
-                              __html: note.contentHtml.trim() ? note.contentHtml : "<p>（空）</p>"
+                              __html: note.contentHtml.trim() ? note.contentHtml : `<p>${t("note.emptyContent")}</p>`
                             }}
                           />
                         )}
@@ -2965,52 +2563,53 @@ export default function App() {
                       <div className="row-actions note-actions">
                         {isEditing ? (
                           <>
-                            <button onClick={() => void saveQuickNoteInline(note.id)}>保存</button>
+                            <button onClick={() => void saveQuickNoteInline(note.id)}>{t("note.saveInline")}</button>
                             <button className="ghost" onClick={cancelQuickNoteInlineEdit}>
-                              取消
+                              {t("note.cancelEdit")}
                             </button>
                           </>
                         ) : (
                           <button className="ghost" onClick={() => beginEditQuickNote(note)}>
-                            编辑
+                            {t("note.edit")}
                           </button>
                         )}
                         <button className="danger" onClick={() => void removeQuickNote(note.id)}>
-                          删除
+                          {t("note.delete")}
                         </button>
                       </div>
                     </li>
                   );
                 })}
-                {filteredQuickNotes.length === 0 && <li className="empty">暂无记录</li>}
+                {filteredQuickNotes.length === 0 && <li className="empty">{t("note.noMatch")}</li>}
               </ul>
             </div>
           )}
 
           {activeTab === "journal" && (
             <div className="tab-section">
-              <h2>每日总结</h2>
+              <h2>{t("journal.title")}</h2>
               <p className="helper-text">
-                每天会自动补齐当天/缺失天的空记录；你长期不打开软件后，下次打开会自动补空并刷新每日任务与扣分逻辑。编辑器支持 Markdown 实时渲染、拖拽图片和图文复制，历史记录也可直接编辑。
+                {t("journal.desc")}
               </p>
 
               <div className="journal-grid">
                 <div className="journal-main">
                   <div className="panel card-inner">
-                    <h3>当天记录 · {journalToday?.entryDate ?? todayYmd()}</h3>
+                    <h3>{t("journal.todayTitle", { date: journalToday?.entryDate ?? todayYmd() })}</h3>
                     <RichEditor
                       editorKey={`daily-journal-${journalToday?.entryDate ?? todayYmd()}`}
                       value={journalTodayDraft}
                       onChange={setJournalTodayDraft}
-                      placeholder="写下今天的记录..."
+                      placeholder={t("journal.todayPlaceholder")}
+                      onImageDoubleClick={lightbox.open}
                     />
                     <div className="row-actions">
-                      <button onClick={() => void saveTodayJournal()}>保存今日记录</button>
+                      <button onClick={() => void saveTodayJournal()}>{t("journal.saveToday")}</button>
                     </div>
                   </div>
 
                   <div className="panel card-inner">
-                    <h3>待复习记录</h3>
+                    <h3>{t("journal.reviewTitle")}</h3>
                     <ul className="entity-list compact review-list">
                       {journalReview.map((item) => {
                         const isEditing = journalReviewEditDate === item.targetDate;
@@ -3027,12 +2626,13 @@ export default function App() {
                                     editorKey={`daily-journal-review-${item.targetDate}`}
                                     value={journalReviewEditDraft}
                                     onChange={setJournalReviewEditDraft}
-                                    placeholder={`编辑 ${item.targetDate} 的复习记录...`}
+                                    placeholder={t("journal.reviewEditPlaceholder", { date: item.targetDate })}
+                                    onImageDoubleClick={lightbox.open}
                                   />
                                   <div className="row-actions note-actions">
-                                    <button onClick={() => void saveJournalReviewEdit(item.targetDate)}>保存</button>
+                                    <button onClick={() => void saveJournalReviewEdit(item.targetDate)}>{t("journal.reviewSave")}</button>
                                     <button className="ghost" onClick={cancelJournalReviewEdit}>
-                                      取消
+                                      {t("journal.reviewCancel")}
                                     </button>
                                   </div>
                                 </>
@@ -3042,15 +2642,16 @@ export default function App() {
                                     className="note-preview journal-preview"
                                     tabIndex={0}
                                     onClick={handlePreviewContentClick}
+                                    onDoubleClick={handlePreviewDoubleClick}
                                     onCopy={handlePreviewCopy}
                                     onContextMenu={handlePreviewContextMenu}
                                     dangerouslySetInnerHTML={{
-                                      __html: journalPreviewHtml(item.entry?.contentHtml)
+                                      __html: journalPreviewHtml(item.entry?.contentHtml, t)
                                     }}
                                   />
                                   <div className="row-actions note-actions">
                                     <button className="ghost" onClick={() => beginEditJournalReview(item)}>
-                                      编辑
+                                      {t("journal.reviewEdit")}
                                     </button>
                                   </div>
                                 </>
@@ -3065,12 +2666,12 @@ export default function App() {
 
                 <div className="panel card-inner journal-history-panel">
                   <div className="row-actions">
-                    <h3>历史记录</h3>
+                    <h3>{t("journal.historyTitle")}</h3>
                     <button
                       className="ghost"
                       onClick={() => setJournalHistoryCollapsed((value) => !value)}
                     >
-                      {journalHistoryCollapsed ? "展开" : "折叠"}
+                      {journalHistoryCollapsed ? t("journal.expand") : t("journal.collapse")}
                     </button>
                   </div>
 
@@ -3080,25 +2681,25 @@ export default function App() {
                         className={journalSearchMode === "all" ? "ghost active" : "ghost"}
                         onClick={() => setJournalSearchMode("all")}
                       >
-                        全部时间
+                        {t("journal.searchAll")}
                       </button>
                       <button
                         className={journalSearchMode === "range" ? "ghost active" : "ghost"}
                         onClick={() => setJournalSearchMode("range")}
                       >
-                        时间范围
+                        {t("journal.searchRange")}
                       </button>
                       <button
                         className={journalSearchMode === "day" ? "ghost active" : "ghost"}
                         onClick={() => setJournalSearchMode("day")}
                       >
-                        指定某天
+                        {t("journal.searchDay")}
                       </button>
                     </div>
 
                     <div className="journal-search-fields">
                       <input
-                        placeholder="搜索历史内容（关键词）"
+                        placeholder={t("journal.searchPlaceholder")}
                         value={journalHistoryQuery}
                         onChange={(event) => setJournalHistoryQuery(event.target.value)}
                       />
@@ -3110,7 +2711,7 @@ export default function App() {
                             value={journalRangeStart}
                             onChange={(event) => setJournalRangeStart(event.target.value)}
                           />
-                          <span className="journal-range-sep">到</span>
+                          <span className="journal-range-sep">{t("journal.rangeSep")}</span>
                           <input
                             type="date"
                             value={journalRangeEnd}
@@ -3138,7 +2739,7 @@ export default function App() {
                             setJournalRangeEnd("");
                           }}
                         >
-                          清空筛选
+                          {t("journal.clearFilter")}
                         </button>
                       )}
                     </div>
@@ -3158,12 +2759,13 @@ export default function App() {
                                     editorKey={`daily-journal-history-${entry.id}`}
                                     value={journalHistoryEditDraft}
                                     onChange={setJournalHistoryEditDraft}
-                                    placeholder={`编辑 ${entry.entryDate} 的历史记录...`}
+                                    placeholder={t("journal.historyEditPlaceholder", { date: entry.entryDate })}
+                                    onImageDoubleClick={lightbox.open}
                                   />
                                   <div className="row-actions note-actions">
-                                    <button onClick={() => void saveJournalHistoryEdit(entry)}>保存</button>
+                                    <button onClick={() => void saveJournalHistoryEdit(entry)}>{t("journal.historySave")}</button>
                                     <button className="ghost" onClick={cancelJournalHistoryEdit}>
-                                      取消
+                                      {t("journal.historyCancel")}
                                     </button>
                                   </div>
                                 </>
@@ -3173,15 +2775,16 @@ export default function App() {
                                     className="note-preview journal-preview"
                                     tabIndex={0}
                                     onClick={handlePreviewContentClick}
+                                    onDoubleClick={handlePreviewDoubleClick}
                                     onCopy={handlePreviewCopy}
                                     onContextMenu={handlePreviewContextMenu}
                                     dangerouslySetInnerHTML={{
-                                      __html: journalPreviewHtml(entry.contentHtml)
+                                      __html: journalPreviewHtml(entry.contentHtml, t)
                                     }}
                                   />
                                   <div className="row-actions note-actions">
                                     <button className="ghost" onClick={() => beginEditJournalHistory(entry)}>
-                                      编辑
+                                      {t("journal.historyEdit")}
                                     </button>
                                   </div>
                                 </>
@@ -3190,7 +2793,7 @@ export default function App() {
                           </li>
                         );
                       })}
-                      {filteredJournalHistory.length === 0 && <li className="empty">无匹配历史</li>}
+                      {filteredJournalHistory.length === 0 && <li className="empty">{t("journal.noMatch")}</li>}
                     </ul>
                   )}
                 </div>
@@ -3201,9 +2804,9 @@ export default function App() {
           {activeTab === "settings" && (
             <div className="tab-section settings-grid">
               <div className="panel card-inner">
-                <h3>基础规则</h3>
+                <h3>{t("settings.basicRules")}</h3>
                 <label>
-                  默认保留k天
+                  {t("settings.defaultRetention")}
                   <input
                     type="number"
                     min={0}
@@ -3217,7 +2820,7 @@ export default function App() {
                   />
                 </label>
                 <label>
-                  历史保留天数
+                  {t("settings.historyRetention")}
                   <input
                     type="number"
                     min={1}
@@ -3231,7 +2834,7 @@ export default function App() {
                   />
                 </label>
                 <label>
-                  积分透支下限
+                  {t("settings.debtFloor")}
                   <input
                     type="number"
                     max={0}
@@ -3245,7 +2848,7 @@ export default function App() {
                   />
                 </label>
                 <label>
-                  未完成任务扣分比例 (0~1)
+                  {t("settings.penaltyRate")}
                   <input
                     type="number"
                     min={0}
@@ -3261,7 +2864,7 @@ export default function App() {
                   />
                 </label>
                 <label>
-                  时区
+                  {t("settings.timezone")}
                   <select
                     value={settings.timezone}
                     onChange={(event) =>
@@ -3271,18 +2874,18 @@ export default function App() {
                       }))
                     }
                   >
-                    <option value="Asia/Shanghai">Asia/Shanghai (推荐)</option>
-                    <option value="system">系统时区</option>
+                    <option value="Asia/Shanghai">{t("settings.tzShanghai")}</option>
+                    <option value="system">{t("settings.tzSystem")}</option>
                     <option value="UTC">UTC</option>
                   </select>
                 </label>
-                <button onClick={() => void saveSettings()}>保存基础规则</button>
+                <button onClick={() => void saveSettings()}>{t("settings.saveBasic")}</button>
               </div>
 
               <div className="panel card-inner">
-                <h3>系统集成</h3>
+                <h3>{t("settings.system")}</h3>
                 <label>
-                  开机启动
+                  {t("settings.launchOnLogin")}
                   <input
                     type="checkbox"
                     checked={launchOnLogin}
@@ -3290,14 +2893,14 @@ export default function App() {
                   />
                 </label>
                 <button disabled={savingLaunchOnLogin} onClick={() => void saveLaunchOnLoginSetting()}>
-                  {savingLaunchOnLogin ? "保存中..." : "保存开机启动设置"}
+                  {savingLaunchOnLogin ? t("settings.saving") : t("settings.saveLaunch")}
                 </button>
               </div>
 
               <div className="panel card-inner">
-                <h3>悬浮窗</h3>
+                <h3>{t("settings.overlay")}</h3>
                 <label>
-                  启用悬浮
+                  {t("settings.overlayEnable")}
                   <input
                     type="checkbox"
                     checked={overlay.enabled}
@@ -3307,7 +2910,7 @@ export default function App() {
                   />
                 </label>
                 <label>
-                  永远置顶
+                  {t("settings.overlayAlwaysOnTop")}
                   <input
                     type="checkbox"
                     checked={overlay.alwaysOnTop}
@@ -3317,7 +2920,7 @@ export default function App() {
                   />
                 </label>
                 <label>
-                  锁定窗口尺寸
+                  {t("settings.overlayLock")}
                   <input
                     type="checkbox"
                     checked={overlay.locked}
@@ -3327,7 +2930,7 @@ export default function App() {
                   />
                 </label>
                 <label>
-                  悬浮透明度 ({overlay.opacity.toFixed(2)})
+                  {t("settings.overlayOpacity")} ({overlay.opacity.toFixed(2)})
                   <input
                     type="range"
                     min={0.5}
@@ -3339,13 +2942,13 @@ export default function App() {
                     }
                   />
                 </label>
-                <button onClick={() => void saveOverlay()}>保存悬浮窗配置</button>
+                <button onClick={() => void saveOverlay()}>{t("settings.saveOverlay")}</button>
               </div>
 
               <div className="panel card-inner">
-                <h3>主题与样式</h3>
+                <h3>{t("settings.theme")}</h3>
                 <label>
-                  主题预设
+                  {t("settings.themePreset")}
                   <select
                     value={theme.presetId ?? "custom"}
                     onChange={(event) => {
@@ -3357,14 +2960,14 @@ export default function App() {
                       setTheme({ ...THEME_PRESETS[presetId], presetId });
                     }}
                   >
-                    <option value="fresh">清新</option>
-                    <option value="focus">专注</option>
-                    <option value="warm">暖色</option>
-                    <option value="custom">自定义</option>
+                    <option value="fresh">{t("settings.themeFresh")}</option>
+                    <option value="focus">{t("settings.themeFocus")}</option>
+                    <option value="warm">{t("settings.themeWarm")}</option>
+                    <option value="custom">{t("settings.themeCustom")}</option>
                   </select>
                 </label>
                 <label>
-                  主色
+                  {t("settings.primaryColor")}
                   <input
                     type="color"
                     value={theme.primaryColor}
@@ -3374,7 +2977,7 @@ export default function App() {
                   />
                 </label>
                 <label>
-                  辅助色
+                  {t("settings.accentColor")}
                   <input
                     type="color"
                     value={theme.accentColor}
@@ -3384,7 +2987,7 @@ export default function App() {
                   />
                 </label>
                 <label>
-                  背景色
+                  {t("settings.bgColor")}
                   <input
                     type="color"
                     value={theme.bgTint}
@@ -3394,7 +2997,7 @@ export default function App() {
                   />
                 </label>
                 <label>
-                  全局透明度 ({theme.opacity.toFixed(2)})
+                  {t("settings.globalOpacity")} ({theme.opacity.toFixed(2)})
                   <input
                     type="range"
                     min={0.5}
@@ -3407,7 +3010,7 @@ export default function App() {
                   />
                 </label>
                 <label>
-                  圆角倍率 ({theme.radiusScale.toFixed(2)})
+                  {t("settings.radiusScale")} ({theme.radiusScale.toFixed(2)})
                   <input
                     type="range"
                     min={0.8}
@@ -3420,7 +3023,7 @@ export default function App() {
                   />
                 </label>
                 <label>
-                  字体倍率 ({theme.fontScale.toFixed(2)})
+                  {t("settings.fontScale")} ({theme.fontScale.toFixed(2)})
                   <input
                     type="range"
                     min={0.9}
@@ -3433,7 +3036,7 @@ export default function App() {
                   />
                 </label>
                 <label>
-                  阴影等级 ({theme.shadowLevel})
+                  {t("settings.shadowLevel")} ({theme.shadowLevel})
                   <input
                     type="range"
                     min={0}
@@ -3446,19 +3049,19 @@ export default function App() {
                   />
                 </label>
                 <div className="row-actions">
-                  <button onClick={() => void saveTheme()}>保存主题</button>
-                  <button onClick={() => void resetTheme()}>恢复默认</button>
+                  <button onClick={() => void saveTheme()}>{t("settings.saveTheme")}</button>
+                  <button onClick={() => void resetTheme()}>{t("settings.resetTheme")}</button>
                 </div>
               </div>
 
               <div className="panel card-inner">
-                <h3>快捷键</h3>
+                <h3>{t("settings.shortcuts")}</h3>
                 <ul className="shortcut-list">
                   {sortedShortcutDrafts.map((binding) => (
                     <li key={`${binding.scope}:${binding.actionId}`}>
                       <div>
-                        <strong>{shortcutLabels[binding.actionId] ?? binding.actionId}</strong>
-                        <small>{binding.scope === "global" ? "全局" : "应用内"}</small>
+                        <strong>{getShortcutLabels(t)[binding.actionId] ?? binding.actionId}</strong>
+                        <small>{binding.scope === "global" ? t("settings.scopeGlobal") : t("settings.scopeInApp")}</small>
                       </div>
                       <input
                         value={binding.accelerator}
@@ -3473,7 +3076,7 @@ export default function App() {
                         }
                       />
                       <label className="inline-check">
-                        启用
+                        {t("settings.enabled")}
                         <input
                           type="checkbox"
                           checked={binding.enabled}
@@ -3488,34 +3091,46 @@ export default function App() {
                           }
                         />
                       </label>
-                      <button onClick={() => void saveShortcut(binding)}>保存</button>
+                      <button onClick={() => void saveShortcut(binding)}>{t("settings.shortcutSave")}</button>
                     </li>
                   ))}
                 </ul>
-                <button onClick={() => void resetShortcuts()}>恢复默认快捷键</button>
+                <button onClick={() => void resetShortcuts()}>{t("settings.resetShortcuts")}</button>
               </div>
 
               <div className="panel card-inner">
-                <h3>复制调试日志</h3>
-                <p className="helper-text">复现复制问题后，把这里的日志复制给我分析。</p>
+                <h3>{t("settings.clipboardDebug")}</h3>
+                <p className="helper-text">{t("settings.clipboardDebugDesc")}</p>
                 <div className="row-actions">
-                  <button className="ghost" onClick={clearClipboardDebugReport}>清空日志</button>
-                  <button onClick={() => void copyClipboardDebugReport()}>复制日志文本</button>
+                  <button className="ghost" onClick={clearClipboardDebugReport}>{t("settings.clearLog")}</button>
+                  <button onClick={() => void copyClipboardDebugReport()}>{t("settings.copyLog")}</button>
                 </div>
-                <small>当前条数: {clipboardLogs.length}</small>
+                <small>{t("settings.logCount", { count: String(clipboardLogs.length) })}</small>
                 <pre className="clipboard-debug-log">{clipboardLogText}</pre>
               </div>
 
               <div className="panel card-inner">
-                <h3>备份与导入</h3>
+                <h3>{t("settings.language")}</h3>
+                <label>
+                  {t("settings.langLabel")}
+                  <select value={locale} onChange={(event) => setLocale(event.target.value as Locale)}>
+                    {localeList.map((loc) => (
+                      <option key={loc} value={loc}>{localeLabels[loc]}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="panel card-inner">
+                <h3>{t("settings.backup")}</h3>
                 <div className="row-actions">
-                  <button onClick={() => void handleExportData()}>导出 JSON</button>
+                  <button onClick={() => void handleExportData()}>{t("settings.export")}</button>
                 </div>
                 <label>
-                  导入模式
+                  {t("settings.importMode")}
                   <select value={importMode} onChange={(event) => setImportMode(event.target.value as SaveMode)}>
-                    <option value="replace">覆盖导入</option>
-                    <option value="merge">合并导入</option>
+                    <option value="replace">{t("settings.importReplace")}</option>
+                    <option value="merge">{t("settings.importMerge")}</option>
                   </select>
                 </label>
                 <input
@@ -3536,10 +3151,10 @@ export default function App() {
       {showPointsPanel && (
         <div className="modal-mask" onClick={() => setShowPointsPanel(false)}>
           <div className="modal card points-modal" onClick={(event) => event.stopPropagation()}>
-            <h3>当前积分</h3>
+            <h3>{t("points.title")}</h3>
             <strong>{formatPoints(points)}</strong>
-            <p>可用快捷键: `Cmd+0`（应用内） / `Ctrl+Option+0`（全局）</p>
-            <button onClick={() => setShowPointsPanel(false)}>关闭</button>
+            <p>{t("points.shortcutHint")}</p>
+            <button onClick={() => setShowPointsPanel(false)}>{t("points.close")}</button>
           </div>
         </div>
       )}
@@ -3547,13 +3162,13 @@ export default function App() {
       {showQuickPanel && (
         <div className="modal-mask" onClick={() => setShowQuickPanel(false)}>
           <div className="modal card" onClick={(event) => event.stopPropagation()}>
-            <h3>全局快捷面板</h3>
-            <button onClick={() => void handleShortcutAction("show_points")}>显示当前积分</button>
-            <button onClick={() => void handleShortcutAction("quick_new_task")}>快速新增任务</button>
-            <button onClick={() => void handleShortcutAction("quick_checkin")}>快速习惯打卡</button>
-            <button onClick={() => void handleShortcutAction("quick_redeem")}>快速兑换商品</button>
-            <button onClick={() => void handleShortcutAction("toggle_overlay")}>切换悬浮窗</button>
-            <button onClick={() => setShowQuickPanel(false)}>关闭</button>
+            <h3>{t("quickPanel.title")}</h3>
+            <button onClick={() => void handleShortcutAction("show_points")}>{t("quickPanel.showPoints")}</button>
+            <button onClick={() => void handleShortcutAction("quick_new_task")}>{t("quickPanel.newTask")}</button>
+            <button onClick={() => void handleShortcutAction("quick_checkin")}>{t("quickPanel.checkin")}</button>
+            <button onClick={() => void handleShortcutAction("quick_redeem")}>{t("quickPanel.redeem")}</button>
+            <button onClick={() => void handleShortcutAction("toggle_overlay")}>{t("quickPanel.toggleOverlay")}</button>
+            <button onClick={() => setShowQuickPanel(false)}>{t("quickPanel.close")}</button>
           </div>
         </div>
       )}
@@ -3568,20 +3183,20 @@ export default function App() {
               void submitActionNoteDialog();
             }}
           >
-            <h3>{actionNoteDialog.kind === "task" ? "完成任务" : "习惯打卡"}</h3>
-            <p className="helper-text">目标: {actionNoteDialog.targetLabel}</p>
+            <h3>{actionNoteDialog.kind === "task" ? t("actionNote.taskTitle") : t("actionNote.habitTitle")}</h3>
+            <p className="helper-text">{t("actionNote.target", { label: actionNoteDialog.targetLabel })}</p>
             <input
               autoFocus
-              placeholder="备注（可空，按 Enter 可直接提交）"
+              placeholder={t("actionNote.placeholder")}
               value={actionNoteDialog.note}
               onChange={(event) =>
                 setActionNoteDialog((current) => (current ? { ...current, note: event.target.value } : current))
               }
             />
             <div className="row-actions">
-              <button type="submit">{actionNoteDialog.kind === "task" ? "完成" : "打卡"}</button>
+              <button type="submit">{actionNoteDialog.kind === "task" ? t("actionNote.taskSubmit") : t("actionNote.habitSubmit")}</button>
               <button type="button" className="ghost" onClick={() => setActionNoteDialog(null)}>
-                取消
+                {t("actionNote.cancel")}
               </button>
             </div>
           </form>
@@ -3597,6 +3212,20 @@ export default function App() {
         <div className="error-toast" onClick={() => setError(null)}>
           {error}
         </div>
+      )}
+
+      {lightbox.imageSrc && (
+        <Lightbox
+          imageSrc={lightbox.imageSrc}
+          zoom={lightbox.zoom}
+          pan={lightbox.pan}
+          onClose={lightbox.close}
+          onWheel={lightbox.onWheel}
+          onMouseDown={lightbox.onMouseDown}
+          onMouseMove={lightbox.onMouseMove}
+          onMouseUp={lightbox.onMouseUp}
+          onMouseLeave={lightbox.onMouseLeave}
+        />
       )}
     </div>
   );
