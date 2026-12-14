@@ -137,6 +137,8 @@ export const tauriClient: DataClient = {
   listStickers: () => invoke("list_stickers_cmd"),
 
   agentSend: (threadId, message, purpose) => invoke("agent_send_cmd", { threadId, message, purpose }),
+  agentConfirmations: () => invoke("agent_confirmations_cmd"),
+  agentDecide: (runId, index, minutes) => invoke("agent_decide_cmd", { runId, index, minutes }),
   agentUndo: (runId) => invoke("agent_undo_cmd", { runId }),
   agentListThreads: () => invoke("agent_list_threads_cmd"),
   agentCreateThread: (title) => invoke("agent_create_thread_cmd", { title }),

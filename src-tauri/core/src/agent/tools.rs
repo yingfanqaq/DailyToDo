@@ -158,6 +158,16 @@ fn defs() -> Vec<Def> {
     let id = |d: &str| json!({ "type": "string", "description": d });
     let date = |d: &str| json!({ "type": "string", "description": format!("{d}（YYYY-MM-DD，或 today/tomorrow）") });
     vec![
+        Def {
+            name: "ask_checkin",
+            desc: "有多个可能目标或本次内容可能替代原任务时，展示选择卡。只传今日待办 ID，title 填实际做的内容，replace 表示可能改做了另一项。单独调用，等待用户点选。",
+            schema: obj(json!({
+                "title": { "type": "string" },
+                "task_ids": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+                "replace": { "type": "boolean" }
+            }), &["title", "task_ids", "replace"]),
+            mutating: false, memory: false,
+        },
         Def { name: "get_day", desc: "查看某天的全部任务（含跨天任务）、容量、已排时长、复习积压。用户提到「今天/明天的计划」时先调用。", schema: obj(json!({ "date": date("日期，默认今天") }), &[]), mutating: false, memory: false },
         Def { name: "list_routines", desc: "列出所有常规计划（routine）：节奏、时长范围、本周预算执行情况、课程进度、替代项。修改或记时间前用它拿 routine id。", schema: obj(json!({}), &[]), mutating: false, memory: false },
         Def { name: "get_week_budget", desc: "查看某周每个预算型常规的目标/已完成/剩余、结转余额、暂停或替代原因，以及上周整体完成率。", schema: obj(json!({ "date": date("该周内任意一天，默认今天") }), &[]), mutating: false, memory: false },

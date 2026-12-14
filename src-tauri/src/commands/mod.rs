@@ -1113,6 +1113,23 @@ pub async fn agent_send_cmd(
 }
 
 #[tauri::command]
+pub fn agent_confirmations_cmd(
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<dailytodo_core::agent::confirmation::Confirmation>> {
+    with_conn(&state, |c| dailytodo_core::agent::confirmation::list(c))
+}
+
+#[tauri::command]
+pub fn agent_decide_cmd(
+    state: State<'_, AppState>,
+    run_id: String,
+    index: Option<usize>,
+    minutes: Option<i64>,
+) -> CmdResult<AgentRunRecord> {
+    with_conn(&state, |c| dailytodo_core::agent::confirmation::decide(c, &run_id, index, minutes))
+}
+
+#[tauri::command]
 pub fn agent_undo_cmd(state: State<'_, AppState>, run_id: String) -> CmdResult<UndoResult> {
     with_conn(&state, |c| engine::undo_run(c, &run_id))
 }
@@ -1193,7 +1210,7 @@ pub async fn agent_weekly_plan_cmd(
         RunRequest {
             purpose: Purpose::Planning,
             thread_id: None,
-            message: format!("新的一周（{week} 起）开始啦，帮我看看上周的执行情况和这周的预算安排，需要的话直接调整。"),
+            message: format!("新的一周（{week} 起）开始啦，帮我看看上周的执行情况和这周的预算安排，有必要时提出建议，等我确认。"),
             max_steps: None,
         },
         &emit,

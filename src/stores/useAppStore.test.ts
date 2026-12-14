@@ -5,6 +5,8 @@ import { useAppStore } from "./useAppStore";
 vi.mock("../api/tauriTransport", () => ({
   dataClient: {
     startFocus: vi.fn(),
+    agentDecide: vi.fn(),
+    agentConfirmations: vi.fn().mockResolvedValue([]),
     saveFocus: vi.fn(),
     completeTaskEx: vi.fn(),
     getDayPlan: vi.fn(),
@@ -53,4 +55,15 @@ it("keeps unsaved time available after a failed write", async () => {
   expect(useAppStore.getState().timer?.accumulatedMs).toBe(180000);
   await store.stopTimer(true);
   expect(useAppStore.getState().timer).toBeNull();
+});
+
+it("leaves a timed task alone when a replacement is selected", async () => {
+  const store = useAppStore.getState();
+  await store.startTimer(task);
+  await store.decide({
+    runId: "r", threadId: "t", question: "替换？", minutes: 20, askMinutes: true, stale: false,
+    choices: [{ label: "替换并完成", detail: "A → B", taskId: task.id }]
+  }, 0, 20);
+  expect(dataClient.agentDecide).not.toHaveBeenCalled();
+  expect(useAppStore.getState().timer?.taskId).toBe(task.id);
 });

@@ -33,6 +33,7 @@ import type {
   TaskItem,
   WeeklySeason,
   AgentEvent,
+  AgentConfirmation,
   AgentMessageRecord,
   AgentRunRecord,
   AgentThread,
@@ -203,6 +204,8 @@ export interface DataClient {
   listStickers: () => Promise<Sticker[]>;
 
   agentSend: (threadId: string | null, message: string, purpose?: string) => Promise<AgentRunRecord>;
+  agentConfirmations: () => Promise<AgentConfirmation[]>;
+  agentDecide: (runId: string, index: number | null, minutes: number | null) => Promise<AgentRunRecord>;
   agentUndo: (runId: string) => Promise<UndoResult>;
   agentListThreads: () => Promise<AgentThread[]>;
   agentCreateThread: (title?: string) => Promise<AgentThread>;

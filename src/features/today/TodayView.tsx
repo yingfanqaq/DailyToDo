@@ -24,6 +24,7 @@ import { useAppStore } from "../../stores/useAppStore";
 import type { FeelingType, Section, TaskItem } from "../../types";
 import { addDaysYmd, FEELING_META, formatMinutes } from "../../utils/format";
 import { LiveSteps, RunChanges } from "../agent/AgentBits";
+import { ConfirmationCards } from "../agent/ConfirmationCards";
 import { MarkdownPlanPanel } from "./MarkdownPlanPanel";
 import { TaskRow } from "./TaskRow";
 
@@ -246,7 +247,7 @@ export function TodayView({ mdModeToggleSignal }: TodayViewProps) {
         </div>
 
         <AnimatePresence>
-          {(agentRunning || inlineReply) && (
+          {(agentRunning || (inlineReply && inlineReply.run?.status !== "pending")) && (
             <motion.div
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: "auto" }}
@@ -277,6 +278,8 @@ export function TodayView({ mdModeToggleSignal }: TodayViewProps) {
           )}
         </AnimatePresence>
       </section>
+
+      <ConfirmationCards />
 
       {/* ── Load meter & day controls ── */}
       <section className="flex flex-wrap items-center gap-x-5 gap-y-3 px-1">

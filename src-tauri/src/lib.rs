@@ -150,6 +150,8 @@ pub fn run() {
             commands::delete_memory_cmd,
             commands::list_stickers_cmd,
             commands::agent_send_cmd,
+            commands::agent_confirmations_cmd,
+            commands::agent_decide_cmd,
             commands::agent_undo_cmd,
             commands::agent_list_threads_cmd,
             commands::agent_create_thread_cmd,

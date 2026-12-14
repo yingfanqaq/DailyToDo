@@ -73,7 +73,7 @@ export function TaskRow({ task, sections, compact = false, viewDate, onChanged }
 
   const isDone = task.status === "done";
   const goal = useMemo(() => goals.find((g) => g.id === task.goalId), [goals, task.goalId]);
-  const prompts = goal?.spec?.prompts ?? [];
+  const prompts = task.meta.replacementOf ? [] : goal?.spec?.prompts ?? [];
   const progress = viewDate ? dayIndex(task, viewDate) : null;
   const doneSteps = task.steps.filter((s) => s.done).length;
   const timing = timer?.taskId === task.id;

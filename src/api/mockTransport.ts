@@ -7,6 +7,7 @@ import type { DataClient } from "./client";
 import { todayYmd } from "../utils/format";
 import type {
   AgentEvent,
+  AgentConfirmation,
   AgentMessageRecord,
   AgentRunRecord,
   AgentThread,
@@ -249,6 +250,7 @@ let coins = 128;
 const threads: AgentThread[] = [{ id: "t1", title: "BBC 听完了", createdAt: now(), updatedAt: now() }];
 const messages: AgentMessageRecord[] = [];
 const runs: AgentRunRecord[] = [];
+const confirmations = new Map<string, AgentConfirmation>();
 const listeners = new Set<(e: AgentEvent) => void>();
 const emit = (e: AgentEvent) => listeners.forEach((l) => l(e));
 
@@ -395,8 +397,32 @@ const impl: Partial<DataClient> = {
   },
   listStickers: async () => stickers,
   agentListThreads: async () => threads,
-  agentMessages: async () => messages,
-  agentRuns: async () => runs,
+  agentMessages: async (threadId) => messages.filter((m) => m.threadId === threadId),
+  agentRuns: async (threadId) => runs.filter((r) => !threadId || r.threadId === threadId),
+  agentConfirmations: async () => [...confirmations.values()],
+  agentDecide: async (runId, index, minutes) => {
+    const card = confirmations.get(runId);
+    const run = runs.find((r) => r.id === runId);
+    if (!card || !run) throw new Error("这条建议已处理");
+    const target = tasks.find((t) => t.goalId === "g-bsj")!;
+    if (index !== null) {
+      if (index === 0) {
+        target.title = card.choices[0].detail;
+        target.status = "done";
+        target.actualMinutes = minutes;
+      } else {
+        tasks.push(task({ title: card.choices[0].detail, sectionId: JP, tier: "bonus",
+          status: "done", actualMinutes: minutes, estMinutes: minutes ?? 30 }));
+      }
+      run.actions = [{ tool: index ? "add_task" : "complete_task", summary: card.choices[index].label, ok: true }];
+    }
+    run.status = index === null ? "cancelled" : "done";
+    run.finalMessage = index === null ? "已取消，没有修改计划。" : `已记录 ${minutes} 分钟。`;
+    confirmations.delete(runId);
+    messages.push({ id: id(), threadId: card.threadId, runId, role: "assistant", content: run.finalMessage,
+      reasoning: null, toolCalls: [], toolCallId: null, toolName: null, createdAt: now() });
+    return { ...run };
+  },
   agentCreateThread: async () => {
     const t = { id: id(), title: "和团子聊聊", createdAt: now(), updatedAt: now() };
     threads.unshift(t);
@@ -411,6 +437,23 @@ const impl: Partial<DataClient> = {
     const target = tasks.find((t) => t.status === "pending" && message.includes(t.title.slice(0, 3))) ?? tasks.find((t) => t.status === "pending" && t.tier !== "review");
     messages.push({ id: id(), threadId: threadId ?? "t1", runId, role: "user", content: message, reasoning: null, toolCalls: [], toolCallId: null, toolName: null, createdAt: now() });
     emit({ kind: "runStarted", runId, purpose: "chat", model: "deepseek-flash" });
+    const podcast = message.match(/听了\s*(.+?)\s*[播博]客/);
+    const listening = tasks.find((task) => task.goalId === "g-bsj" && task.status === "pending");
+    if (podcast && listening) {
+      const title = `${podcast[1]} 播客`;
+      const question = `要把今天的「${listening.title}」换成「${title}」并完成吗？`;
+      const thread = threadId ?? "t1";
+      confirmations.set(runId, { runId, threadId: thread, question, askMinutes: true, stale: false,
+        minutes: Number(message.match(/(\d+)\s*分钟/)?.[1]) || null,
+        choices: [{ label: "替换并完成", detail: title, taskId: listening.id }, { label: "另记为计划外完成", detail: "保留原任务" }] });
+      const run: AgentRunRecord = { id: runId, threadId: thread, purpose: "chat", model: "demo",
+        status: "pending", finalMessage: question, actions: [], undoable: false, tokensIn: 0, tokensOut: 0,
+        error: null, createdAt: now(), updatedAt: now() };
+      runs.unshift(run);
+      messages.push({ id: id(), threadId: thread, runId, role: "assistant", content: question,
+        reasoning: null, toolCalls: [], toolCallId: null, toolName: null, createdAt: now() });
+      return run;
+    }
     await sleep(500);
     emit({ kind: "toolCall", runId, callId: "c1", name: "get_day", arguments: "{}" });
     await sleep(400);

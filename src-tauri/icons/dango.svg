@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="sakura" x2="0" y2="1">
+      <stop stop-color="#ffb7ad"/>
+      <stop offset=".5" stop-color="#ff8799"/>
+      <stop offset="1" stop-color="#e75579"/>
+    </linearGradient>
+    <linearGradient id="mochi" x2=".2" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".72" stop-color="#fffaf0"/>
+      <stop offset="1" stop-color="#f5e3d6"/>
+    </linearGradient>
+    <linearGradient id="matcha" x2=".4" y2="1">
+      <stop stop-color="#bef383"/>
+      <stop offset="1" stop-color="#65cd78"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sakura)" d="M60 8C86 8 95 8 104 16S112 34 112 60 112 95 104 104 86 112 60 112 25 112 16 104 8 86 8 60 8 25 16 16 34 8 60 8Z"/>
+  <path fill="none" stroke="#fff" stroke-opacity=".43" stroke-width="1.3" d="M10 40Q10 22 20 16C28 10 40 10 60 10S92 10 100 16Q110 22 110 40"/>
+  <ellipse cx="60" cy="94" rx="31" ry="5.5" fill="#ae345a" opacity=".45"/>
+  <g transform="translate(12 11) scale(.8)" stroke-linecap="round" stroke-linejoin="round">
+    <g stroke="#22593e" stroke-width="3.6">
+      <path d="M60 36Q58 23 61 16" fill="none"/>
+      <path d="M60 20C53 7 38 10 35 13 36 23 49 28 60 20Z" fill="#6fce82"/>
+      <path d="M60 20C61 7 78 2 87 7 84 19 73 25 60 20Z" fill="url(#matcha)"/>
+    </g>
+    <path d="M60 31C94 31 108 58 104.5 81 101.5 100 85 107 60 107 35 107 18.5 100 15.5 81 12 58 26 31 60 31Z" fill="url(#mochi)" stroke="#492f43" stroke-width="3.7"/>
+    <path d="M23 87C36 101 84 101 97 87 91 99 78 104 60 104 42 104 29 99 23 87Z" fill="#e9d7ce"/>
+    <ellipse cx="43" cy="46" rx="8" ry="4" fill="#fff" transform="rotate(-22 43 46)"/>
+    <g fill="#ff9dae">
+      <ellipse cx="35" cy="78" rx="8.4" ry="4.9"/>
+      <ellipse cx="85" cy="78" rx="8.4" ry="4.9"/>
+    </g>
+    <g fill="#3b2a3f">
+      <ellipse cx="44" cy="67" rx="4.2" ry="5"/>
+      <ellipse cx="76" cy="67" rx="4.2" ry="5"/>
+    </g>
+    <path d="M52 78Q56 84 60 78 64 84 68 78" stroke="#3b2a3f" stroke-width="3.4" fill="none"/>
+  </g>
+</svg>

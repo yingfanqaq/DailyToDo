@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { dataClient } from "../api/tauriTransport";
 import type {
   AgentEvent,
+  AgentConfirmation,
   AgentMessageRecord,
   AgentRunRecord,
   AgentThread,
@@ -101,6 +102,10 @@ interface AppStoreState {
   agentRunning: boolean;
   liveSteps: LiveStep[];
   lastRun: AgentRunRecord | null;
+  confirmations: AgentConfirmation[];
+  deciding: boolean;
+  refreshConfirmations: () => Promise<void>;
+  decide: (card: AgentConfirmation, index: number | null, minutes: number | null) => Promise<void>;
   inlineReply: { text: string; run: AgentRunRecord | null; error?: string } | null;
 
   timer: FocusTimer | null;
@@ -283,6 +288,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   agentRunning: false,
   liveSteps: [],
   lastRun: null,
+  confirmations: [],
+  deciding: false,
   inlineReply: null,
 
   timer: loadTimer(),
@@ -397,13 +404,16 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
     try {
       const run = await dataClient.agentWeeklyPlan(false);
-      if (run && run.status === "done") {
+      if (run && (run.status === "done" || run.status === "pending")) {
         await Promise.all([get().refreshDay(), get().loadThreads()]);
         get().pushToast({
           tone: "success",
-          message: `${settings.mascotName}做好了这周的规划 🗓️`,
+          message: run.status === "pending" ? "本周调整正在等你确认" : `${settings.mascotName}做好了这周的规划 🗓️`,
           actionLabel: "去看看",
-          onAction: () => get().setActiveTab("agent")
+          onAction: () => {
+            set({ activeThreadId: run.threadId });
+            get().setActiveTab("agent");
+          }
         });
       }
     } catch {
@@ -416,6 +426,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     try {
       const bundle = await dataClient.getDayPlan(target);
       set({ dayBundle: bundle, planDate: bundle.planDate, todayDate: bundle.todayDate, coinBalance: bundle.coinBalance, sections: bundle.sections });
+      if (get().confirmations.length) await get().refreshConfirmations();
     } catch (err) {
       get().pushToast({ tone: "error", message: errMsg(err) });
     }
@@ -562,9 +573,42 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
   },
 
+  refreshConfirmations: async () => {
+    const cards = await dataClient.agentConfirmations();
+    set({ confirmations: cards });
+  },
+
+  decide: async (card, index, minutes) => {
+    if (get().deciding || get().agentRunning) return;
+    const timer = get().timer;
+    if (timer && index !== null && card.choices[index]?.taskId === timer.taskId) {
+      get().pushToast({ tone: "info", message: `「${timer.title}」还在计时，请先结束计时，再核对用时。` });
+      return;
+    }
+    set({ deciding: true });
+    try {
+      const run = await dataClient.agentDecide(card.runId, index, minutes);
+      set((s) => ({
+        lastRun: run,
+        confirmations: s.confirmations.filter((item) => item.runId !== card.runId),
+        inlineReply: s.activeTab === "today" || s.inlineReply?.run?.id === card.runId
+          ? { text: run.finalMessage, run } : s.inlineReply,
+        liveSteps: []
+      }));
+      await Promise.all([get().refreshDay(), get().refreshGoalsAndSections(), get().loadThreads(), get().refreshReviews()]);
+      if (run.actions.some((a) => a.tool === "remember" || a.tool === "forget")) await get().refreshMemories();
+      get().pushToast({ tone: "success", message: index == null ? "已取消，计划不变" : "已按你的选择更新" });
+    } catch (err) {
+      get().pushToast({ tone: "error", message: errMsg(err) });
+      await get().refreshConfirmations();
+    } finally {
+      set({ deciding: false });
+    }
+  },
+
   loadThreads: async () => {
     try {
-      const threads = await dataClient.agentListThreads();
+      const [threads] = await Promise.all([dataClient.agentListThreads(), get().refreshConfirmations()]);
       set({ threads });
       const current = get().activeThreadId;
       // Keep the open thread; otherwise continue today's latest one, or start fresh on a new day.
@@ -596,8 +640,17 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   sendToAgent: async (message, opts) => {
     const text = message.trim();
-    if (!text || get().agentRunning) return null;
+    if (!text || get().agentRunning || get().deciding) return null;
     const threadId = get().activeThreadId;
+    const pending = get().confirmations.filter((card) => opts?.inline || card.threadId === threadId);
+    if (pending.length && /^(确认|可以|好的?|同意|是的?|取消|算了|不用了)[。！!]*$/.test(text)) {
+      if (pending.length === 1 && /^(取消|算了|不用了)/.test(text)) {
+        await get().decide(pending[0], null, null);
+      } else {
+        get().pushToast({ tone: "info", message: "请在「等你确认」卡片里点选具体操作，当前计划还没有改动。" });
+      }
+      return null;
+    }
     const optimistic: AgentMessageRecord = {
       id: `local-${uid()}`,
       threadId: threadId ?? "",

@@ -175,6 +175,8 @@ async fn adds_multi_day_task_and_routine_and_remembers() {
     let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None, message: "这三天读 LGM 顺便跑代码；另外两周内每天背 20 个 GRE 单词".into(), max_steps: None }, &|_| {})
         .await
         .unwrap();
+    assert_eq!(run.status, "pending");
+    let run = super::confirmation::decide(&deps.db.lock(), &run.id, Some(0), None).unwrap();
     assert!(run.actions.iter().all(|a| a.ok), "{:?}", run.actions);
     let conn = deps.db.lock();
     let tue = list_tasks_active_on(&conn, "2026-12-15").unwrap();
@@ -186,6 +188,217 @@ async fn adds_multi_day_task_and_routine_and_remembers() {
     // the papers block shrank because the LGM window covers part of today
     let papers = today.iter().find(|t| t.title.starts_with("论文精读")).unwrap();
     assert!(papers.est_minutes < 330, "papers est {}", papers.est_minutes);
+}
+
+#[tokio::test]
+async fn a_different_podcast_waits_instead_of_inventing_a_completion() {
+    let (deps, script) = setup();
+    let bbc = find_task(&deps, "BBC");
+    script.replies.lock().extend([
+        reply("", None, vec![("add_task", r#"{"title":"The Daily","done":true,"actual_minutes":25,"section":"英语"}"#.into())]),
+        reply("已经记录", None, vec![]),
+    ]);
+    let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None,
+        message: "我听了 The Daily 播客，25分钟。".into(), max_steps: None }, &|_| {}).await.unwrap();
+    assert_eq!(run.status, "pending");
+    assert!(run.final_message.contains("The Daily") && run.final_message.contains("BBC"));
+    let db = deps.db.lock();
+    assert_eq!(get_task_by_id(&db, &bbc.id).unwrap().unwrap().status, "pending");
+    assert!(crate::domain::timelog::list_logs(&db, "2026-12-14", "2026-12-14", None).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn confirmation_is_atomic_one_shot_and_undoable() {
+    let (deps, _) = setup();
+    let task = find_task(&deps, "BBC");
+    let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None,
+        message: "我听了B博客".into(), max_steps: None }, &|_| {}).await.unwrap();
+    let db = deps.db.lock();
+    let card = super::confirmation::list(&db).unwrap().remove(0);
+    assert_eq!(card.run_id, run.id);
+    assert!(card.minutes.is_none());
+    assert!(super::confirmation::decide(&db, &run.id, Some(0), None).is_err());
+    let applied = super::confirmation::decide(&db, &run.id, Some(0), Some(25)).unwrap();
+    assert!(applied.undoable);
+    let after = get_task_by_id(&db, &task.id).unwrap().unwrap();
+    assert_eq!(after.title, "B 播客");
+    assert_eq!(after.actual_minutes, Some(25));
+    assert_eq!(after.status, "done");
+    assert!(after.steps.is_empty());
+    assert!(super::confirmation::decide(&db, &run.id, Some(0), Some(25)).is_err());
+    assert!(super::confirmation::list(&db).unwrap().is_empty());
+    assert_eq!(undo_run(&db, &run.id).unwrap().skipped_conflicts, 0);
+    let restored = get_task_by_id(&db, &task.id).unwrap().unwrap();
+    assert_eq!((restored.title, restored.status), (task.title, task.status));
+    assert_eq!(restored.steps.len(), task.steps.len());
+    assert_eq!(current_balance(&db).unwrap(), 0.0);
+}
+
+#[tokio::test]
+async fn weekly_changes_are_previewed_and_cancellable() {
+    let (deps, script) = setup();
+    let day = "2026-12-14";
+    let run_plan = || async {
+        script.replies.lock().push_back(reply("", None, vec![
+            ("apply_day_plan", r#"{"date":"2026-12-14","capacity_minutes":180}"#.into()),
+        ]));
+        run_agent(&deps, RunRequest { purpose: Purpose::Planning, thread_id: None,
+            message: "帮我调整本周".into(), max_steps: None }, &|_| {}).await.unwrap()
+    };
+    let capacity = || crate::domain::planning::get_day_plan_optional(&deps.db.lock(), day).unwrap().unwrap().capacity_minutes;
+    let before = capacity();
+    let run = run_plan().await;
+    assert_eq!(run.status, "pending");
+    assert_eq!(capacity(), before);
+    let card = super::confirmation::list(&deps.db.lock()).unwrap().remove(0);
+    assert!(!card.ask_minutes);
+    assert!(card.choices[0].detail.contains("180"));
+    super::confirmation::decide(&deps.db.lock(), &run.id, None, None).unwrap();
+    assert_eq!(capacity(), before);
+    let run = run_plan().await;
+    super::confirmation::decide(&deps.db.lock(), &run.id, Some(0), None).unwrap();
+    assert_eq!(capacity(), Some(180));
+    assert_eq!(undo_run(&deps.db.lock(), &run.id).unwrap().skipped_conflicts, 0);
+    assert_eq!(capacity(), before);
+}
+
+#[tokio::test]
+async fn model_can_nominate_candidates_but_cannot_confirm_a_stale_choice() {
+    let (deps, script) = setup();
+    let task = find_task(&deps, "BBC");
+    script.replies.lock().push_back(reply("", None, vec![("ask_checkin",
+        serde_json::json!({"title":"Science Friday","task_ids":[short(&task.id)],"replace":true}).to_string())]));
+    let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None,
+        message: "换成 Science Friday 了，花了 18 分钟".into(), max_steps: None }, &|_| {}).await.unwrap();
+    assert_eq!(run.status, "pending");
+    let db = deps.db.lock();
+    let card = super::confirmation::list(&db).unwrap().remove(0);
+    assert_eq!(card.minutes, Some(18));
+    crate::domain::planning::toggle_task_step(&db, &task.id, &task.steps[0].id, true).unwrap();
+    assert!(super::confirmation::decide(&db, &run.id, Some(0), None).is_err());
+    assert!(super::confirmation::list(&db).unwrap()[0].stale);
+    super::confirmation::decide(&db, &run.id, None, None).unwrap();
+    assert_eq!(get_task_by_id(&db, &task.id).unwrap().unwrap().status, "pending");
+}
+
+#[tokio::test]
+async fn podcast_extra_stays_separate_and_japanese_has_multiple_candidates() {
+    let (deps, script) = setup();
+    let bbc = find_task(&deps, "BBC");
+    for message in ["我听了 B 播客，25 分钟", "今天日语学了一小时"] {
+        let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None,
+            message: message.into(), max_steps: None }, &|_| {}).await.unwrap();
+        let db = deps.db.lock();
+        let card = super::confirmation::list(&db).unwrap().remove(0);
+        assert_eq!(run.id, card.run_id);
+        if message.contains("播客") {
+            assert_eq!(card.minutes, Some(25));
+            let extra = card.choices.iter().position(|c| c.label.contains("计划外")).unwrap();
+            super::confirmation::decide(&db, &run.id, Some(extra), None).unwrap();
+            let tasks = list_tasks_active_on(&db, "2026-12-14").unwrap();
+            assert!(tasks.iter().any(|t| t.id == bbc.id && t.status == "pending"));
+            assert!(tasks.iter().any(|t| t.title == "B 播客" && t.actual_minutes == Some(25) && t.goal_id.is_none()));
+        } else {
+            assert_eq!(card.minutes, Some(60));
+            assert!(card.choices.iter().any(|c| c.label.contains("N1")));
+            assert!(card.choices.iter().any(|c| c.label.contains("新标日")));
+            assert!(card.choices.iter().any(|c| c.label.contains("只记时间")));
+            super::confirmation::decide(&db, &run.id, None, None).unwrap();
+        }
+    }
+    assert!(script.seen.lock().is_empty());
+}
+
+#[tokio::test]
+async fn direct_completion_cannot_be_followed_by_a_second_unapproved_write() {
+    let (deps, script) = setup();
+    let task = find_task(&deps, "BBC");
+    script.replies.lock().extend([
+        reply("", None, vec![("complete_task", format!(r#"{{"task_id":"{}","actual_minutes":30}}"#, task.id))]),
+        reply("", None, vec![("add_task", r#"{"title":"额外训练","section":"英语"}"#.into())]),
+        reply("BBC 已完成。", None, vec![]),
+    ]);
+    let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None,
+        message: "BBC 听完了，30分钟".into(), max_steps: None }, &|_| {}).await.unwrap();
+    let db = deps.db.lock();
+    assert_eq!(run.status, "done");
+    assert!(run.undoable);
+    assert!(super::confirmation::list(&db).unwrap().is_empty());
+    assert!(!list_tasks_active_on(&db, "2026-12-14").unwrap().iter().any(|t| t.title == "额外训练"));
+    undo_run(&db, &run.id).unwrap();
+    assert_eq!(get_task_by_id(&db, &task.id).unwrap().unwrap().status, "pending");
+}
+
+#[tokio::test]
+async fn vague_study_report_requires_a_video_count() {
+    let (deps, _) = setup();
+    let task = find_task(&deps, "新标日");
+    let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None,
+        message: "日语学了30分钟".into(), max_steps: None }, &|_| {}).await.unwrap();
+    let db = deps.db.lock();
+    let card = super::confirmation::list(&db).unwrap().remove(0);
+    let first = card.choices.iter().position(|c| c.label.contains("新标日") && c.label.contains("1 个视频"))
+        .expect("choose a single video");
+    super::confirmation::decide(&db, &run.id, Some(first), None).unwrap();
+    let done = get_task_by_id(&db, &task.id).unwrap().unwrap();
+    assert_eq!(done.actual_minutes, Some(30));
+    assert_eq!(done.meta["completedParts"], 1);
+}
+
+#[tokio::test]
+async fn stale_yesterday_card_cannot_start_a_new_routine() {
+    let (deps, _) = setup();
+    let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None,
+        message: "今天听了B博客，25分钟".into(), max_steps: None }, &|_| {}).await.unwrap();
+    let db = deps.db.lock();
+    let card = super::confirmation::list(&db).unwrap().remove(0);
+    let routine = card.choices.iter().position(|c| c.label.contains("每日常规")).unwrap();
+    set_today_override(Some(NaiveDate::from_ymd_opt(2026, 12, 15).unwrap()));
+    assert!(super::confirmation::list(&db).unwrap()[0].stale);
+    assert!(super::confirmation::decide(&db, &run.id, Some(routine), None).is_err());
+    set_today_override(Some(NaiveDate::from_ymd_opt(2026, 12, 14).unwrap()));
+    super::confirmation::decide(&db, &run.id, Some(routine), None).unwrap();
+    assert!(!list_tasks_active_on(&db, "2026-12-14").unwrap().iter().any(|t| t.title == "B 播客"));
+    plan_day(&db, "2026-12-15", &PlanOptions::default()).unwrap();
+    assert!(list_tasks_active_on(&db, "2026-12-15").unwrap().iter().any(|t| t.title == "B 播客" && t.est_minutes == 25));
+}
+
+#[tokio::test]
+async fn a_custom_podcast_title_is_an_explicit_choice_and_survives_undo() {
+    let (deps, script) = setup();
+    let task = find_task(&deps, "BBC");
+    deps.db.lock().execute("UPDATE tasks SET title='A博客', user_touched=1 WHERE id=?1", [&task.id]).unwrap();
+    let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None,
+        message: "我听了B博客".into(), max_steps: None }, &|_| {}).await.unwrap();
+    let db = deps.db.lock();
+    let card = super::confirmation::list(&db).unwrap().remove(0);
+    assert!(card.question.contains("A博客") && card.question.contains("B 播客"));
+    assert_eq!(card.choices[0].label, "替换并完成");
+    assert!(script.seen.lock().is_empty());
+    assert_eq!(get_task_by_id(&db, &task.id).unwrap().unwrap().title, "A博客");
+    super::confirmation::decide(&db, &run.id, Some(0), Some(18)).unwrap();
+    assert_eq!(get_task_by_id(&db, &task.id).unwrap().unwrap().title, "B 播客");
+    undo_run(&db, &run.id).unwrap();
+    assert_eq!(get_task_by_id(&db, &task.id).unwrap().unwrap().title, "A博客");
+}
+
+#[tokio::test]
+async fn a_model_cannot_guess_or_drop_reported_minutes_on_a_direct_checkin() {
+    for actual in ["", r#","actual_minutes":"70""#] {
+        let (deps, script) = setup();
+        let bbc = find_task(&deps, "BBC");
+        script.replies.lock().extend([
+            reply("", None, vec![("complete_task", format!(r#"{{"task_id":"{}"{actual}}}"#, bbc.id))]),
+            reply("已完成", None, vec![]),
+        ]);
+        let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None,
+            message: "BBC 听完了，一小时15分钟".into(), max_steps: None }, &|_| {}).await.unwrap();
+        assert_eq!(run.status, "pending");
+        let db = deps.db.lock();
+        let card = super::confirmation::list(&db).unwrap().remove(0);
+        assert_eq!(card.minutes, Some(75));
+        assert_eq!(get_task_by_id(&db, &bbc.id).unwrap().unwrap().status, "pending");
+    }
 }
 
 #[test]

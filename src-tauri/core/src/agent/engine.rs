@@ -101,6 +101,16 @@ pub async fn run_agent(deps: &AgentDeps, req: RunRequest, emit: Emit<'_>) -> Cmd
 
     emit(AgentEvent::RunStarted { run_id: run_id.clone(), purpose: purpose.as_str().to_string(), model: rp.profile.model.clone() });
 
+    if let (Purpose::Chat, Some(thread)) = (purpose, thread_id.as_deref()) {
+        let conn = deps.db.lock();
+        if let Some(p) = super::confirmation::check_in(&conn, &req.message)? {
+            let run = super::confirmation::save(&conn, &run_id, thread, p, 0, 0)?;
+            drop(conn);
+            emit(AgentEvent::Finished { run: run.clone() });
+            return Ok(run);
+        }
+    }
+
     let provider = match deps.factory.make(&rp) {
         Ok(p) => p,
         Err(e) => return fail(deps, &run_id, &[], &[], 0, 0, &e, emit),
@@ -117,10 +127,13 @@ pub async fn run_agent(deps: &AgentDeps, req: RunRequest, emit: Emit<'_>) -> Cmd
         if is_last {
             messages.push(ChatMessage::system("（工具调用次数已到上限：请不要再调用工具，直接用一两句话总结你已经完成的操作。）"));
         }
+        // A direct check-in is already committed. Only ask for the final reply
+        // now, so a later proposal can't replace this run's undo record.
+        let summarize_only = purpose == Purpose::Chat && !changesets.is_empty();
         let request = ChatRequest {
             model: rp.profile.model.clone(),
             messages: messages.clone(),
-            tools: specs.clone(),
+            tools: if summarize_only { Vec::new() } else { specs.clone() },
             thinking: rp.profile.thinking && purpose != Purpose::Brief,
             effort: rp.profile.effort.clone(),
             temperature: rp.profile.temperature,
@@ -144,6 +157,29 @@ pub async fn run_agent(deps: &AgentDeps, req: RunRequest, emit: Emit<'_>) -> Cmd
         tin += resp.usage.prompt_tokens;
         tout += resp.usage.completion_tokens;
         let msg = resp.message;
+        if summarize_only && !msg.tool_calls.is_empty() {
+            final_text = actions.iter().filter(|a| a.ok).map(|a| a.summary.as_str()).collect::<Vec<_>>().join("\n");
+            if let Some(t) = &thread_id {
+                store::append_message(&deps.db.lock(), t, Some(&run_id), &ChatMessage::assistant(&final_text), None)?;
+            }
+            break;
+        }
+        if let Some(thread) = thread_id.as_deref().filter(|_| !msg.tool_calls.is_empty() && !is_last) {
+            let conn = deps.db.lock();
+            match super::confirmation::intercept(&conn, purpose, &req.message, &msg.tool_calls) {
+                Ok(Some(proposal)) => {
+                    let run = super::confirmation::save(&conn, &run_id, thread, proposal, tin, tout)?;
+                    drop(conn);
+                    emit(AgentEvent::Finished { run: run.clone() });
+                    return Ok(run);
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    drop(conn);
+                    return fail(deps, &run_id, &actions, &changesets, tin, tout, &e, emit);
+                }
+            }
+        }
         if let Some(t) = &thread_id {
             let conn = deps.db.lock();
             store::append_message(&conn, t, Some(&run_id), &msg, None)?;

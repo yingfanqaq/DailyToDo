@@ -38,7 +38,8 @@
     "active": true,
     "targets": "app",
     "icon": [
-      "icons/icon.png"
+      "icons/dango.icns",
+      "icons/dango.png"
     ]
   }
 }

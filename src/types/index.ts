@@ -803,12 +803,22 @@ export interface AgentActionSummary {
   ok: boolean;
 }
 
+export interface AgentConfirmation {
+  runId: string;
+  threadId: string;
+  question: string;
+  minutes: number | null;
+  askMinutes: boolean;
+  choices: Array<{ label: string; detail: string; taskId?: string | null }>;
+  stale: boolean;
+}
+
 export interface AgentRunRecord {
   id: string;
   threadId: string | null;
   purpose: string;
   model: string;
-  status: "running" | "done" | "error" | "undone";
+  status: "running" | "pending" | "cancelled" | "done" | "error" | "undone";
   finalMessage: string;
   actions: AgentActionSummary[];
   undoable: boolean;

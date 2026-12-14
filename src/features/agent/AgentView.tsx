@@ -7,6 +7,7 @@ import { useMascotMood } from "../../hooks/useMascotMood";
 import { useAppStore } from "../../stores/useAppStore";
 import type { AgentMessageRecord, AgentRunRecord, Memory } from "../../types";
 import { AssistantBubble, LiveSteps, RunChanges, TOOL_LABELS } from "./AgentBits";
+import { ConfirmationCards } from "./ConfirmationCards";
 
 const SUGGESTIONS = [
   "BBC 听完了，用了 45 分钟，学到 a far cry from",
@@ -25,7 +26,7 @@ export function AgentView() {
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-serif text-2xl font-bold text-ink">{settings.mascotName}</h1>
-          <p className="text-sm text-ink-muted">说一句话，它会直接改你的计划；每次改动都能一键撤销。</p>
+          <p className="text-sm text-ink-muted">明确的打卡直接记录，拿不准的先问你。计划调整可预览、可撤销。</p>
         </div>
         <div className="inline-flex rounded-full bg-subtle p-1 text-sm">
           {(["chat", "memory"] as const).map((k) => (
@@ -110,6 +111,7 @@ function ChatPanel() {
     try {
       const run = await dataClient.agentWeeklyPlan(true);
       if (run) {
+        await selectThread(run.threadId);
         await loadThreads();
         await useAppStore.getState().refreshDay();
       }
@@ -199,6 +201,7 @@ function ChatPanel() {
               </div>
             </div>
           )}
+          <ConfirmationCards threadId={activeThreadId} />
           <div ref={endRef} />
         </div>
         <form

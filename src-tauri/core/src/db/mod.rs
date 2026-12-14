@@ -476,6 +476,13 @@ fn migrate_v3(conn: &Connection) -> CmdResult<()> {
             deleted_at TEXT
         );
 
+        CREATE TABLE IF NOT EXISTS agent_confirmations (
+            run_id TEXT PRIMARY KEY,
+            plan_date TEXT NOT NULL,
+            fingerprint TEXT NOT NULL,
+            payload TEXT NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS agent_runs (
             id TEXT PRIMARY KEY,
             thread_id TEXT,
