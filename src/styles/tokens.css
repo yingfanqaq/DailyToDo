@@ -1,0 +1,141 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root,
+[data-theme="light"] {
+  --bg-canvas: #f6f1e7;
+  --bg-surface: #fcf9f2;
+  --bg-subtle: #efe8dc;
+  --border-hairline: #e4dac9;
+  --ink-primary: #2c2621;
+  --ink-muted: #7a6f64;
+
+  --accent-sage: #4e7a5b;
+  --accent-sage-soft: #e7f0ea;
+  --accent-terracotta: #c46849;
+  --accent-terracotta-soft: #f7e7e1;
+  --accent-amber: #c78a28;
+  --accent-amber-soft: #f8eed9;
+  --accent-danger: #b5473c;
+  --accent-danger-soft: #f9e4e1;
+
+  --font-scale: 1;
+}
+
+[data-theme="dark"] {
+  --bg-canvas: #1c1917;
+  --bg-surface: #24201d;
+  --bg-subtle: #2e2925;
+  --border-hairline: #3a332d;
+  --ink-primary: #ede6da;
+  --ink-muted: #a09588;
+
+  --accent-sage: #6fa07d;
+  --accent-sage-soft: #263329;
+  --accent-terracotta: #d97d5e;
+  --accent-terracotta-soft: #3a2620;
+  --accent-amber: #e0a646;
+  --accent-amber-soft: #382e1d;
+  --accent-danger: #d96b60;
+  --accent-danger-soft: #3a2220;
+
+  --font-scale: 1;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+    font-size: calc(14.5px * var(--font-scale));
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Subtle warm analog paper texture without noisy gradients */
+  body {
+    background-image: radial-gradient(rgba(122, 111, 100, 0.055) 1px, transparent 0);
+    background-size: 20px 20px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom scrollbars matching paper tone */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-hairline);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-muted);
+}
+
+/* Stamp / paper micro-styling */
+.paper-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(44, 38, 33, 0.04), 0 4px 12px rgba(44, 38, 33, 0.03);
+}
+
+.stamp-pill {
+  border: 1px dashed currentColor;
+  border-radius: 999px;
+}
+
+/* Markdown rendered content styling */
+.journal-prose p {
+  margin: 0.25rem 0;
+  line-height: 1.65;
+}
+.journal-prose ul,
+.journal-prose ol {
+  margin: 0.3rem 0;
+  padding-left: 1.25rem;
+}
+.journal-prose ul {
+  list-style-type: disc;
+}
+.journal-prose ol {
+  list-style-type: decimal;
+}
+.journal-prose h1,
+.journal-prose h2,
+.journal-prose h3 {
+  font-weight: 600;
+  margin: 0.6rem 0 0.3rem;
+}
+.journal-prose code {
+  background: var(--bg-subtle);
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+  font-size: 0.88em;
+}
+.journal-prose pre {
+  background: var(--bg-subtle);
+  padding: 0.75rem;
+  border-radius: 8px;
+  overflow-x: auto;
+  margin: 0.4rem 0;
+}
+.journal-prose blockquote {
+  border-left: 3px solid var(--accent-terracotta);
+  padding-left: 0.75rem;
+  color: var(--ink-muted);
+  margin: 0.4rem 0;
+}
