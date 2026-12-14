@@ -89,12 +89,17 @@ pub fn context_snapshot(conn: &Connection) -> CmdResult<String> {
     ));
     let tasks = list_tasks_active_on(conn, &date)?;
     let active: Vec<_> = tasks.iter().filter(|t| t.status == "pending" || t.status == "done").collect();
-    let focus: i64 = active.iter().filter(|t| t.slot != "fragment" && t.tier != "bonus").map(|t| t.est_minutes).sum();
-    let frag: i64 = active.iter().filter(|t| t.slot == "fragment").map(|t| t.est_minutes).sum();
+    let effort = crate::domain::timelog::daily_effort(conn, &date)?;
+    let capacity = crate::domain::planning::get_day_plan_optional(conn, &date)?
+        .and_then(|p| p.capacity_minutes).unwrap_or_else(|| settings.capacity_for_weekday(wd));
+    let focus = effort.focus + active.iter().filter(|t| t.slot != "fragment" && t.tier != "bonus")
+        .map(|t| crate::domain::scheduler::day_share(t, today)).sum::<i64>();
+    let frag = effort.fragment + active.iter().filter(|t| t.slot == "fragment")
+        .map(|t| crate::domain::scheduler::day_share(t, today)).sum::<i64>();
     let done = active.iter().filter(|t| t.status == "done").count();
     out.push(format!(
         "- 今日专注容量 {} 分钟，已排专注 {} 分钟、碎片 {} 分钟；完成 {}/{}",
-        settings.capacity_for_weekday(wd),
+        capacity,
         focus,
         frag,
         done,
@@ -138,7 +143,10 @@ pub fn context_snapshot(conn: &Connection) -> CmdResult<String> {
                     "substituted" => "🔁被替代",
                     _ => "",
                 };
-                format!("{} {}/{}分{}", b.title, b.actual_minutes, b.target_minutes, st)
+                match &b.unit_progress {
+                    Some(progress) => format!("{} {}（投入{}分）{}", b.title, progress, b.actual_minutes, st),
+                    None => format!("{} {}/{}分{}", b.title, b.actual_minutes, b.target_minutes, st),
+                }
             })
             .collect();
         out.push(format!("- 本周预算：{}", parts.join("；")));

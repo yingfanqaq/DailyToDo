@@ -20,6 +20,7 @@ import { formatCoins, formatCoinsDelta, formatDateTimeShort } from "../../utils/
 
 export function HabitsMallView() {
   const {
+    settings,
     habitGroups,
     habitBundles,
     rewards,
@@ -622,7 +623,7 @@ export function HabitsMallView() {
                     >
                       <span className="truncate text-ink">🎟️ {log.rewardNameSnapshot}</span>
                       <span className="shrink-0 tabular-nums">
-                        -{formatCoins(log.costPoints)} · {formatDateTimeShort(log.redeemedAt)}
+                        -{formatCoins(log.costPoints)} · {formatDateTimeShort(log.redeemedAt, settings.timezone)}
                       </span>
                     </div>
                   ))}

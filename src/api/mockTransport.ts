@@ -4,6 +4,7 @@
  * realistic sample data; nothing is persisted.
  */
 import type { DataClient } from "./client";
+import { todayYmd } from "../utils/format";
 import type {
   AgentEvent,
   AgentMessageRecord,
@@ -23,7 +24,7 @@ import type {
 
 const now = () => new Date().toISOString();
 const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-const today = ymd(new Date());
+const today = todayYmd("Asia/Shanghai");
 const addDays = (s: string, n: number) => {
   const d = new Date(`${s}T00:00:00`);
   d.setDate(d.getDate() + n);
@@ -119,7 +120,9 @@ const goals: Goal[] = [
   goal("g-bsj", "byte size Japanese · 泛听 1–2 期", JP, 20, { slot: "fragment", effort: 1, priority: 2, prompts: [{ label: "日语教练拆解（防剧透）", content: "你是一位擅长提升中高级学习者……" }] }),
   goal("g-shin", "新标日中级", JP, 60, { cadence: { type: "weeklyBudget" }, weeklyBudgetMinutes: 240, sessionMinMinutes: 30, sessionMaxMinutes: 60, curriculum: { mode: "counter", items: [], doneKeys: [], cycleUnit: "week", anchorDate: null, counterTemplate: "第{n}课 · 视频{p}/4", counterNext: 3, counterParts: 4, counterPartNext: 2, counterMax: null } }),
   goal("g-lc", "算法题", DEV, 50, { cadence: { type: "weeklyBudget" }, weeklyBudgetMinutes: 150, sessionMinMinutes: 45, sessionMaxMinutes: 60, effort: 3, priority: 4, review: { enabled: true, minutes: 15, hint: "不看代码重写一遍" } }),
-  goal("g-practice", "雅思实战：真题阅读 / 机考打字写作", EN, 45, { cadence: { type: "flexible" }, effort: 3 })
+  goal("g-practice", "雅思实战 · 机考打字写作", EN, 60, { cadence: { type: "weeklyBudget" }, weeklyBudgetMinutes: 60, effort: 3 }),
+  goal("g-anki-en", "科研生词 → Anki（英语）", EN, 10, { tags: ["preset:anki_en"], slot: "fragment" }),
+  goal("g-anki-jp", "科研生词 → Anki（日语）", JP, 10, { tags: ["preset:anki_jp"], slot: "fragment" })
 ];
 
 function task(t: Partial<TaskItem> & { title: string; sectionId: string }): TaskItem {
@@ -177,11 +180,12 @@ let tasks: TaskItem[] = [
   task({ title: "阅读练习 · 长难句 8 句", sectionId: EN, goalId: "g-reading", estMinutes: 30, status: "done", doneDate: today }),
   task({ title: "常考词汇 / 短语 / 语法 文档 · 常考短语.md", sectionId: EN, estMinutes: 30 }),
   task({ title: "不背单词 · 10 个新词", sectionId: EN, estMinutes: 15 }),
-  task({ title: "科研生词 → Anki（英语）", sectionId: EN, estMinutes: 10, slot: "fragment" }),
+  task({ title: "科研生词 → Anki（英语）", sectionId: EN, goalId: "g-anki-en", estMinutes: 10, slot: "fragment" }),
+  task({ title: "科研生词 → Anki（日语）", sectionId: JP, goalId: "g-anki-jp", estMinutes: 10, slot: "fragment" }),
   task({ title: "byte size Japanese · 精听 + 口语 1 期", sectionId: JP, estMinutes: 20, meta: { hasPrompts: true } }),
   task({ title: "byte size Japanese · 泛听 1–2 期", sectionId: JP, goalId: "g-bsj", estMinutes: 20, slot: "fragment" }),
   task({ title: "偏头鱼猫 N1 单词课 · 第12课", sectionId: JP, estMinutes: 30 }),
-  task({ title: "新标日中级 · 第3课 · 视频2/4", sectionId: JP, goalId: "g-shin", estMinutes: 45, meta: { reason: "本周目标 240 分钟，已完成 60，剩 180 → 今天 60 分钟（今天偏满，压缩到 45 分钟）" } }),
+  task({ title: "新标日中级 · 第3课 · 视频2/4 + 第3课 · 视频3/4", sectionId: JP, goalId: "g-shin", estMinutes: 60, meta: { partKeys: ["n3p2", "n3p3"] } }),
   task({ title: "算法题 · W1 LC 15 三数之和", sectionId: DEV, goalId: "g-lc", tier: "bonus", estMinutes: 50, meta: { reason: "本周目标 150 分钟（今天偏满，标为余力）" } })
 ];
 
@@ -232,7 +236,7 @@ let settings: AppSettings = {
   defaultTaskPoints: 15,
   themeMode: "light",
   fontScale: 1,
-  capacityMinutes: [660, 660, 660, 660, 660, 600, 540],
+  capacityMinutes: Array(7).fill(540),
   reviewBudgetMinutes: 30,
   autoPlan: true,
   autoBrief: true,
@@ -248,12 +252,20 @@ const runs: AgentRunRecord[] = [];
 const listeners = new Set<(e: AgentEvent) => void>();
 const emit = (e: AgentEvent) => listeners.forEach((l) => l(e));
 
+const capacity = new Map<string, number>();
 function bundle(date = today): DayPlanBundle {
+  const effort = { focus: 0, fragment: 0, bonus: 0, review: 0 };
+  for (const t of tasks.filter((t) => (t.doneDate ?? t.planDate) === date)) {
+    const minutes = t.actualMinutes ?? (t.status === "done" ? t.estMinutes : 0);
+    effort[t.slot === "fragment" ? "fragment" : t.tier === "bonus" ? "bonus" : "focus"] += minutes;
+    if (t.tier === "review") effort.review += minutes;
+  }
   return {
+    effort,
     planDate: date,
     todayDate: today,
     dayPlan: { id: "dp", planDate: date, status: "active", mitStakeCoins: 0, mitStakeSettled: false, mitBonusAwarded: false, feeling: null, excusedDisruption: false, disruptionNote: null, createdAt: now(), updatedAt: now() },
-    tasks: date === today ? tasks : [],
+    tasks: date === today ? [...tasks] : [],
     sections,
     yesterdayPending: [],
     calibration: { avgCompletedCount7d: 9.4, avgCompletedMinutes7d: 560, recentFeelings: [], burnoutWarning: null },
@@ -268,7 +280,7 @@ function bundle(date = today): DayPlanBundle {
       createdAt: now()
     },
     weekBudgets: budgets,
-    capacityMinutes: 660,
+    capacityMinutes: capacity.get(date) ?? settings.capacityMinutes[(new Date(date).getUTCDay() + 6) % 7],
     reviewBacklog: 1,
     stickerCount: stickers.length
   };
@@ -279,6 +291,18 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const impl: Partial<DataClient> = {
   getSettings: async () => settings,
   saveSettings: async (s) => (settings = s),
+  testAiConnection: async () => "演示模式未访问模型服务",
+  saveAiConfig: async (cfg) => cfg,
+  startFocus: async () => {},
+  saveFocus: async (taskId, byDay) => {
+    const task = tasks.find((t) => t.id === taskId)!;
+    task.actualMinutes = (task.actualMinutes ?? 0) + Object.values(byDay).reduce((a, b) => a + b, 0);
+  },
+  applyDayPlan: async (date = today, _energy, cap) => {
+    if (cap !== undefined) capacity.set(date, cap);
+    else capacity.delete(date);
+    return { created: 0, updated: 0, removed: 0, kept: tasks.length, draft: await impl.previewDayPlan!(date) };
+  },
   getAiConfig: async () => ({
     baseUrl: "https://api.deepseek.com",
     apiKey: "sk-demo",
@@ -297,10 +321,12 @@ const impl: Partial<DataClient> = {
   getDayPlan: async (date) => bundle(date),
   ensureDayInitialized: async (date) => bundle(date),
   getCoinBalance: async () => coins,
-  completeTaskEx: async (taskId, done, _note, actualMinutes) => {
+  completeTaskEx: async (taskId, done, _note, actualMinutes, _makeReview, parts) => {
     const t = tasks.find((x) => x.id === taskId)!;
     t.status = done ? "done" : "pending";
-    if (done) t.actualMinutes = actualMinutes ?? t.actualMinutes ?? t.estMinutes;
+    t.doneDate = done ? today : null;
+    t.meta.completedParts = done ? parts : undefined;
+    if (done) t.actualMinutes = actualMinutes ?? t.actualMinutes ?? (parts ? 30 * parts : t.estMinutes);
     coins += done ? t.points : -t.points;
     const core = tasks.filter((x) => x.tier === "core");
     const all = done && core.every((x) => x.status === "done");

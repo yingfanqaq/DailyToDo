@@ -213,12 +213,12 @@ fn ensure_week_depth(conn: &Connection, goal: &Goal, week_start: NaiveDate, pers
     let prev_ws = ymd(prev_start);
     let prev_end = ymd(prev_start + Duration::days(6));
     // Only carry over if the routine existed for the whole previous week.
-    let created = goal.created_at.get(0..10).unwrap_or("9999-12-31");
-    let had_prev_week = created < prev_ws.as_str();
+    let created = crate::db::local_date_of(&goal.created_at, &crate::db::get_app_settings(conn)?.timezone);
+    let had_prev_week = created.is_some_and(|day| day < prev_start);
     let prev_row = get_week_row(conn, &goal.id, &prev_ws)?;
     let prev_target = prev_row.as_ref().map(|r| r.target_minutes).unwrap_or(base);
     let prev_carry = prev_row.as_ref().map(|r| r.carry_in_minutes).unwrap_or(0);
-    let prev_actual = sum_for_goal(conn, &goal.id, &prev_ws, &prev_end)?;
+    let prev_actual = super::timelog::budget_credit(conn, goal, &prev_ws, &prev_end)?;
     let prev_completion = week_completion_rate(conn, prev_start)?;
     let decision = decide_target(
         base,
@@ -329,6 +329,14 @@ pub fn week_overview(conn: &Connection, date: NaiveDate) -> CmdResult<WeekBudget
         };
         let Some(row) = row else { continue };
         let actual = sum_for_goal(conn, &goal.id, &start, &end)?;
+        let mut credit = actual;
+        let mut unit_progress = None;
+        if let Some(cur) = goal.spec.curriculum.as_ref().filter(|c| c.mode == "dated" || c.parts_per_session > 1) {
+            credit = super::timelog::budget_credit(conn, &goal, &start, &end)?;
+            let minutes = (goal.default_est_minutes / cur.parts_per_session.max(1)).max(1);
+            let unit = if cur.mode == "dated" { "题" } else { "个视频" };
+            unit_progress = Some(format!("{}/{} {unit}", credit / minutes, (row.target_minutes + minutes - 1) / minutes));
+        }
         if matches!(row.status.as_str(), "paused" | "substituted") {
             notes.push(format!("「{}」{}", goal.title, row.reason));
         }
@@ -342,7 +350,8 @@ pub fn week_overview(conn: &Connection, date: NaiveDate) -> CmdResult<WeekBudget
             carry_in_minutes: row.carry_in_minutes,
             target_minutes: row.target_minutes,
             actual_minutes: actual,
-            remaining_minutes: (row.target_minutes - actual).max(0),
+            remaining_minutes: (row.target_minutes - credit).max(0),
+            unit_progress,
             status: row.status.clone(),
             reason: row.reason.clone(),
             decided_by: row.decided_by.clone(),

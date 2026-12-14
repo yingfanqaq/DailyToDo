@@ -23,12 +23,16 @@ pub fn compute_load_calibration(conn: &Connection, today: NaiveDate) -> CmdResul
 
     let mut stmt = conn
         .prepare(
-            "SELECT plan_date,
-                    SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END) AS done_cnt,
-                    SUM(CASE WHEN status = 'done' THEN est_minutes ELSE 0 END) AS done_mins
-             FROM tasks
-             WHERE plan_date >= ?1 AND plan_date <= ?2 AND deleted_at IS NULL
-             GROUP BY plan_date",
+            "WITH activity(day, completed, minutes) AS (
+                 SELECT plan_date, 0, 0 FROM tasks WHERE deleted_at IS NULL
+                 UNION ALL
+                 SELECT COALESCE(done_date, plan_date), 1, 0 FROM tasks
+                   WHERE deleted_at IS NULL AND status = 'done'
+                 UNION ALL
+                 SELECT log_date, 0, minutes FROM time_logs WHERE deleted_at IS NULL
+             )
+             SELECT day, SUM(completed), SUM(minutes) FROM activity
+             WHERE day BETWEEN ?1 AND ?2 GROUP BY day",
         )
         .map_err(|e| e.to_string())?;
     let rows: Vec<(String, i64, i64)> = stmt
@@ -127,7 +131,7 @@ pub fn ensure_current_weekly_season(conn: &Connection, today: NaiveDate) -> CmdR
     let completed_core: i64 = conn
         .query_row(
             "SELECT COUNT(1) FROM tasks
-             WHERE plan_date >= ?1 AND plan_date <= ?2
+             WHERE COALESCE(done_date, plan_date) BETWEEN ?1 AND ?2
                AND status = 'done'
                AND deleted_at IS NULL",
             params![week_start, week_end],
@@ -243,7 +247,7 @@ pub fn compute_insights_overview(conn: &Connection) -> CmdResult<InsightsOvervie
 
     let (total_tasks_completed, total_minutes_invested): (i64, i64) = conn
         .query_row(
-            "SELECT COUNT(1), COALESCE(SUM(est_minutes), 0)
+            "SELECT COUNT(1), (SELECT COALESCE(SUM(minutes), 0) FROM time_logs WHERE deleted_at IS NULL)
              FROM tasks WHERE status = 'done' AND deleted_at IS NULL",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
@@ -256,7 +260,9 @@ pub fn compute_insights_overview(conn: &Connection) -> CmdResult<InsightsOvervie
     for sec in sections {
         let (done_cnt, mins): (i64, i64) = conn
             .query_row(
-                "SELECT COUNT(1), COALESCE(SUM(est_minutes), 0)
+                "SELECT COUNT(1), (SELECT COALESCE(SUM(l.minutes), 0) FROM time_logs l
+                   LEFT JOIN goals g ON g.id = l.goal_id
+                   WHERE COALESCE(l.section_id, g.section_id) = ?1 AND l.deleted_at IS NULL)
                  FROM tasks WHERE section_id = ?1 AND status = 'done' AND deleted_at IS NULL",
                 params![sec.id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
@@ -272,7 +278,7 @@ pub fn compute_insights_overview(conn: &Connection) -> CmdResult<InsightsOvervie
                 |r| r.get(0),
             )
             .unwrap_or(0);
-        if !sec.is_archived || done_cnt > 0 || habit_cnt > 0 {
+        if !sec.is_archived || done_cnt > 0 || habit_cnt > 0 || mins > 0 {
             section_achievements.push(SectionAchievement {
                 section_id: sec.id,
                 section_name: sec.name,
@@ -292,14 +298,14 @@ pub fn compute_insights_overview(conn: &Connection) -> CmdResult<InsightsOvervie
     let mut day_task_stats: HashMap<String, (i64, i64, i64, i64)> = HashMap::new();
     let mut t_stmt = conn
         .prepare(
-            "SELECT plan_date,
+            "SELECT COALESCE(done_date, plan_date) AS activity_day,
                     COUNT(1),
                     SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END),
                     SUM(CASE WHEN tier = 'core' THEN 1 ELSE 0 END),
                     SUM(CASE WHEN tier = 'core' AND status = 'done' THEN 1 ELSE 0 END)
              FROM tasks
              WHERE deleted_at IS NULL AND status IN ('pending', 'done')
-             GROUP BY plan_date",
+             GROUP BY activity_day",
         )
         .map_err(|e| e.to_string())?;
     let t_rows = t_stmt
@@ -355,7 +361,9 @@ pub fn compute_insights_overview(conn: &Connection) -> CmdResult<InsightsOvervie
         }
     }
     let mut hl_stmt = conn
-        .prepare("SELECT DISTINCT log_date FROM habit_logs WHERE deleted_at IS NULL")
+        .prepare("SELECT log_date FROM habit_logs WHERE deleted_at IS NULL
+                  UNION SELECT log_date FROM time_logs WHERE deleted_at IS NULL
+                  GROUP BY log_date HAVING SUM(minutes) > 0")
         .map_err(|e| e.to_string())?;
     for d in hl_stmt
         .query_map([], |r| r.get::<_, String>(0))
@@ -481,7 +489,7 @@ pub fn export_bundle_v2(conn: &Connection) -> CmdResult<String> {
     let goals = list_goals(conn, true)?;
 
     let mut dp_stmt = conn
-        .prepare("SELECT id, plan_date, status, mit_stake_coins, mit_stake_settled, mit_bonus_awarded, feeling, excused_disruption, disruption_note, created_at, updated_at FROM day_plans WHERE deleted_at IS NULL ORDER BY plan_date ASC")
+        .prepare("SELECT id, plan_date, status, mit_stake_coins, mit_stake_settled, mit_bonus_awarded, feeling, excused_disruption, disruption_note, created_at, updated_at, capacity_minutes, auto_planned_at FROM day_plans WHERE deleted_at IS NULL ORDER BY plan_date ASC")
         .map_err(|e| e.to_string())?;
     let day_plans = dp_stmt
         .query_map([], |row| {
@@ -497,6 +505,8 @@ pub fn export_bundle_v2(conn: &Connection) -> CmdResult<String> {
                 disruption_note: row.get(8)?,
                 created_at: row.get(9)?,
                 updated_at: row.get(10)?,
+                capacity_minutes: row.get(11)?,
+                auto_planned_at: row.get(12)?,
             })
         })
         .map_err(|e| e.to_string())?
@@ -622,9 +632,9 @@ pub fn import_bundle_v2(conn: &mut Connection, raw_json: &str) -> CmdResult<()> 
     }
     for dp in bundle.day_plans {
         tx.execute(
-            "INSERT INTO day_plans(id, plan_date, status, mit_stake_coins, mit_stake_settled, mit_bonus_awarded, feeling, excused_disruption, disruption_note, created_at, updated_at)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            params![dp.id, dp.plan_date, dp.status, dp.mit_stake_coins, i64::from(dp.mit_stake_settled), i64::from(dp.mit_bonus_awarded), dp.feeling, i64::from(dp.excused_disruption), dp.disruption_note, dp.created_at, dp.updated_at],
+            "INSERT INTO day_plans(id, plan_date, status, mit_stake_coins, mit_stake_settled, mit_bonus_awarded, feeling, excused_disruption, disruption_note, created_at, updated_at, capacity_minutes, auto_planned_at)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            params![dp.id, dp.plan_date, dp.status, dp.mit_stake_coins, i64::from(dp.mit_stake_settled), i64::from(dp.mit_bonus_awarded), dp.feeling, i64::from(dp.excused_disruption), dp.disruption_note, dp.created_at, dp.updated_at, dp.capacity_minutes, dp.auto_planned_at],
         ).map_err(|e| e.to_string())?;
     }
     for t in bundle.tasks {

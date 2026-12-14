@@ -13,10 +13,10 @@ import {
 import { dataClient } from "../../api/tauriTransport";
 import { EmptyPaper, MarkdownView, PaperCard, SectionDot, StampBadge } from "../../components/PaperUI";
 import { useAppStore } from "../../stores/useAppStore";
-import { FEELING_META, formatCoins, formatMinutes } from "../../utils/format";
+import { FEELING_META, formatCoins, formatMinutes, todayYmd } from "../../utils/format";
 
 export function InsightsView() {
-  const { insights, refreshInsights, setCoinBalance, pushToast } = useAppStore();
+  const { insights, refreshInsights, setCoinBalance, pushToast, settings } = useAppStore();
   const [generating, setGenerating] = useState<"week" | "month" | null>(null);
   const [editingTarget, setEditingTarget] = useState(false);
   const [targetVal, setTargetVal] = useState("12");
@@ -118,7 +118,7 @@ export function InsightsView() {
           <div className="mt-1 font-serif text-2xl font-bold text-ink tabular-nums">
             {formatMinutes(insights.totalMinutesInvested)}
           </div>
-          <div className="mt-0.5 text-[11px] text-ink-muted">按任务预计时长统计</div>
+          <div className="mt-0.5 text-[11px] text-ink-muted">含计时、补记和未计时任务的估算</div>
         </PaperCard>
         <PaperCard className="p-4">
           <div className="flex items-center gap-1 text-xs text-ink-muted">
@@ -310,7 +310,7 @@ export function InsightsView() {
                   <StampBadge tone={rev.periodType === "week" ? "sage" : "terracotta"}>
                     {rev.periodType === "week" ? "周度复盘" : "月度复盘"} · {rev.periodKey}
                   </StampBadge>
-                  <span className="text-ink-muted tabular-nums">{rev.createdAt.slice(0, 10)}</span>
+                  <span className="text-ink-muted tabular-nums">{todayYmd(settings.timezone, new Date(rev.createdAt))}</span>
                 </div>
                 <MarkdownView content={rev.contentMd} />
               </div>

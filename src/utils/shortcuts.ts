@@ -4,7 +4,9 @@ export const SHORTCUT_LABELS: Record<string, string> = {
   focus_app: "呼出主窗口",
   toggle_md_mode: "切换「手账卡片 / Markdown 编辑」",
   open_today: "前往今日手账",
-  open_plan: "前往规划工作台",
+  open_plan: "前往蓝图",
+  open_agent: "前往团子",
+  open_review: "前往复习",
   open_habits: "前往习惯与商城",
   open_notes: "前往速记与回顾",
   open_insights: "前往成就与节奏"

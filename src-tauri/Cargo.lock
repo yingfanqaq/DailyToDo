@@ -772,7 +772,7 @@ dependencies = [
 
 [[package]]
 name = "dailytodo"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "chrono",
  "dailytodo-core",
@@ -792,7 +792,7 @@ dependencies = [
 
 [[package]]
 name = "dailytodo-core"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",

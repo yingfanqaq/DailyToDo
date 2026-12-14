@@ -50,8 +50,10 @@ fn fmt_min(m: i64) -> String {
 /// (content, mood) built from the scheduler draft without any network call.
 pub fn local_brief(conn: &Connection, draft: &DayPlanDraft) -> CmdResult<(String, String)> {
     let name = get_app_settings(conn)?.mascot_name;
-    let core: Vec<&str> = draft.items.iter().filter(|i| i.tier == "core").map(|i| i.title.as_str()).collect();
-    let reviews = draft.items.iter().filter(|i| i.tier == "review").count();
+    let tasks = super::planning::list_tasks_active_on(conn, &draft.date)?;
+    let core: Vec<&str> = tasks.iter().filter(|t| t.tier == "core" && t.status == "pending")
+        .map(|i| i.title.as_str()).collect();
+    let reviews = tasks.iter().filter(|t| t.tier == "review" && t.status == "pending").count();
     let mut lines = Vec::new();
     let mood;
     if draft.energy == "low" {

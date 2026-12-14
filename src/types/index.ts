@@ -176,6 +176,9 @@ export interface TaskItem {
 }
 
 export interface TaskMeta {
+  partKeys?: string[];
+  completedParts?: number;
+  deferred?: string;
   reason?: string;
   curriculumKey?: string;
   curriculumTitle?: string;
@@ -219,6 +222,7 @@ export interface LoadCalibration {
 }
 
 export interface DayPlanBundle {
+  effort: { focus: number; fragment: number; review: number; bonus: number };
   planDate: string;
   todayDate: string;
   dayPlan: DayPlan;
@@ -553,6 +557,7 @@ export interface Curriculum {
   counterNext: number;
   counterParts: number;
   counterPartNext: number;
+  partsPerSession?: number;
   counterMax: number | null;
 }
 
@@ -631,6 +636,7 @@ export interface RoutineWeek {
 export type BudgetState = "normal" | "reduced" | "boosted" | "paused" | "substituted" | "projected";
 
 export interface BudgetStatus {
+  unitProgress?: string | null;
   goalId: string;
   title: string;
   sectionId: string;

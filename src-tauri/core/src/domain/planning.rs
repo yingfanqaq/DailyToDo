@@ -441,7 +441,7 @@ pub fn ensure_day_plan(conn: &Connection, plan_date: &str) -> CmdResult<DayPlan>
 
 pub fn get_day_plan_optional(conn: &Connection, plan_date: &str) -> CmdResult<Option<DayPlan>> {
     conn.query_row(
-        "SELECT id, plan_date, status, mit_stake_coins, mit_stake_settled, mit_bonus_awarded, feeling, excused_disruption, disruption_note, created_at, updated_at
+        "SELECT id, plan_date, status, mit_stake_coins, mit_stake_settled, mit_bonus_awarded, feeling, excused_disruption, disruption_note, created_at, updated_at, capacity_minutes, auto_planned_at
          FROM day_plans WHERE plan_date = ?1 AND deleted_at IS NULL",
         params![plan_date],
         |row| {
@@ -457,6 +457,8 @@ pub fn get_day_plan_optional(conn: &Connection, plan_date: &str) -> CmdResult<Op
                 disruption_note: row.get(8)?,
                 created_at: row.get(9)?,
                 updated_at: row.get(10)?,
+                capacity_minutes: row.get(11)?,
+                auto_planned_at: row.get(12)?,
             })
         },
     )
@@ -714,6 +716,18 @@ pub fn complete_task_ex(
     actual_minutes: Option<i64>,
     make_review: Option<bool>,
 ) -> CmdResult<CompleteTaskResult> {
+    complete_session(conn, task_id, done, note, actual_minutes, make_review, None)
+}
+
+pub fn complete_session(
+    conn: &Connection,
+    task_id: &str,
+    done: bool,
+    note: Option<String>,
+    actual_minutes: Option<i64>,
+    make_review: Option<bool>,
+    completed_parts: Option<i64>,
+) -> CmdResult<CompleteTaskResult> {
     let task = get_task_by_id(conn, task_id)?.ok_or_else(|| "任务不存在".to_string())?;
     let ts = now_utc();
     let today = ymd(today_date_by_settings(conn)?);
@@ -727,6 +741,19 @@ pub fn complete_task_ex(
 
     if done {
         if task.status != "done" {
+            let mut estimate = task.est_minutes;
+            if let Some(keys) = task.meta["partKeys"].as_array() {
+                let planned = keys.len() as i64;
+                let count = completed_parts.unwrap_or(planned);
+                if !(1..=planned).contains(&count) {
+                    return Err(format!("本次可以完成 1–{planned} 个视频"));
+                }
+                estimate = estimate * count / planned;
+                conn.execute(
+                    "UPDATE tasks SET meta_json=json_set(meta_json, '$.completedParts', ?2) WHERE id=?1",
+                    params![task_id, count],
+                ).map_err(|e| e.to_string())?;
+            }
             let final_note = note
                 .and_then(|n| {
                     let t = n.trim().to_string();
@@ -734,11 +761,7 @@ pub fn complete_task_ex(
                 })
                 .or(task.note.clone());
             // A task finished "today" while it was planned for a later day still counts today.
-            let done_date = if task.plan_date.as_str() > today.as_str() { task.plan_date.clone() } else { today.clone() };
-            let done_date = match &task.due_date {
-                Some(due) if done_date.as_str() > due.as_str() && task.plan_date.as_str() <= today.as_str() => today.clone(),
-                _ => done_date,
-            };
+            let done_date = today;
             conn.execute(
                 "UPDATE tasks SET status = 'done', completed_at = ?2, note = ?3, updated_at = ?2, done_date = ?4 WHERE id = ?1",
                 params![task_id, ts, final_note, done_date],
@@ -747,7 +770,7 @@ pub fn complete_task_ex(
 
             // Time accounting: top up the logs so the task's total equals the real effort.
             let logged = timelog::sum_for_task(conn, task_id)?;
-            let target_total = actual_minutes.filter(|m| *m > 0).unwrap_or(if logged > 0 { logged } else { task.est_minutes });
+            let target_total = actual_minutes.filter(|m| *m > 0).unwrap_or(if logged > 0 { logged } else { estimate });
             if target_total > logged {
                 timelog::insert_log(
                     conn,
@@ -757,7 +780,7 @@ pub fn complete_task_ex(
                     Some(task_id),
                     target_total - logged,
                     None,
-                    "complete",
+                    if actual_minutes.is_some_and(|m| m > 0) { "complete" } else { "estimate" },
                 )?;
             }
             timelog::refresh_task_actual(conn, task_id)?;
@@ -789,7 +812,8 @@ pub fn complete_task_ex(
         }
     } else if task.status == "done" {
         conn.execute(
-            "UPDATE tasks SET status = 'pending', completed_at = NULL, done_date = NULL, updated_at = ?2 WHERE id = ?1",
+            "UPDATE tasks SET status = 'pending', completed_at = NULL, done_date = NULL, updated_at = ?2,
+                meta_json = json_remove(meta_json, '$.completedParts') WHERE id = ?1",
             params![task_id, ts],
         )
         .map_err(|e| e.to_string())?;
@@ -827,7 +851,7 @@ pub fn toggle_task_step(
     }
     let json = serde_json::to_string(&task.steps).map_err(|e| e.to_string())?;
     conn.execute(
-        "UPDATE tasks SET steps_json = ?2, updated_at = ?3 WHERE id = ?1",
+        "UPDATE tasks SET steps_json = ?2, updated_at = ?3, user_touched = 1 WHERE id = ?1",
         params![task_id, json, now_utc()],
     )
     .map_err(|e| e.to_string())?;
@@ -865,7 +889,8 @@ pub fn defer_or_drop_task(
             ensure_day_plan(conn, dest)?;
             conn.execute(
                 "UPDATE tasks
-                 SET plan_date = ?2, status = 'pending', reschedule_reason = ?3, updated_at = ?4
+                 SET plan_date = ?2, status = 'pending', reschedule_reason = ?3, updated_at = ?4,
+                     user_touched = 1, due_date = CASE WHEN due_date > ?2 THEN due_date END
                  WHERE id = ?1",
                 params![task_id, dest, clean_reason, ts],
             )
@@ -1044,7 +1069,8 @@ pub fn mark_day_disruption(
             if t.status != "pending" {
                 continue;
             }
-            if t.source == "auto" || t.tier == "review" {
+            if (t.source == "auto" || t.tier == "review") && !t.user_touched
+                && t.actual_minutes.is_none() && !t.steps.iter().any(|s| s.done) {
                 // Routine instances & reviews regenerate tomorrow on their own.
                 defer_or_drop_task(conn, &t.id, "drop", None, Some(reason))?;
             } else if t.due_date.as_deref().map(|d| d > plan_date).unwrap_or(false) {
@@ -1084,7 +1110,8 @@ pub fn get_day_plan_bundle(
     let yesterday_pending = if plan_date_str == today_str {
         list_leftovers_ending_on(conn, &yesterday_str)?
             .into_iter()
-            .filter(|t| t.source != "auto" && t.tier != "review")
+            .filter(|t| t.tier != "review" && (t.source != "auto" || t.user_touched
+                || t.actual_minutes.is_some() || t.steps.iter().any(|s| s.done)))
             .collect()
     } else {
         Vec::new()
@@ -1097,6 +1124,8 @@ pub fn get_day_plan_bundle(
     let week_budgets = budget::week_overview(conn, plan_date)?.items;
     let review_backlog = reviews::backlog_after_plan(conn, &plan_date_str)?;
 
+    let capacity_minutes = day_plan.capacity_minutes
+        .unwrap_or_else(|| settings.capacity_for_weekday(plan_date.weekday().number_from_monday()));
     Ok(DayPlanBundle {
         plan_date: plan_date_str.clone(),
         today_date: today_str,
@@ -1110,7 +1139,8 @@ pub fn get_day_plan_bundle(
         coin_balance,
         brief: briefs::get_brief(conn, &plan_date_str)?,
         week_budgets,
-        capacity_minutes: settings.capacity_for_weekday(plan_date.weekday().number_from_monday()),
+        capacity_minutes,
+        effort: timelog::daily_effort(conn, &plan_date_str)?,
         review_backlog,
         sticker_count: surprise::count(conn)?,
     })

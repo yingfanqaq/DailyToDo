@@ -1,0 +1,56 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { dataClient } from "../api/tauriTransport";
+import { useAppStore } from "./useAppStore";
+
+vi.mock("../api/tauriTransport", () => ({
+  dataClient: {
+    startFocus: vi.fn(),
+    saveFocus: vi.fn(),
+    completeTaskEx: vi.fn(),
+    getDayPlan: vi.fn(),
+    listGoals: vi.fn(),
+    listSections: vi.fn()
+  }
+}));
+
+const task = { id: "abc", title: "常规", meta: {}, status: "pending" } as import("../types").TaskItem;
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("window", { setTimeout });
+  vi.setSystemTime(new Date("2026-12-14T15:50:00Z"));
+  useAppStore.setState({ timer: null });
+  vi.mocked(dataClient.completeTaskEx).mockResolvedValue({ task, awardedPoints: 0, coinBalance: 0 } as import("../types").CompleteTaskResult);
+  vi.mocked(dataClient.getDayPlan).mockResolvedValue({ planDate: "2026-12-15", todayDate: "2026-12-15" } as import("../types").DayPlanBundle);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  vi.clearAllMocks();
+});
+
+it("does not reset a running session and flushes it once before completion", async () => {
+  const store = useAppStore.getState();
+  await store.startTimer(task);
+  vi.advanceTimersByTime(10 * 60000);
+  await store.startTimer(task);
+  vi.advanceTimersByTime(15 * 60000);
+  await store.completeTask(task, true);
+  expect(dataClient.saveFocus).toHaveBeenCalledWith("abc", { "2026-12-14": 10, "2026-12-15": 15 });
+  expect(vi.mocked(dataClient.saveFocus).mock.invocationCallOrder[0])
+    .toBeLessThan(vi.mocked(dataClient.completeTaskEx).mock.invocationCallOrder[0]);
+  expect(useAppStore.getState().timer).toBeNull();
+  await store.stopTimer(true);
+  expect(dataClient.saveFocus).toHaveBeenCalledTimes(1);
+});
+
+it("keeps unsaved time available after a failed write", async () => {
+  const store = useAppStore.getState();
+  await store.startTimer(task);
+  vi.advanceTimersByTime(3 * 60000);
+  vi.mocked(dataClient.saveFocus).mockRejectedValueOnce(new Error("offline"));
+  await store.completeTask(task, true);
+  expect(dataClient.completeTaskEx).not.toHaveBeenCalled();
+  expect(useAppStore.getState().timer?.accumulatedMs).toBe(180000);
+  await store.stopTimer(true);
+  expect(useAppStore.getState().timer).toBeNull();
+});

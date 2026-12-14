@@ -42,9 +42,9 @@ const QUICK_PROMPTS = [
 
 /** Minutes a task takes out of *this* day: multi-day windows count a share of what's left. */
 export function dayShare(t: TaskItem, date: string): number {
-  if (t.status === "done") return t.actualMinutes ?? t.estMinutes;
-  if (!t.dueDate) return t.estMinutes;
+  if (t.status !== "pending") return 0;
   const left = Math.max(0, t.estMinutes - (t.actualMinutes ?? 0));
+  if (!t.dueDate) return left;
   const days = Math.max(1, Math.round((new Date(`${t.dueDate}T00:00:00`).getTime() - new Date(`${date}T00:00:00`).getTime()) / 86400000) + 1);
   return Math.ceil(left / days);
 }
@@ -86,7 +86,7 @@ export function TodayView({ mdModeToggleSignal }: TodayViewProps) {
   const tasks = useMemo(() => (dayBundle?.tasks ?? []).filter((t) => t.status === "pending" || t.status === "done"), [dayBundle]);
   const date = dayBundle?.planDate ?? todayDate;
   const lanes = useMemo(() => {
-    const multi = tasks.filter((t) => t.dueDate && t.tier !== "core");
+    const multi = tasks.filter((t) => t.dueDate && t.tier === "routine");
     const rest = tasks.filter((t) => !multi.includes(t));
     return {
       core: rest.filter((t) => t.tier === "core"),
@@ -103,10 +103,12 @@ export function TodayView({ mdModeToggleSignal }: TodayViewProps) {
 
   const isToday = date === todayDate;
   const { main, sub } = dayTitle(date);
-  const focusPlanned = tasks.filter((t) => t.slot !== "fragment" && t.tier !== "bonus").reduce((s, t) => s + dayShare(t, date), 0);
-  const fragmentPlanned = tasks.filter((t) => t.slot === "fragment").reduce((s, t) => s + dayShare(t, date), 0);
-  const doneMinutes = tasks.filter((t) => t.status === "done").reduce((s, t) => s + (t.actualMinutes ?? t.estMinutes), 0);
-  const capacity = dayBundle.capacityMinutes || settings.capacityMinutes[0] || 600;
+  const { focus: doneMinutes, fragment, review, bonus } = dayBundle.effort;
+  const remaining = tasks.filter((t) => t.slot !== "fragment" && t.tier !== "bonus").reduce((s, t) => s + dayShare(t, date), 0);
+  const focusPlanned = doneMinutes + remaining;
+  const fragmentPlanned = fragment + tasks.filter((t) => t.slot === "fragment").reduce((s, t) => s + dayShare(t, date), 0);
+  const reviewPlanned = review + tasks.filter((t) => t.tier === "review").reduce((s, t) => s + dayShare(t, date), 0);
+  const capacity = dayBundle.capacityMinutes;
   const over = focusPlanned > capacity;
   const onChanged = () => refreshDay(date);
 
@@ -281,15 +283,24 @@ export function TodayView({ mdModeToggleSignal }: TodayViewProps) {
         <div className="min-w-[240px] flex-1">
           <div className="flex items-baseline justify-between text-xs text-ink-muted">
             <span>
-              专注 <strong className={`font-round num ${over ? "text-dangerink" : "text-ink"}`}>{formatMinutes(focusPlanned)}</strong> / 容量 {formatMinutes(capacity)}
+              专注投入 <strong className={`font-round num ${over ? "text-dangerink" : "text-ink"}`}>{formatMinutes(doneMinutes)}</strong> / {formatMinutes(capacity)}
             </span>
-            <span className="num">已完成 {formatMinutes(doneMinutes)}</span>
+            <span className="num">主线 {lanes.core.filter((t) => t.status === "done").length} / {lanes.core.length}</span>
           </div>
           <div className="relative mt-1.5 h-2.5 overflow-hidden rounded-full bg-subtle">
             <div className={`absolute inset-y-0 left-0 rounded-full ${over ? "bg-dangerink/70" : "bg-sage/35"}`} style={{ width: `${Math.min(100, (focusPlanned / Math.max(capacity, 1)) * 100)}%` }} />
             <div className="absolute inset-y-0 left-0 rounded-full bg-sage" style={{ width: `${Math.min(100, (doneMinutes / Math.max(capacity, 1)) * 100)}%` }} />
           </div>
-          {fragmentPlanned > 0 && <p className="mt-1 text-[11px] text-ramune">另有碎片时间 {formatMinutes(fragmentPlanned)}（通勤 / 手机）</p>}
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-muted num">
+            <span>已排 {formatMinutes(focusPlanned)}</span>
+            <span>剩余 {formatMinutes(remaining)}</span>
+            <span className={over ? "text-dangerink" : "text-sage"}>
+              {over ? "超出" : "机动"} {formatMinutes(Math.abs(capacity - focusPlanned))}
+            </span>
+            <span className="text-lavender">含复习 {formatMinutes(review)} / {formatMinutes(reviewPlanned)}</span>
+            <span className="text-ramune">另有碎片 {formatMinutes(fragment)} / {formatMinutes(fragmentPlanned)}</span>
+            {bonus > 0 && <span>余力投入 {formatMinutes(bonus)}</span>}
+          </div>
         </div>
         <div className="relative flex items-center gap-1.5">
           <button
@@ -312,9 +323,10 @@ export function TodayView({ mdModeToggleSignal }: TodayViewProps) {
           {adjustOpen && (
             <div className="absolute right-0 top-9 z-30 w-60 rounded-panel border border-hairline bg-surface p-1.5 shadow-float">
               <AdjustItem icon={Hourglass} title="今天只有 3 小时" hint="按 3 小时容量重排" onClick={() => void replan(undefined, 180)} />
-              <AdjustItem icon={Hourglass} title="今天只有 6 小时" hint="按 6 小时容量重排" onClick={() => void replan(undefined, 360)} />
-              <AdjustItem icon={BatteryLow} title="有点累" hint="容量 -20%，换成轻量版" onClick={() => void replan("low")} />
-              <AdjustItem icon={RefreshCw} title="按常规重新排" hint="只动引擎安排、你没改过的任务" onClick={() => void replan()} />
+              <AdjustItem icon={BatteryLow} title="轻量日 · 6 小时" hint="换成轻量版，优先保留重点" onClick={() => void replan("low", 360)} />
+              <AdjustItem icon={CalendarDays} title="标准日 · 9 小时" hint="按周预算均衡安排" onClick={() => void replan("normal", 540)} />
+              <AdjustItem icon={Sparkles} title="冲刺日 · 11 小时" hint="为论文和代码留出整块时间" onClick={() => void replan("high", 660)} />
+              <AdjustItem icon={RefreshCw} title="按常规重新排" hint="恢复星期容量，保留已开始的任务" onClick={() => void replan("normal")} />
               <AdjustItem icon={Umbrella} title="今天泡汤了" hint="用豁免券，未完成的挪到明天" onClick={() => void markWashout()} />
             </div>
           )}
@@ -388,14 +400,16 @@ export function TodayView({ mdModeToggleSignal }: TodayViewProps) {
           </div>
           <div className="grid gap-x-6 gap-y-2.5 sm:grid-cols-2">
             {dayBundle.weekBudgets.map((b) => {
-              const pct = b.targetMinutes > 0 ? Math.min(100, (b.actualMinutes / b.targetMinutes) * 100) : 0;
+              const pct = b.targetMinutes > 0 ? Math.max(0, (1 - b.remainingMinutes / b.targetMinutes) * 100) : 0;
               const overBy = b.actualMinutes - b.targetMinutes;
               return (
                 <div key={b.goalId} title={b.reason}>
                   <div className="flex items-baseline justify-between gap-2 text-xs">
                     <span className="truncate text-ink">{b.title}</span>
                     <span className="shrink-0 font-round text-ink-muted num">
-                      {b.status === "paused" || b.status === "substituted" ? "本周暂停" : `${formatMinutes(b.actualMinutes)} / ${formatMinutes(b.targetMinutes)}`}
+                      {b.status === "paused" || b.status === "substituted" ? "本周暂停" : b.unitProgress
+                        ? `${b.unitProgress} · 投入 ${formatMinutes(b.actualMinutes)}`
+                        : `${formatMinutes(b.actualMinutes)} / ${formatMinutes(b.targetMinutes)}`}
                     </span>
                   </div>
                   <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-subtle">
@@ -480,14 +494,17 @@ function Lane({
 }
 
 function SectionLanes({ tasks, sections, date, onChanged }: { tasks: TaskItem[]; sections: Section[]; date: string; onChanged: () => Promise<void> }) {
-  const pushToast = useAppStore((s) => s.pushToast);
+  const { goals, pushToast, completeTask } = useAppStore();
   const [adding, setAdding] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   if (tasks.length === 0) return null;
+  const ankiIds = new Set(goals.filter((g) => g.spec.tags.some((tag) => tag === "preset:anki_en" || tag === "preset:anki_jp")).map((g) => g.id));
+  const anki = tasks.filter((t) => t.goalId && ankiIds.has(t.goalId));
+  const separate = anki.length > 1 ? tasks.filter((t) => !anki.includes(t)) : tasks;
   const groups = sections
-    .map((s) => ({ section: s, items: tasks.filter((t) => t.sectionId === s.id) }))
+    .map((s) => ({ section: s, items: separate.filter((t) => t.sectionId === s.id) }))
     .filter((g) => g.items.length > 0);
-  const orphan = tasks.filter((t) => !sections.some((s) => s.id === t.sectionId));
+  const orphan = separate.filter((t) => !sections.some((s) => s.id === t.sectionId));
   const add = async (section: Section) => {
     if (!title.trim()) return;
     try {
@@ -516,6 +533,27 @@ function SectionLanes({ tasks, sections, date, onChanged }: { tasks: TaskItem[];
         </span>
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
+        {anki.length > 1 && (
+          <div className="paper-card flex items-start gap-2 p-3 lg:col-span-2">
+            <input type="checkbox" aria-label="完成英日 Anki" className="mt-1.5 h-4 w-4 accent-sage"
+              checked={anki.every((t) => t.status === "done")}
+              onChange={async (e) => {
+                const done = e.target.checked;
+                for (const task of anki) {
+                  if ((task.status === "done") !== done && !(await completeTask(task, done))) break;
+                }
+              }} />
+            <details className="min-w-0 flex-1">
+              <summary className="cursor-pointer text-sm font-semibold text-ink">
+                科研生词 → Anki · 英语 / 日语
+                <span className="ml-2 text-xs font-normal text-ramune">
+                  {anki.filter((t) => t.status === "done").length}/{anki.length} · 碎片 {formatMinutes(anki.reduce((s, t) => s + t.estMinutes, 0))}
+                </span>
+              </summary>
+              {anki.map((task) => <TaskRow key={task.id} task={task} sections={sections} viewDate={date} compact onChanged={onChanged} />)}
+            </details>
+          </div>
+        )}
         {groups.map(({ section, items }) => (
           <div key={section.id} className="paper-card p-3">
             <div className="mb-2 flex items-center justify-between px-1">

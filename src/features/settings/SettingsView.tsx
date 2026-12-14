@@ -28,9 +28,9 @@ export function SettingsView() {
     overlay,
     sections,
     setSettings,
+    setAiConfig,
     setUserProfile,
     setOverlay,
-    refreshSettingsAll,
     refreshGoalsAndSections,
     bootstrap,
     pushToast
@@ -39,7 +39,16 @@ export function SettingsView() {
   const [aiDraft, setAiDraft] = useState<AiConfig>(aiConfig);
   const [testingAi, setTestingAi] = useState(false);
   const [profileDraft, setProfileDraft] = useState(userProfile);
-  const [settingsDraft, setSettingsDraft] = useState<AppSettings>(settings);
+  const [edits, setEdits] = useState<Partial<AppSettings>>({});
+  const settingsDraft = { ...settings, ...edits };
+  const [hours, setHours] = useState<string[] | null>(null);
+  const shownHours = hours ?? WEEKDAY_NAMES.map((_, i) => String(Number(((settings.capacityMinutes[i] ?? 540) / 60).toFixed(2))));
+  const setSettingsDraft = (edit: (prev: AppSettings) => AppSettings) => {
+    setEdits((prev) => {
+      const next = edit({ ...settings, ...prev });
+      return Object.fromEntries(Object.entries(next).filter(([key, value]) => settings[key as keyof AppSettings] !== value));
+    });
+  };
   const [shortcutDrafts, setShortcutDrafts] = useState<ShortcutBinding[]>(shortcuts);
   const [launchOnLogin, setLaunchOnLogin] = useState(false);
 
@@ -50,10 +59,6 @@ export function SettingsView() {
   useEffect(() => {
     setProfileDraft(userProfile);
   }, [userProfile]);
-
-  useEffect(() => {
-    setSettingsDraft(settings);
-  }, [settings]);
 
   useEffect(() => {
     setShortcutDrafts(shortcuts);
@@ -68,8 +73,7 @@ export function SettingsView() {
 
   const handleSaveAi = async () => {
     try {
-      await dataClient.saveAiConfig(aiDraft);
-      await refreshSettingsAll();
+      setAiConfig(await dataClient.saveAiConfig(aiDraft));
       pushToast({ tone: "success", message: "AI 配置已保存到本机" });
     } catch (err) {
       pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
@@ -79,9 +83,9 @@ export function SettingsView() {
   const handleTestAi = async () => {
     setTestingAi(true);
     try {
-      await dataClient.saveAiConfig(aiDraft);
-      const msg = await dataClient.testAiConnection();
-      pushToast({ tone: "success", message: msg });
+      const msg = await dataClient.testAiConnection(aiDraft);
+      setAiConfig(await dataClient.saveAiConfig(aiDraft));
+      pushToast({ tone: "success", message: `${msg} · 配置已保存` });
     } catch (err) {
       pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -101,9 +105,16 @@ export function SettingsView() {
 
   const handleSaveSettings = async () => {
     try {
-      const saved = await dataClient.saveSettings(settingsDraft);
+      if (shownHours.some((s) => !/^\d+(\.\d*)?$/.test(s) || Number(s) > 24)) {
+        pushToast({ tone: "error", message: "每天专注时间请填写 0 到 24 小时，可输入小数" });
+        return;
+      }
+      const capacityMinutes = shownHours.map((s) => Math.round(Number(s) * 60));
+      const saved = await dataClient.saveSettings({ ...settingsDraft, capacityMinutes });
       setSettings(saved);
-      pushToast({ tone: "success", message: "外观与激励参数已保存" });
+      setEdits({});
+      setHours(null);
+      pushToast({ tone: "success", message: "外观与排程设置已保存，容量在下次排程时生效" });
     } catch (err) {
       pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
     }
@@ -111,8 +122,8 @@ export function SettingsView() {
 
   const handleSaveShortcuts = async () => {
     try {
-      await dataClient.saveShortcuts(shortcutDrafts);
-      await refreshSettingsAll();
+      const shortcuts = await dataClient.saveShortcuts(shortcutDrafts);
+      useAppStore.setState({ shortcuts });
       pushToast({ tone: "success", message: "快捷键配置已保存并立即生效" });
     } catch (err) {
       pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
@@ -136,7 +147,7 @@ export function SettingsView() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `dailytodo-backup-${todayYmd()}.json`;
+      a.download = `dailytodo-backup-${todayYmd(settings.timezone)}.json`;
       a.click();
       URL.revokeObjectURL(url);
       pushToast({ tone: "success", message: "备份已导出（不含 API Key）" });
@@ -150,6 +161,8 @@ export function SettingsView() {
     try {
       const text = await file.text();
       await dataClient.importDataV2(text);
+      setEdits({});
+      setHours(null);
       await bootstrap();
       pushToast({ tone: "success", message: "备份已成功恢复" });
     } catch (err) {
@@ -254,10 +267,11 @@ export function SettingsView() {
             className="inline-flex items-center gap-1 rounded-full border border-hairline bg-surface px-3.5 py-1.5 text-xs font-medium text-ink hover:bg-subtle disabled:opacity-50"
           >
             <CheckCircle2 className="h-3.5 w-3.5 text-sage" />
-            {testingAi ? "测试中…" : "测试连接"}
+            {testingAi ? "测试中…" : "测试连接并保存"}
           </button>
           <button
             type="button"
+            disabled={testingAi}
             onClick={() => void handleSaveAi()}
             className="inline-flex items-center gap-1 rounded-full bg-sage px-4 py-1.5 text-xs font-semibold text-white"
           >
@@ -267,7 +281,8 @@ export function SettingsView() {
         </div>
       </PaperCard>
 
-      <PlannerSettingsCard />
+      <PlannerSettingsCard draft={settingsDraft} setDraft={setSettingsDraft} hours={shownHours}
+        setHours={setHours} save={handleSaveSettings} />
 
       {/* Current Stage Profile Card */}
       <PaperCard className="space-y-3">
@@ -388,7 +403,7 @@ export function SettingsView() {
               onClick={() => void handleSaveSettings()}
               className="rounded-xl bg-sage px-4 py-1.5 text-xs font-medium text-white"
             >
-              保存设置
+              保存外观与排程
             </button>
           </div>
         </PaperCard>
@@ -518,20 +533,14 @@ export function SettingsView() {
 
 const WEEKDAY_NAMES = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
 
-function PlannerSettingsCard() {
-  const { settings, setSettings, pushToast, refreshBlueprint, initDay, todayDate } = useAppStore();
-  const [draft, setDraft] = useState(settings);
-  useEffect(() => setDraft(settings), [settings]);
-
-  const save = async () => {
-    try {
-      const saved = await dataClient.saveSettings(draft);
-      setSettings({ ...draft, ...saved });
-      pushToast({ tone: "success", message: "排程设置已保存，下次排程生效" });
-    } catch (err) {
-      pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
-    }
-  };
+function PlannerSettingsCard({ draft, setDraft, hours, setHours, save }: {
+  draft: AppSettings;
+  setDraft: (edit: (prev: AppSettings) => AppSettings) => void;
+  hours: string[];
+  setHours: (next: string[]) => void;
+  save: () => Promise<void>;
+}) {
+  const { pushToast, refreshBlueprint, initDay, todayDate } = useAppStore();
 
   const importPlan = async () => {
     try {
@@ -544,7 +553,6 @@ function PlannerSettingsCard() {
     }
   };
 
-  const cap = draft.capacityMinutes?.length === 7 ? draft.capacityMinutes : [660, 660, 660, 660, 660, 600, 540];
   return (
     <PaperCard className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -565,13 +573,12 @@ function PlannerSettingsCard() {
           <label key={w} className="space-y-1 text-center text-xs text-ink-muted">
             {w}
             <input
-              inputMode="numeric"
-              value={Math.round(cap[i] / 6) / 10}
+              inputMode="decimal"
+              value={hours[i]}
               onChange={(e) => {
-                const h = Number(e.target.value);
-                const next = [...cap];
-                next[i] = Number.isFinite(h) ? Math.round(h * 60) : cap[i];
-                setDraft((d) => ({ ...d, capacityMinutes: next }));
+                const next = [...hours];
+                next[i] = e.target.value.replace(",", ".");
+                setHours(next);
               }}
               className="w-full rounded-row border border-hairline bg-canvas px-2 py-1.5 text-center font-round text-sm text-ink num"
               aria-label={`${w}专注小时`}
@@ -579,7 +586,7 @@ function PlannerSettingsCard() {
           </label>
         ))}
       </div>
-      <p className="-mt-2 text-[11px] text-ink-muted">单位：小时</p>
+      <p className="-mt-2 text-[11px] text-ink-muted">按 {draft.timezone} 切换日期。可填 7.5 小时，暂时减量请在「今天」里调整。</p>
       <div className="grid gap-3 sm:grid-cols-3">
         <label className="space-y-1 text-xs text-ink-muted">
           每天复习预算（分钟）
@@ -628,7 +635,7 @@ function PlannerSettingsCard() {
       <div className="flex justify-end">
         <button type="button" onClick={() => void save()} className="inline-flex items-center gap-1 rounded-full bg-sage px-4 py-1.5 text-xs font-semibold text-white">
           <Save className="h-3.5 w-3.5" />
-          保存
+          保存外观与排程
         </button>
       </div>
     </PaperCard>

@@ -1,6 +1,6 @@
 [package]
 name = "dailytodo"
-version = "3.0.0"
+version = "3.1.0"
 description = "DailyTodo v3 - AI agent powered personal planner"
 authors = ["you"]
 edition = "2021"

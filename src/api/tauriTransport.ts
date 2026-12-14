@@ -8,7 +8,7 @@ export const tauriClient: DataClient = {
   saveSettings: (input) => invoke("save_settings", { input }),
   getAiConfig: () => invoke("get_ai_config_cmd"),
   saveAiConfig: (input) => invoke("save_ai_config_cmd", { input }),
-  testAiConnection: () => invoke("test_ai_connection"),
+  testAiConnection: (input) => invoke("test_ai_connection", { input }),
   getUserProfile: () => invoke("get_user_profile"),
   saveUserProfile: (profile) => invoke("save_user_profile", { profile }),
   listShortcuts: () => invoke("list_shortcuts"),
@@ -108,8 +108,10 @@ export const tauriClient: DataClient = {
     invoke("preview_day_plan_cmd", { date, energy, capacityMinutes }),
   applyDayPlan: (date, energy, capacityMinutes) =>
     invoke("apply_day_plan_cmd", { date, energy, capacityMinutes }),
-  completeTaskEx: (taskId, done, note, actualMinutes, makeReview) =>
-    invoke("complete_task_ex_cmd", { taskId, done, note, actualMinutes, makeReview }),
+  completeTaskEx: (taskId, done, note, actualMinutes, makeReview, completedParts) =>
+    invoke("complete_task_ex_cmd", { taskId, done, note, actualMinutes, makeReview, completedParts }),
+  startFocus: (taskId) => invoke("start_focus_cmd", { taskId }),
+  saveFocus: (taskId, minutesByDay) => invoke("save_focus_cmd", { taskId, minutesByDay }),
   logTime: (input) => invoke("log_time_cmd", { input }),
   listTimeLogs: (start, end, goalId) => invoke("list_time_logs_cmd", { start, end, goalId }),
   deleteTimeLog: (id) => invoke("delete_time_log_cmd", { id }),

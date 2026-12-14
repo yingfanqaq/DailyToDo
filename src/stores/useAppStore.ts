@@ -54,6 +54,9 @@ export interface FocusTimer {
   title: string;
   startedAt: number; // ms epoch of the current running segment, 0 when paused
   accumulatedMs: number;
+  elapsedByDay?: Record<string, number>;
+  reviewItemId?: string | null;
+  partCount?: number;
 }
 
 export type Celebration =
@@ -101,6 +104,7 @@ interface AppStoreState {
   inlineReply: { text: string; run: AgentRunRecord | null; error?: string } | null;
 
   timer: FocusTimer | null;
+  timerBusy: boolean;
   celebrations: Celebration[];
   moodPulse: { mood: MascotMood; until: number } | null;
 
@@ -141,9 +145,9 @@ interface AppStoreState {
   setAiConfig: (cfg: AiConfig) => void;
 
   completeTask: (
-    task: TaskItem,
+    task: Pick<TaskItem, "id" | "title">,
     done: boolean,
-    opts?: { actualMinutes?: number | null; note?: string | null; makeReview?: boolean | null; origin?: { x: number; y: number } }
+    opts?: { actualMinutes?: number | null; note?: string | null; makeReview?: boolean | null; completedParts?: number; origin?: { x: number; y: number } }
   ) => Promise<CompleteTaskResult | null>;
 
   // agent
@@ -156,10 +160,10 @@ interface AppStoreState {
   clearInlineReply: () => void;
 
   // timer
-  startTimer: (task: TaskItem) => void;
+  startTimer: (task: TaskItem) => Promise<void>;
   pauseTimer: () => void;
   resumeTimer: () => void;
-  stopTimer: (save: boolean) => Promise<void>;
+  stopTimer: (save: boolean) => Promise<boolean>;
 
   backgroundAi: () => Promise<void>;
 }
@@ -173,7 +177,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   defaultTaskPoints: 15,
   themeMode: "light",
   fontScale: 1,
-  capacityMinutes: [660, 660, 660, 660, 660, 600, 540],
+  capacityMinutes: Array(7).fill(540),
   reviewBudgetMinutes: 30,
   autoPlan: true,
   autoBrief: true,
@@ -218,14 +222,36 @@ export function timerElapsedMs(t: FocusTimer | null, now = Date.now()): number {
   return t.accumulatedMs + (t.startedAt > 0 ? now - t.startedAt : 0);
 }
 
+// Find midnight by calendar day rather than assuming all days are 24 hours.
+function pauseAt(t: FocusTimer, zone: string, now: number): FocusTimer {
+  const elapsed = { ...t.elapsedByDay };
+  if (!t.elapsedByDay && t.accumulatedMs) elapsed[todayYmd(zone, new Date(t.startedAt || now))] = t.accumulatedMs;
+  let from = t.startedAt;
+  while (from > 0 && from < now) {
+    const day = todayYmd(zone, new Date(from));
+    let end = now;
+    if (todayYmd(zone, new Date(now - 1)) !== day) {
+      let lo = from;
+      while (end - lo > 1) {
+        const mid = Math.floor((lo + end) / 2);
+        if (todayYmd(zone, new Date(mid)) === day) lo = mid;
+        else end = mid;
+      }
+    }
+    elapsed[day] = (elapsed[day] ?? 0) + end - from;
+    from = end;
+  }
+  return { ...t, accumulatedMs: timerElapsedMs(t, now), startedAt: 0, elapsedByDay: elapsed };
+}
+
 const errMsg = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
 export const useAppStore = create<AppStoreState>((set, get) => ({
   initialized: false,
   activeTab: "today",
-  planDate: todayYmd(),
-  todayDate: todayYmd(),
+  planDate: todayYmd(DEFAULT_SETTINGS.timezone),
+  todayDate: todayYmd(DEFAULT_SETTINGS.timezone),
   quickCaptureOpen: false,
   quickCaptureMode: "note",
   stickerBookOpen: false,
@@ -260,6 +286,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   inlineReply: null,
 
   timer: loadTimer(),
+  timerBusy: false,
   celebrations: [],
   moodPulse: null,
 
@@ -499,8 +526,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   completeTask: async (task, done, opts) => {
     try {
-      const res = await dataClient.completeTaskEx(task.id, done, opts?.note ?? null, opts?.actualMinutes ?? null, opts?.makeReview ?? null);
+      if (done && get().timer?.taskId === task.id && !(await get().stopTimer(true))) return null;
+      const res = await dataClient.completeTaskEx(task.id, done, opts?.note ?? null, opts?.actualMinutes ?? null, opts?.makeReview ?? null, opts?.completedParts);
       await get().refreshDay();
+      if (res.task.meta.curriculumKey) await get().refreshGoalsAndSections();
       set({ coinBalance: res.coinBalance });
       if (done) {
         const origin = opts?.origin ?? { x: window.innerWidth / 2, y: window.innerHeight / 2 };
@@ -522,7 +551,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           undoLabel: "撤销",
           onUndo: async () => {
             await dataClient.completeTaskEx(task.id, false);
-            await get().refreshDay();
+            await Promise.all([get().refreshDay(), get().refreshGoalsAndSections()]);
           }
         });
       }
@@ -539,7 +568,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       set({ threads });
       const current = get().activeThreadId;
       // Keep the open thread; otherwise continue today's latest one, or start fresh on a new day.
-      const latestToday = threads.find((t) => t.updatedAt.slice(0, 10) === new Date().toISOString().slice(0, 10));
+      const { settings, todayDate } = get();
+      const latestToday = threads.find((t) => todayYmd(settings.timezone, new Date(t.updatedAt)) === todayDate);
       const target = current && threads.some((t) => t.id === current) ? current : latestToday?.id ?? null;
       await get().selectThread(target);
     } catch (err) {
@@ -654,47 +684,77 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   clearInlineReply: () => set({ inlineReply: null }),
 
-  startTimer: (task) => {
+  startTimer: async (task) => {
+    if (get().timerBusy) return;
     const cur = get().timer;
     if (cur && cur.taskId !== task.id) {
       get().pushToast({ tone: "info", message: `先结束「${cur.title}」的计时再开新的哦` });
       return;
     }
-    const t: FocusTimer = { taskId: task.id, title: task.title, startedAt: Date.now(), accumulatedMs: cur?.accumulatedMs ?? 0 };
-    saveTimer(t);
-    set({ timer: t });
-    get().pulseMood("focused", 3000);
+    if (cur) return get().resumeTimer();
+    set({ timerBusy: true });
+    try {
+      await dataClient.startFocus(task.id);
+      const t: FocusTimer = {
+        taskId: task.id, title: task.title, startedAt: Date.now(), accumulatedMs: 0,
+        reviewItemId: task.reviewItemId, partCount: task.meta.partKeys?.length
+      };
+      saveTimer(t);
+      set({ timer: t });
+      get().pulseMood("focused", 3000);
+    } catch (err) {
+      get().pushToast({ tone: "error", message: errMsg(err) });
+    } finally {
+      set({ timerBusy: false });
+    }
   },
   pauseTimer: () => {
     const t = get().timer;
     if (!t || t.startedAt === 0) return;
-    const next = { ...t, accumulatedMs: timerElapsedMs(t), startedAt: 0 };
+    const next = pauseAt(t, get().settings.timezone, Date.now());
     saveTimer(next);
     set({ timer: next });
   },
   resumeTimer: () => {
     const t = get().timer;
-    if (!t || t.startedAt > 0) return;
+    if (!t || t.startedAt > 0 || get().timerBusy) return;
     const next = { ...t, startedAt: Date.now() };
     saveTimer(next);
     set({ timer: next });
   },
   stopTimer: async (save) => {
     const t = get().timer;
-    saveTimer(null);
-    set({ timer: null });
-    if (!t || !save) return;
-    const minutes = Math.round(timerElapsedMs(t) / 60000);
-    if (minutes < 1) {
-      get().pushToast({ tone: "info", message: "不到 1 分钟，没有记录～" });
-      return;
+    if (!t || get().timerBusy) return false;
+    if (!save) {
+      saveTimer(null);
+      set({ timer: null });
+      return true;
     }
+    const paused = pauseAt(t, get().settings.timezone, Date.now());
+    set({ timer: paused, timerBusy: true });
+    saveTimer(paused);
     try {
-      await dataClient.logTime({ taskId: t.taskId, minutes, source: "timer", date: get().todayDate });
+      const minutes = Math.round(paused.accumulatedMs / 60000);
+      const byDay: Record<string, number> = {};
+      let total = 0;
+      for (const [day, ms] of Object.entries(paused.elapsedByDay ?? {})) {
+        const delta = Math.round((total + ms) / 60000) - Math.round(total / 60000);
+        if (delta > 0) byDay[day] = delta;
+        total += ms;
+      }
+      if (minutes > 0) await dataClient.saveFocus(t.taskId, byDay);
+      saveTimer(null);
+      set({ timer: null });
       await get().refreshDay();
-      get().pushToast({ tone: "success", message: `⏱️ 「${t.title}」记录了 ${minutes} 分钟` });
+      get().pushToast(minutes > 0
+        ? { tone: "success", message: `⏱️ 「${t.title}」记录了 ${minutes} 分钟` }
+        : { tone: "info", message: "不足半分钟，未写入计时记录" });
+      return true;
     } catch (err) {
       get().pushToast({ tone: "error", message: errMsg(err) });
+      return false;
+    } finally {
+      set({ timerBusy: false });
     }
   }
 }));

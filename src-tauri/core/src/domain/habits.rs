@@ -691,8 +691,13 @@ pub fn redeem_reward(conn: &Connection, reward_id: &str) -> CmdResult<(Redemptio
 
     let id = Uuid::new_v4().to_string();
     let ts = now_utc();
-    let today_prefix = today_date_by_settings(conn)?.format("%Y-%m-%d").to_string();
-    let redeemed_at = format!("{}T{}", today_prefix, &ts[11..]);
+    // Window limits use the local calendar prefix. Preserve the actual offset too.
+    let timezone = crate::db::get_app_settings(conn)?.timezone;
+    let instant = chrono::DateTime::parse_from_rfc3339(&ts).map_err(|e| e.to_string())?;
+    let redeemed_at = match timezone.trim().parse::<chrono_tz::Tz>() {
+        Ok(tz) => instant.with_timezone(&tz).to_rfc3339(),
+        Err(_) => instant.with_timezone(&chrono::Local).to_rfc3339(),
+    };
 
     conn.execute(
         "INSERT INTO redemptions(id, reward_id, reward_name_snapshot, cost_points, redeemed_at, created_at, updated_at)

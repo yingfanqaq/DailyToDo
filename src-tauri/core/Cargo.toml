@@ -1,6 +1,6 @@
 [package]
 name = "dailytodo-core"
-version = "3.0.0"
+version = "3.1.0"
 edition = "2021"
 description = "DailyTodo core: storage, planning domain and the AI agent engine (no Tauri dependency)"
 

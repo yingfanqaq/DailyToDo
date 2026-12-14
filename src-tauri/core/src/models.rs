@@ -44,7 +44,7 @@ pub struct AppSettings {
 }
 
 fn default_capacity() -> Vec<i64> {
-    vec![660, 660, 660, 660, 660, 600, 540]
+    vec![540; 7]
 }
 fn default_review_budget() -> i64 {
     30
@@ -66,7 +66,7 @@ impl AppSettings {
         self.capacity_minutes
             .get(idx)
             .copied()
-            .unwrap_or(600)
+            .unwrap_or(540)
             .clamp(0, 24 * 60)
     }
 }
@@ -355,6 +355,10 @@ pub struct GoalInput {
 pub struct DayPlan {
     pub id: String,
     pub plan_date: String,
+    #[serde(default)]
+    pub capacity_minutes: Option<i64>,
+    #[serde(default)]
+    pub auto_planned_at: Option<String>,
     pub status: String, // "unplanned" | "active" | "wrapped"
     pub mit_stake_coins: f64,
     pub mit_stake_settled: bool,
@@ -473,6 +477,8 @@ pub struct DayPlanBundle {
     pub weekly_excused_used: i64,
     pub weekly_excused_limit: i64,
     pub coin_balance: f64,
+    #[serde(default)]
+    pub effort: DailyEffort,
     #[serde(default)]
     pub brief: Option<DayBrief>,
     #[serde(default)]
@@ -934,6 +940,8 @@ pub struct Curriculum {
     pub counter_next: i64,
     pub counter_parts: i64,
     pub counter_part_next: i64,
+    /// Multiple videos can be scheduled together while progress stays per video.
+    pub parts_per_session: i64,
     pub counter_max: Option<i64>,
 }
 
@@ -987,6 +995,16 @@ pub struct RoutineSpec {
     pub detail: String,
 }
 
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyEffort {
+    /// Includes reviews. Fragment and optional work have their own totals.
+    pub focus: i64,
+    pub fragment: i64,
+    pub review: i64,
+    pub bonus: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TimeLog {
@@ -1036,6 +1054,8 @@ pub struct BudgetStatus {
     pub target_minutes: i64,
     pub actual_minutes: i64,
     pub remaining_minutes: i64,
+    #[serde(default)]
+    pub unit_progress: Option<String>,
     pub status: String,
     pub reason: String,
     pub decided_by: String,

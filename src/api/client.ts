@@ -62,7 +62,7 @@ export interface DataClient {
   saveSettings(input: AppSettings): Promise<AppSettings>;
   getAiConfig(): Promise<AiConfig>;
   saveAiConfig(input: AiConfig): Promise<AiConfig>;
-  testAiConnection(): Promise<string>;
+  testAiConnection(input?: AiConfig): Promise<string>;
   getUserProfile(): Promise<string>;
   saveUserProfile(profile: string): Promise<string>;
   listShortcuts(): Promise<ShortcutBinding[]>;
@@ -175,8 +175,11 @@ export interface DataClient {
     done: boolean,
     note?: string | null,
     actualMinutes?: number | null,
-    makeReview?: boolean | null
+    makeReview?: boolean | null,
+    completedParts?: number
   ) => Promise<CompleteTaskResult>;
+  startFocus(taskId: string): Promise<void>;
+  saveFocus(taskId: string, minutesByDay: Record<string, number>): Promise<void>;
   logTime: (input: TimeLogInput) => Promise<TimeLog>;
   listTimeLogs: (start: string, end: string, goalId?: string) => Promise<TimeLog[]>;
   deleteTimeLog: (id: string) => Promise<void>;

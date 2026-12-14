@@ -23,28 +23,42 @@ export function RoutineEditor({ goal, onClose, onSaved }: { goal: Goal | null; o
   const [notes, setNotes] = useState(goal?.notes ?? "");
   const [steps, setSteps] = useState((goal?.playbookSteps ?? []).map((s) => s.title).join("\n"));
   const [spec, setSpec] = useState<RoutineSpec>(goal ? normalizeSpec(goal.spec) : emptySpec());
-  const [advanced, setAdvanced] = useState(false);
-  const [json, setJson] = useState("");
+  const [json, setJson] = useState<string | null>(null);
   const others = useMemo(() => goals.filter((g) => g.id !== goal?.id), [goals, goal]);
 
   const patch = (p: Partial<RoutineSpec>) => setSpec((s) => ({ ...s, ...p }));
   const setCadence = (c: Cadence) => patch({ cadence: c });
 
-  const save = async () => {
-    let finalSpec = spec;
-    if (advanced) {
-      try {
-        finalSpec = normalizeSpec(JSON.parse(json) as RoutineSpec);
-      } catch {
-        pushToast({ tone: "error", message: "高级 JSON 格式不对" });
-        return;
+  const applyJson = () => {
+    if (json === null) return;
+    try {
+      const parsed = JSON.parse(json);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
+      const next = normalizeSpec(parsed);
+      const cadence = next.cadence;
+      if (!["daily", "weekdays", "weeklyBudget", "everyNDays", "flexible"].includes(cadence.type)
+          || (cadence.type === "weekdays" && !Array.isArray(cadence.days))
+          || ![next.variants, next.prompts, next.tags, next.substitutes, next.preferredWeekdays].every(Array.isArray)
+          || (next.curriculum && (!Array.isArray(next.curriculum.items) || !Array.isArray(next.curriculum.doneKeys)))) {
+        throw new Error();
       }
+      setSpec(next);
+      setJson(null);
+    } catch {
+      pushToast({ tone: "error", message: "JSON 格式或常规字段无效，表单保持不变" });
+    }
+  };
+
+  const save = async () => {
+    if (json !== null) {
+      pushToast({ tone: "info", message: "请先应用或放弃高级 JSON 的修改" });
+      return;
     }
     if (!title.trim()) {
       pushToast({ tone: "error", message: "给它起个名字吧" });
       return;
     }
-    if (finalSpec.cadence.type === "weeklyBudget" && !finalSpec.weeklyBudgetMinutes) {
+    if (spec.cadence.type === "weeklyBudget" && !spec.weeklyBudgetMinutes) {
       pushToast({ tone: "error", message: "每周预算需要填每周分钟数" });
       return;
     }
@@ -66,7 +80,7 @@ export function RoutineEditor({ goal, onClose, onSaved }: { goal: Goal | null; o
         playbookSteps,
         notes,
         isArchived: false,
-        spec: finalSpec
+        spec
       });
       await onSaved();
     } catch (err) {
@@ -114,6 +128,7 @@ export function RoutineEditor({ goal, onClose, onSaved }: { goal: Goal | null; o
             </label>
           </div>
 
+          <fieldset disabled={json !== null} className="min-w-0 space-y-5 disabled:opacity-60">
           <fieldset className="space-y-2">
             <legend className="mb-1 text-sm font-semibold text-ink">节奏</legend>
             <div className="flex flex-wrap gap-1.5">
@@ -404,16 +419,19 @@ export function RoutineEditor({ goal, onClose, onSaved }: { goal: Goal | null; o
             </label>
           </div>
 
-          <details
-            onToggle={(e) => {
-              const open = (e.target as HTMLDetailsElement).open;
-              setAdvanced(open);
-              if (open) setJson(JSON.stringify(spec, null, 2));
-            }}
-          >
+          </fieldset>
+          <details>
             <summary className="cursor-pointer text-xs text-ink-muted">高级：直接编辑 JSON（星期变体、课程条目等）</summary>
-            <textarea rows={12} className={`${field} mt-2 font-mono text-[11px]`} value={json} onChange={(e) => setJson(e.target.value)} />
+            <textarea rows={12} aria-label="高级 JSON" className={`${field} mt-2 font-mono text-[11px]`}
+              value={json ?? JSON.stringify(spec, null, 2)} onChange={(e) => setJson(e.target.value)} />
           </details>
+          {json !== null && (
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              <span>正在编辑 JSON，应用后可继续修改表单。</span>
+              <button type="button" onClick={applyJson} className="rounded-full bg-sage px-3 py-1.5 text-white">应用修改</button>
+              <button type="button" onClick={() => setJson(null)} className="text-ink-muted">放弃 JSON 修改</button>
+            </div>
+          )}
         </div>
         <div className="flex items-center justify-between border-t border-hairline px-5 py-3">
           {goal ? (

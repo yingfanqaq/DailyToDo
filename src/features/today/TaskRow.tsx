@@ -64,6 +64,8 @@ export function TaskRow({ task, sections, compact = false, viewDate, onChanged }
   const [expanded, setExpanded] = useState(false);
   const [menu, setMenu] = useState(false);
   const [askActual, setAskActual] = useState(false);
+  const [chooseParts, setChooseParts] = useState<"default" | "review" | null>(null);
+  const [parts, setParts] = useState(task.meta.partKeys?.length ?? 1);
   const [actual, setActual] = useState(String(task.actualMinutes ?? task.estMinutes));
   const [rating, setRating] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -82,17 +84,23 @@ export function TaskRow({ task, sections, compact = false, viewDate, onChanged }
   };
 
   const toggle = async (actualMinutes?: number) => {
+    if (!isDone && (task.meta.partKeys?.length ?? 0) > 1 && actualMinutes === undefined) {
+      setChooseParts("default");
+      return;
+    }
     if (!isDone && task.tier === "review" && task.reviewItemId && actualMinutes === undefined) {
       setRating(true);
       return;
     }
-    await completeTask(task, !isDone, { actualMinutes: actualMinutes ?? null, origin: origin() });
+    await completeTask(task, !isDone, { actualMinutes: actualMinutes ?? null, origin: origin(),
+      completedParts: task.meta.partKeys && !isDone ? parts : undefined });
   };
 
   const rate = async (r: ReviewRating) => {
     if (!task.reviewItemId) return;
     try {
       const o = origin();
+      if (timing && !(await useAppStore.getState().stopTimer(true))) return;
       await dataClient.rateReview(task.reviewItemId, r);
       setRating(false);
       await onChanged();
@@ -161,6 +169,8 @@ export function TaskRow({ task, sections, compact = false, viewDate, onChanged }
                 : formatMinutes(task.estMinutes)}
             </span>
             {task.slot === "fragment" && <span className="rounded-full bg-ramune-soft px-1.5 py-px text-ramune">碎片时间</span>}
+            {task.meta.deferred && !isDone && <span className="text-amberink">{task.meta.deferred}</span>}
+            {isDone && task.meta.completedParts && <span>已看 {task.meta.completedParts} 个视频</span>}
             {progress && (
               <span className="rounded-full bg-amberink-soft px-1.5 py-px text-amberink">
                 多日 第 {progress.n}/{progress.total} 天
@@ -192,11 +202,13 @@ export function TaskRow({ task, sections, compact = false, viewDate, onChanged }
               <ClipboardCopy className="h-4 w-4" />
             </button>
           )}
-          {!isDone && !compact && (
+          {!isDone && (
             <button
               type="button"
-              title={timing ? "正在计时" : "开始专注计时"}
-              onClick={() => startTimer(task)}
+              aria-label={`计时：${task.title}`}
+              title={timing ? (timer.startedAt ? "正在计时" : "继续计时") : "开始专注计时"}
+              disabled={timing && timer.startedAt > 0}
+              onClick={() => void startTimer(task)}
               className={`rounded-full p-1.5 ${timing ? "bg-terracotta-soft text-terracotta" : "text-ink-muted hover:bg-subtle hover:text-ink"}`}
             >
               <Play className="h-4 w-4" />
@@ -209,7 +221,19 @@ export function TaskRow({ task, sections, compact = false, viewDate, onChanged }
             {menu && (
               <div className="absolute right-0 z-20 mt-1 w-44 rounded-row border border-hairline bg-surface p-1 text-sm shadow-float" onMouseLeave={() => setMenu(false)}>
                 {!isDone && (
-                  <MenuItem icon={Clock} label="填实际用时并完成" onClick={() => { setAskActual(true); setMenu(false); }} />
+                  <MenuItem icon={Clock} label="填实际用时并完成" onClick={() => {
+                    setActual(String(task.actualMinutes ?? task.estMinutes));
+                    setParts(task.meta.partKeys?.length ?? 1);
+                    setAskActual(true);
+                    setMenu(false);
+                  }} />
+                )}
+                {!isDone && goal && !goal.spec.review.enabled && goal.spec.review.hint && !task.reviewItemId && (
+                  <MenuItem icon={Repeat} label="完成并加入复习" onClick={() => {
+                    setMenu(false);
+                    if (task.meta.partKeys) setChooseParts("review");
+                    else void completeTask(task, true, { makeReview: true, origin: origin() });
+                  }} />
                 )}
                 {isDone && task.tier !== "review" && (
                   <MenuItem icon={Repeat} label="加入复习" onClick={() => void act(() => dataClient.makeReviewFromTask(task.id), "已加入复习池，明天见 🔁")} />
@@ -223,12 +247,26 @@ export function TaskRow({ task, sections, compact = false, viewDate, onChanged }
                 )}
                 {!isDone && <MenuItem icon={X} label="今天先放下" onClick={() => void act(() => dataClient.deferOrDropTask(task.id, "drop", undefined, "手动放下"), "放下了，不扣分")} />}
                 <MenuItem icon={Pencil} label="编辑" onClick={() => { setEditing(true); setMenu(false); }} />
-                <MenuItem icon={Trash2} label="删除" danger onClick={() => void act(() => dataClient.deleteTask(task.id), "已删除")} />
+                {!timing && <MenuItem icon={Trash2} label="删除" danger onClick={() => void act(() => dataClient.deleteTask(task.id), "已删除")} />}
               </div>
             )}
           </div>
         </div>
       </div>
+
+      {chooseParts && !isDone && (
+        <div className="flex flex-wrap items-center gap-2 border-t border-hairline px-3 py-2 text-xs">
+          看完了几个视频？
+          {task.meta.partKeys?.map((key, i) => (
+            <button key={key} type="button" className="rounded-full bg-sage-soft px-3 py-1 font-semibold text-sage"
+              onClick={() => {
+                setChooseParts(null);
+                void completeTask(task, true, { completedParts: i + 1, makeReview: chooseParts === "review" ? true : null, origin: origin() });
+              }}>{i + 1} 个</button>
+          ))}
+          <button type="button" onClick={() => setChooseParts(null)}>取消</button>
+        </div>
+      )}
 
       {rating && (
         <div className="flex flex-wrap items-center gap-1.5 border-t border-hairline px-3 py-2">
@@ -262,6 +300,11 @@ export function TaskRow({ task, sections, compact = false, viewDate, onChanged }
             className="w-20 rounded-lg border border-hairline bg-canvas px-2 py-1 font-round text-sm num focus:border-sage focus:outline-none"
           />
           <span className="text-xs text-ink-muted">分钟</span>
+          {task.meta.partKeys && (
+            <select aria-label="看完的视频数" value={parts} onChange={(e) => setParts(Number(e.target.value))}>
+              {task.meta.partKeys.map((k, i) => <option key={k} value={i + 1}>{i + 1} 个视频</option>)}
+            </select>
+          )}
           <button type="submit" className="ml-auto rounded-full bg-sage px-3 py-1 text-xs font-semibold text-white">
             完成
           </button>

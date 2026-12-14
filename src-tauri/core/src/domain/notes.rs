@@ -283,9 +283,10 @@ pub fn list_ebbinghaus_review(conn: &Connection, for_date: NaiveDate) -> CmdResu
     let mut items: Vec<EbbinghausItem> = Vec::new();
 
     // 1) Due quick notes
+    let timezone = crate::db::get_app_settings(conn)?.timezone;
     let mut note_stmt = conn
         .prepare(
-            "SELECT id, content_md, attachment_ids_json, section_id, review_stage, substr(created_at, 1, 10)
+            "SELECT id, content_md, attachment_ids_json, section_id, review_stage, created_at
              FROM quick_notes
              WHERE deleted_at IS NULL
                AND review_muted = 0
@@ -308,7 +309,8 @@ pub fn list_ebbinghaus_review(conn: &Connection, for_date: NaiveDate) -> CmdResu
                 section_id: row.get(3)?,
                 review_stage: stage,
                 stage_label: stage_label(stage).to_string(),
-                source_date: row.get(5)?,
+                source_date: crate::db::local_date_of(&row.get::<_, String>(5)?, &timezone)
+                    .map(crate::db::ymd).unwrap_or_default(),
             })
         })
         .map_err(|e| e.to_string())?

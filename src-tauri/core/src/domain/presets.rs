@@ -84,7 +84,7 @@ fn prompt(label: &str, content: &str) -> PromptSnippet {
 }
 
 fn review(minutes: i64, hint: &str) -> ReviewPolicy {
-    ReviewPolicy { enabled: true, minutes: Some(minutes), hint: hint.to_string() }
+    ReviewPolicy { enabled: false, minutes: Some(minutes), hint: hint.to_string() }
 }
 
 struct PresetRoutine {
@@ -325,19 +325,22 @@ fn routines() -> Vec<PresetRoutine> {
     v.push(PresetRoutine {
         key: "ielts_practice",
         section: "英语",
-        title: "雅思实战：真题阅读 / 机考打字写作",
-        est: 45,
+        title: "雅思实战 · 机考打字写作",
+        est: 60,
         points: 25.0,
         steps: vec![
-            step("阅读：剑雅真题一篇，只在屏幕上做", None),
-            step("或写作：关掉拼写检查的编辑器打字，计时 40 分钟，记录字数", None),
+            step("关闭拼写检查，限时打字写作，记录字数", Some(40)),
+            step("复盘结构、论据和拼写，重写一段", Some(20)),
         ],
-        notes: "听课的「替代练习」—— 比听课累，但更接近考试",
+        notes: "每周一次机考写作，额外实战时间可做真题阅读。",
         spec: RoutineSpec {
-            cadence: Cadence::Flexible,
+            cadence: Cadence::WeeklyBudget,
+            weekly_budget_minutes: Some(60),
+            weekly_floor_minutes: Some(60),
+            preferred_weekdays: vec![7],
             effort: 3,
-            priority: 3,
-            session_min_minutes: Some(30),
+            priority: 4,
+            session_min_minutes: Some(60),
             session_max_minutes: Some(60),
             review: review(10, "复盘错题的定位依据 / 重写一段作文"),
             ..Default::default()
@@ -350,13 +353,13 @@ fn routines() -> Vec<PresetRoutine> {
         est: 90,
         points: 20.0,
         steps: vec![],
-        notes: "每周 3–4 小时，可以拆开：某天 2 小时、某天 1 小时",
+        notes: "每周 150 分钟，另留 60 分钟机考写作。",
         spec: RoutineSpec {
             cadence: Cadence::WeeklyBudget,
-            weekly_budget_minutes: Some(210),
+            weekly_budget_minutes: Some(150),
             weekly_floor_minutes: Some(60),
             session_min_minutes: Some(60),
-            session_max_minutes: Some(120),
+            session_max_minutes: Some(90),
             effort: 1,
             priority: 3,
             // substitute goal id is patched after import
@@ -471,6 +474,7 @@ fn routines() -> Vec<PresetRoutine> {
                 counter_next: 1,
                 counter_parts: 4,
                 counter_part_next: 1,
+                parts_per_session: 2,
                 ..Default::default()
             }),
             review: review(10, "复述本课语法点，各造一个例句"),
@@ -510,7 +514,7 @@ fn routines() -> Vec<PresetRoutine> {
             effort: 3,
             priority: 4,
             curriculum: Some(leetcode_curriculum()),
-            review: review(15, "不看代码重写一遍，复述关键思路"),
+            review: ReviewPolicy { enabled: true, ..review(15, "不看代码重写一遍，复述关键思路") },
             ..Default::default()
         },
     });
@@ -529,7 +533,7 @@ fn routines() -> Vec<PresetRoutine> {
             effort: 3,
             priority: 4,
             curriculum: Some(handwrite_curriculum()),
-            review: review(15, "合上代码，手推核心公式 / 重写关键函数"),
+            review: ReviewPolicy { enabled: true, ..review(15, "合上代码，手推核心公式 / 重写关键函数") },
             ..Default::default()
         },
     });
@@ -543,7 +547,7 @@ fn routines() -> Vec<PresetRoutine> {
         notes: "一天 1/2～2 篇，算上代码会比较多。读代码的论文可以拆成 2–3 天的多日任务 —— 跟团子说一声就行。",
         spec: RoutineSpec {
             cadence: Cadence::Daily,
-            min_minutes: Some(300),
+            min_minutes: Some(180),
             max_minutes: Some(360),
             effort: 3,
             priority: 5,
@@ -558,11 +562,11 @@ fn routines() -> Vec<PresetRoutine> {
         est: 90,
         points: 15.0,
         steps: vec![],
-        notes: "AI 整理的 3DGS 相关基础笔记，1–2 小时/天",
+        notes: "AI 整理的 3DGS 相关基础笔记，60–90 分钟/天",
         spec: RoutineSpec {
             cadence: Cadence::Daily,
             min_minutes: Some(60),
-            max_minutes: Some(120),
+            max_minutes: Some(90),
             effort: 2,
             priority: 4,
             ..Default::default()
@@ -579,7 +583,7 @@ const PRESET_MEMORIES: [(&str, &str, i64); 8] = [
     ("goal", "日语目标 N1。看字幕约 90%，纯听约 50–70%；卡壳多在口语缩略 / 连读 / 弱读和长句实时解码。", 4),
     ("preference", "听课（被动输入）比自己做题轻松；如果听课超额而其他任务落下，宁可把时间换成做题。", 5),
     ("preference", "没精力时降级保底，不断档比完美执行更重要。", 4),
-    ("goal", "科研方向：3DGS / 3D 生成（DiT、SDS、多视角注意力、CUDA）。每天 5–6 小时论文 + 代码，1–2 小时基础笔记。", 4),
+    ("goal", "科研方向：3DGS / 3D 生成（DiT、SDS、多视角注意力、CUDA）。标准日给论文与代码 3–4.5 小时，冲刺日 5–6 小时，基础笔记 60–90 分钟。", 4),
 ];
 
 const PRESET_PROFILE: &str = "当前阶段：雅思长线备考（目标 7.5，机考）+ 日语 N1 + 3DGS / 3D 生成方向科研。\

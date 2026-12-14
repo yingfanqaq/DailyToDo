@@ -19,6 +19,7 @@ import { formatDateTimeShort } from "../../utils/format";
 
 export function NotesReviewView() {
   const {
+    settings,
     quickNotes,
     ebbinghaus,
     sections,
@@ -293,7 +294,7 @@ export function NotesReviewView() {
                     <PaperCard key={note.id} className="group space-y-2.5">
                       <div className="flex items-center justify-between gap-2 text-[11px] text-ink-muted">
                         <div className="flex items-center gap-2">
-                          <span className="tabular-nums">{formatDateTimeShort(note.createdAt)}</span>
+                          <span className="tabular-nums">{formatDateTimeShort(note.createdAt, settings.timezone)}</span>
                           {sec && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-subtle px-2 py-0.5 text-ink">
                               <SectionDot color={sec.color} size={6} />

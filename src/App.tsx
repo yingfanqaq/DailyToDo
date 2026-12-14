@@ -73,8 +73,11 @@ export default function App() {
   } = useAppStore();
   const mood = useMascotMood();
   const [mdToggleSignal, setMdToggleSignal] = useState(0);
+  const bootStarted = useRef(false);
 
   useEffect(() => {
+    if (bootStarted.current) return;
+    bootStarted.current = true;
     void bootstrap();
   }, [bootstrap]);
 
@@ -94,14 +97,30 @@ export default function App() {
 
   // Midnight rollover: open the new day (scheduler runs once, stale routine instances expire).
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      const nowDay = todayYmd();
-      if (todayDate && nowDay !== todayDate) {
-        void initDay(nowDay).then(() => void useAppStore.getState().backgroundAi());
+    if (!initialized) return;
+    let pending = false;
+    const checkDay = async () => {
+      const nowDay = todayYmd(settings.timezone);
+      if (pending || !todayDate || nowDay === todayDate) return;
+      pending = true;
+      try {
+        await initDay(nowDay);
+        const state = useAppStore.getState();
+        if (state.todayDate === nowDay) {
+          void state.refreshReviews();
+          void state.backgroundAi();
+        }
+      } finally {
+        pending = false;
       }
-    }, 60_000);
-    return () => window.clearInterval(timer);
-  }, [todayDate, initDay]);
+    };
+    const timer = window.setInterval(checkDay, 60_000);
+    window.addEventListener("focus", checkDay);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", checkDay);
+    };
+  }, [initialized, settings.timezone, todayDate, initDay]);
 
   useEffect(() => {
     const onUnload = () => {
@@ -142,6 +161,12 @@ export default function App() {
           break;
         case "open_plan":
           setActiveTab("blueprint");
+          break;
+        case "open_agent":
+          setActiveTab("agent");
+          break;
+        case "open_review":
+          setActiveTab("review");
           break;
         case "open_habits":
           setActiveTab("habits");
@@ -227,6 +252,7 @@ export default function App() {
     return (
       <>
         <OverlayCard />
+        <FocusTimerWidget />
         <QuickCaptureModal />
         <CelebrationLayer />
         <ToastStack toasts={toasts} onDismiss={dismissToast} />

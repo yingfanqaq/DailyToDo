@@ -167,7 +167,7 @@ fn defs() -> Vec<Def> {
         Def { name: "preview_day_plan", desc: "用排程引擎预演某天的计划（不写入），返回条目、理由、被跳过的项和容量。可指定精力或可用分钟数。", schema: obj(json!({ "date": date("默认今天"), "energy": { "type": "string", "enum": ["low", "normal", "high"] }, "capacity_minutes": { "type": "integer", "description": "当天可用专注分钟数（覆盖设置）" } }), &[]), mutating: false, memory: false },
         Def { name: "search_memory", desc: "检索长期记忆（偏好、约束、目标、规律）。", schema: obj(json!({ "query": { "type": "string" } }), &[]), mutating: false, memory: true },
 
-        Def { name: "complete_task", desc: "把任务标记为完成。用户提到实际用时就填 actual_minutes；值得复习时 make_review=true。", schema: obj(json!({ "task_id": id("任务 id"), "actual_minutes": { "type": "integer" }, "note": { "type": "string", "description": "收获/备注，会出现在复习卡上" }, "make_review": { "type": "boolean" } }), &["task_id"]), mutating: true, memory: false },
+        Def { name: "complete_task", desc: "把任务标记为完成。实际用时填 actual_minutes。新标日只看一部分时用 completed_parts 记录看完的视频数，不从时长推断。", schema: obj(json!({ "task_id": id("任务 id"), "actual_minutes": { "type": "integer" }, "completed_parts": { "type": "integer", "minimum": 1 }, "note": { "type": "string", "description": "收获/备注，会出现在复习卡上" }, "make_review": { "type": "boolean", "description": "用户选择加入复习时设为 true" } }), &["task_id"]), mutating: true, memory: false },
         Def { name: "uncomplete_task", desc: "撤回任务的完成状态。", schema: obj(json!({ "task_id": id("任务 id") }), &["task_id"]), mutating: true, memory: false },
         Def { name: "log_time", desc: "给某个常规计划记一笔实际投入（不对应具体任务时用，例如「今天额外听了 2 小时王陆」）。会计入周预算和透支结转。", schema: obj(json!({ "routine_id": id("常规 id"), "minutes": { "type": "integer" }, "date": date("默认今天"), "note": { "type": "string" } }), &["routine_id", "minutes"]), mutating: true, memory: false },
         Def { name: "add_task", desc: "新增任务。跨 2–3 天的任务设置 due_date（多日窗口）。计划外已经做完的事设 done=true 并给 actual_minutes。tier: core=主线(每天≤3) / routine=常规 / bonus=余力。slot: focus=需要整块时间, fragment=碎片时间。", schema: obj(json!({ "title": { "type": "string" }, "date": date("开始日期，默认今天"), "due_date": date("多日任务的最后一天"), "section": { "type": "string", "description": "板块名（如 英语/日语/科研）或 id" }, "routine_id": id("关联的常规 id（可选）"), "tier": { "type": "string", "enum": ["core", "routine", "bonus"] }, "est_minutes": { "type": "integer" }, "slot": { "type": "string", "enum": ["focus", "fragment"] }, "steps": { "type": "array", "items": { "type": "string" } }, "note": { "type": "string" }, "done": { "type": "boolean" }, "actual_minutes": { "type": "integer" } }), &["title"]), mutating: true, memory: false },
@@ -296,10 +296,12 @@ fn get_day(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     let d = parse_date(&date)?;
     let tasks = list_tasks_active_on(conn, &date)?;
     let settings = crate::db::get_app_settings(conn)?;
-    let cap = settings.capacity_for_weekday(d.weekday().number_from_monday());
-    let focus: i64 = tasks.iter().filter(|t| t.slot != "fragment" && t.status != "dropped" && t.tier != "bonus").map(|t| t.est_minutes).sum();
-    let done_min: i64 = tasks.iter().filter(|t| t.status == "done").map(|t| t.actual_minutes.unwrap_or(t.est_minutes)).sum();
     let plan = crate::domain::planning::get_day_plan_optional(conn, &date)?;
+    let cap = plan.as_ref().and_then(|p| p.capacity_minutes)
+        .unwrap_or_else(|| settings.capacity_for_weekday(d.weekday().number_from_monday()));
+    let effort = timelog::daily_effort(conn, &date)?;
+    let focus = effort.focus + tasks.iter().filter(|t| t.status == "pending" && t.slot != "fragment" && t.tier != "bonus")
+        .map(|t| crate::domain::scheduler::day_share(t, d)).sum::<i64>();
     let list: Vec<Value> = tasks.iter().filter(|t| t.status == "pending" || t.status == "done").map(|t| task_json(conn, t)).collect();
     let done = tasks.iter().filter(|t| t.status == "done").count();
     Ok(ToolOutput {
@@ -309,7 +311,8 @@ fn get_day(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
             "weekday": WEEKDAY_CN[(d.weekday().number_from_monday() - 1) as usize],
             "capacityMinutes": cap,
             "plannedFocusMinutes": focus,
-            "doneMinutes": done_min,
+            "doneMinutes": effort.focus,
+            "effort": effort,
             "tasks": list,
             "reviewBacklog": reviews::backlog_after_plan(conn, &date)?,
             "feeling": plan.and_then(|p| p.feeling),
@@ -368,7 +371,7 @@ fn get_week_budget(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
         .iter()
         .map(|b| json!({
             "routineId": short(&b.goal_id), "title": b.title, "base": b.base_minutes, "floor": b.floor_minutes,
-            "carryIn": b.carry_in_minutes, "target": b.target_minutes, "actual": b.actual_minutes,
+            "carryIn": b.carry_in_minutes, "target": b.target_minutes, "actual": b.actual_minutes, "units": b.unit_progress,
             "remaining": b.remaining_minutes, "status": b.status, "reason": b.reason, "decidedBy": b.decided_by, "effort": b.effort
         }))
         .collect();
@@ -386,15 +389,15 @@ fn get_history(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
         let d = ymd(today - Duration::days(k));
         let (planned, done, pmin, dmin): (i64, i64, i64, i64) = conn
             .query_row(
-                "SELECT COUNT(1), COALESCE(SUM(status = 'done'), 0), COALESCE(SUM(est_minutes), 0),
-                        COALESCE(SUM(CASE WHEN status = 'done' THEN COALESCE(actual_minutes, est_minutes) ELSE 0 END), 0)
+                "SELECT COUNT(1), (SELECT COUNT(*) FROM tasks WHERE done_date=?1 AND deleted_at IS NULL AND status='done'),
+                        COALESCE(SUM(est_minutes), 0), (SELECT COALESCE(SUM(minutes),0) FROM time_logs WHERE log_date=?1 AND deleted_at IS NULL)
                  FROM tasks WHERE plan_date = ?1 AND deleted_at IS NULL AND status IN ('pending','done','dropped','deferred')",
                 params![d],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .map_err(|e| e.to_string())?;
         let feeling = crate::domain::planning::get_day_plan_optional(conn, &d)?.and_then(|p| p.feeling);
-        if planned > 0 || feeling.is_some() {
+        if planned > 0 || dmin > 0 || done > 0 || feeling.is_some() {
             rows.push(json!({ "date": d, "planned": planned, "done": done, "plannedMin": pmin, "doneMin": dmin, "feeling": feeling }));
         }
     }
@@ -473,7 +476,8 @@ fn search_memory(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
 
 fn complete_task(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     let id = resolve_id(conn, "tasks", &req_s(a, "task_id")?)?;
-    let res = complete_task_ex(conn, &id, true, s(a, "note"), i(a, "actual_minutes"), b(a, "make_review"))?;
+    let res = crate::domain::planning::complete_session(conn, &id, true, s(a, "note"),
+        i(a, "actual_minutes"), b(a, "make_review"), i(a, "completed_parts"))?;
     let mut summary = format!("✅ 完成「{}」", res.task.title);
     if let Some(m) = res.task.actual_minutes {
         summary.push_str(&format!(" · {}", fmt_min(m)));

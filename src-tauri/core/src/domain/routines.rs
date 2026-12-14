@@ -82,6 +82,7 @@ pub fn sanitize_spec(mut spec: RoutineSpec) -> RoutineSpec {
             }
         }
         if c.mode == "counter" {
+            c.parts_per_session = c.parts_per_session.clamp(0, c.counter_parts.clamp(0, 20));
             if c.counter_next <= 0 {
                 c.counter_next = 1;
             }
@@ -163,7 +164,7 @@ pub fn pick_curriculum(c: &Curriculum, date: NaiveDate, taken: &HashSet<String>)
                     }
                 }
                 let key = if c.counter_parts > 0 { format!("n{n}p{p}") } else { format!("n{n}") };
-                if !taken.contains(&key) {
+                if !taken.contains(&key) && !done.contains(key.as_str()) {
                     return Some(CurriculumPick {
                         title: counter_title(c, n, p),
                         key,
@@ -255,16 +256,19 @@ pub fn curriculum_progress(c: &Curriculum) -> String {
     }
 }
 
-fn curriculum_key_of(task: &TaskItem) -> Option<String> {
-    task.meta
-        .get("curriculumKey")
-        .and_then(|v| v.as_str())
-        .map(str::to_string)
+pub fn curriculum_keys(task: &TaskItem) -> Vec<String> {
+    if let Some(keys) = task.meta["partKeys"].as_array() {
+        let count = task.meta["completedParts"].as_u64().unwrap_or(keys.len() as u64);
+        keys.iter().take(count as usize).filter_map(|v| v.as_str().map(str::to_string)).collect()
+    } else {
+        task.meta["curriculumKey"].as_str().map(str::to_string).into_iter().collect()
+    }
 }
 
 /// Advances curriculum progress when a session that worked on it is finished.
 pub fn on_task_completed(conn: &Connection, task: &TaskItem) -> CmdResult<()> {
-    let (Some(goal_id), Some(key)) = (task.goal_id.as_deref(), curriculum_key_of(task)) else {
+    let keys = curriculum_keys(task);
+    let Some(goal_id) = task.goal_id.as_deref().filter(|_| !keys.is_empty()) else {
         return Ok(());
     };
     let Some(goal) = get_goal_by_id(conn, goal_id)? else {
@@ -274,8 +278,8 @@ pub fn on_task_completed(conn: &Connection, task: &TaskItem) -> CmdResult<()> {
     let Some(c) = spec.curriculum.as_mut() else {
         return Ok(());
     };
-    match c.mode.as_str() {
-        "counter" => {
+    for key in keys {
+        if c.mode == "counter" {
             let cur_key = if c.counter_parts > 0 {
                 format!("n{}p{}", c.counter_next.max(1), c.counter_part_next.max(1))
             } else {
@@ -292,14 +296,9 @@ pub fn on_task_completed(conn: &Connection, task: &TaskItem) -> CmdResult<()> {
                     c.counter_next = c.counter_next.max(1) + 1;
                 }
             }
-            if !c.done_keys.contains(&key) {
-                c.done_keys.push(key);
-            }
         }
-        _ => {
-            if !c.done_keys.contains(&key) {
-                c.done_keys.push(key);
-            }
+        if !c.done_keys.contains(&key) {
+            c.done_keys.push(key);
         }
     }
     // keep the list bounded
@@ -311,7 +310,8 @@ pub fn on_task_completed(conn: &Connection, task: &TaskItem) -> CmdResult<()> {
 }
 
 pub fn on_task_uncompleted(conn: &Connection, task: &TaskItem) -> CmdResult<()> {
-    let (Some(goal_id), Some(key)) = (task.goal_id.as_deref(), curriculum_key_of(task)) else {
+    let keys = curriculum_keys(task);
+    let Some(goal_id) = task.goal_id.as_deref().filter(|_| !keys.is_empty()) else {
         return Ok(());
     };
     let Some(goal) = get_goal_by_id(conn, goal_id)? else {
@@ -321,8 +321,8 @@ pub fn on_task_uncompleted(conn: &Connection, task: &TaskItem) -> CmdResult<()> 
     let Some(c) = spec.curriculum.as_mut() else {
         return Ok(());
     };
-    c.done_keys.retain(|k| k != &key);
-    if c.mode == "counter" {
+    c.done_keys.retain(|k| !keys.contains(k));
+    for key in keys.into_iter().rev().filter(|_| c.mode == "counter") {
         // Roll the counter back only if this was the most recent step.
         let prev = if c.counter_parts > 0 {
             let (mut n, mut p) = (c.counter_next.max(1), c.counter_part_next.max(1) - 1);

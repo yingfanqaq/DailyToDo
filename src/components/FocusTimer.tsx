@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Pause, Play, Square, X } from "lucide-react";
+import { Check, Pause, Play, Square, X } from "lucide-react";
 import { timerElapsedMs, useAppStore } from "../stores/useAppStore";
 
 export function formatClock(ms: number): string {
@@ -14,7 +14,7 @@ export function formatClock(ms: number): string {
 
 /** Floating focus timer: survives reloads, logs real minutes onto the task. */
 export function FocusTimerWidget() {
-  const { timer, pauseTimer, resumeTimer, stopTimer } = useAppStore();
+  const { timer, timerBusy, pauseTimer, resumeTimer, stopTimer, completeTask } = useAppStore();
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (!timer) return;
@@ -24,7 +24,7 @@ export function FocusTimerWidget() {
   if (!timer) return null;
   const running = timer.startedAt > 0;
   return (
-    <div className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full border border-hairline bg-surface py-2 pl-4 pr-2 shadow-float md:left-auto md:right-6 md:translate-x-0">
+    <fieldset disabled={timerBusy} className="fixed bottom-4 left-1/2 z-40 flex w-max max-w-[95vw] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-panel border border-hairline bg-surface py-2 pl-4 pr-2 shadow-float md:left-auto md:right-6 md:translate-x-0">
       <span className={`h-2.5 w-2.5 rounded-full ${running ? "animate-pulse bg-terracotta" : "bg-ink-muted"}`} />
       <div className="min-w-0">
         <p className="max-w-[12rem] truncate text-xs text-ink-muted">{timer.title}</p>
@@ -45,11 +45,23 @@ export function FocusTimerWidget() {
         className="inline-flex items-center gap-1 rounded-full bg-sage px-3 py-1.5 text-xs font-semibold text-white hover:brightness-105"
       >
         <Square className="h-3 w-3" />
-        结束并记录
+        停止并记录
       </button>
+      {Array.from({ length: timer.partCount || 1 }, (_, i) => (
+        <button
+          key={i}
+          type="button"
+          onClick={() => void completeTask({ id: timer.taskId, title: timer.title }, true,
+            { completedParts: timer.partCount ? i + 1 : undefined })}
+          className="inline-flex items-center gap-1 rounded-full bg-sage-soft px-3 py-1.5 text-xs font-semibold text-sage"
+        >
+          <Check className="h-3.5 w-3.5" />
+          {timer.partCount ? `完成 ${i + 1} 个视频` : timer.reviewItemId ? "完成并记为「记得」" : "停止并完成"}
+        </button>
+      ))}
       <button type="button" aria-label="放弃这次计时" onClick={() => void stopTimer(false)} className="rounded-full p-1.5 text-ink-muted hover:bg-subtle">
         <X className="h-3.5 w-3.5" />
       </button>
-    </div>
+    </fieldset>
   );
 }

@@ -82,8 +82,11 @@ pub fn save_ai_config_cmd(state: State<'_, AppState>, input: AiConfig) -> CmdRes
 }
 
 #[tauri::command]
-pub async fn test_ai_connection(state: State<'_, AppState>) -> CmdResult<String> {
-    let cfg = with_conn(&state, |c| get_ai_config(c))?;
+pub async fn test_ai_connection(state: State<'_, AppState>, input: Option<AiConfig>) -> CmdResult<String> {
+    let cfg = match input {
+        Some(draft) => normalize_config(draft),
+        None => with_conn(&state, |c| get_ai_config(c))?,
+    };
     ai::test_connection(&cfg).await
 }
 
@@ -104,7 +107,15 @@ pub fn save_user_profile(state: State<'_, AppState>, profile: String) -> CmdResu
 #[tauri::command]
 pub fn list_shortcuts(state: State<'_, AppState>) -> CmdResult<Vec<ShortcutBinding>> {
     with_conn(&state, |c| {
-        Ok(get_kv::<Vec<ShortcutBinding>>(c, KV_SHORTCUTS)?.unwrap_or_else(default_shortcuts))
+        let mut shortcuts = get_kv::<Vec<ShortcutBinding>>(c, KV_SHORTCUTS)?.unwrap_or_else(default_shortcuts);
+        for mut entry in default_shortcuts() {
+            if matches!(entry.action_id.as_str(), "open_agent" | "open_review")
+                && !shortcuts.iter().any(|s| s.action_id == entry.action_id) {
+                entry.enabled = !shortcuts.iter().any(|s| s.enabled && s.accelerator.eq_ignore_ascii_case(&entry.accelerator));
+                shortcuts.push(entry);
+            }
+        }
+        Ok(shortcuts)
     })
 }
 
@@ -836,9 +847,42 @@ pub fn complete_task_ex_cmd(
     note: Option<String>,
     actual_minutes: Option<i64>,
     make_review: Option<bool>,
+    completed_parts: Option<i64>,
 ) -> CmdResult<CompleteTaskResult> {
     with_conn(&state, |c| {
-        planning::complete_task_ex(c, &task_id, done, note, actual_minutes, make_review)
+        let tx = c.transaction().map_err(|e| e.to_string())?;
+        let result = planning::complete_session(&tx, &task_id, done, note, actual_minutes, make_review, completed_parts)?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(result)
+    })
+}
+
+#[tauri::command]
+pub fn start_focus_cmd(state: State<'_, AppState>, task_id: String) -> CmdResult<()> {
+    with_conn(&state, |c| {
+        let rows = c.execute("UPDATE tasks SET user_touched=1
+            WHERE id=?1 AND deleted_at IS NULL AND status='pending'", [&task_id])
+            .map_err(|e| e.to_string())?;
+        if rows == 0 { return Err("任务已结束或不存在".into()); }
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub fn save_focus_cmd(
+    state: State<'_, AppState>,
+    task_id: String,
+    minutes_by_day: std::collections::BTreeMap<String, i64>,
+) -> CmdResult<()> {
+    with_conn(&state, |c| {
+        let tx = c.transaction().map_err(|e| e.to_string())?;
+        let task = planning::get_task_by_id(&tx, &task_id)?.ok_or_else(|| "任务不存在".to_string())?;
+        for (day, minutes) in minutes_by_day {
+            if !(1..=1440).contains(&minutes) { return Err("计时分钟数超出范围".into()); }
+            timelog::insert_log(&tx, &day, task.goal_id.as_deref(), Some(&task.section_id),
+                Some(&task_id), minutes, None, "timer")?;
+        }
+        tx.commit().map_err(|e| e.to_string())
     })
 }
 

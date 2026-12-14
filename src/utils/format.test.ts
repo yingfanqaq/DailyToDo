@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { Section, TaskItem } from "../types";
-import { evaluateDayLoad, formatCoins, formatMinutes, groupTasksBySection } from "./format";
+import { evaluateDayLoad, formatCoins, formatMinutes, groupTasksBySection, todayYmd } from "./format";
 import { normalizeGlobalAccelerator } from "./shortcuts";
+
+it("uses the configured day for rollover and thread selection", () => {
+  const instant = new Date("2026-12-13T16:40:00Z");
+  expect(todayYmd("Asia/Shanghai", instant)).toBe("2026-12-14");
+  expect(todayYmd("America/Los_Angeles", instant)).toBe("2026-12-13");
+});
 
 function makeTask(overrides: Partial<TaskItem>): TaskItem {
   return {

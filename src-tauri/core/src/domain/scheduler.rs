@@ -57,13 +57,9 @@ fn fresh_steps(steps: &[PlaybookStep]) -> Vec<PlaybookStep> {
 }
 
 /// Share of a task's remaining time that lands on `date`.
-fn day_share(task: &TaskItem, date: NaiveDate) -> i64 {
+pub(crate) fn day_share(task: &TaskItem, date: NaiveDate) -> i64 {
     if task.status == "done" {
-        return if task.done_date.as_deref() == Some(&ymd(date)) {
-            task.actual_minutes.unwrap_or(task.est_minutes)
-        } else {
-            0
-        };
+        return 0; // The day's logged work is counted separately.
     }
     match task.due_date.as_deref().and_then(|d| parse_date(d).ok()) {
         Some(due) if due > date => {
@@ -71,16 +67,18 @@ fn day_share(task: &TaskItem, date: NaiveDate) -> i64 {
             let days_left = (due - date).num_days() + 1;
             (remaining as f64 / days_left as f64).ceil() as i64
         }
-        _ => (task.est_minutes - task.actual_minutes.unwrap_or(0)).max(0).max(if task.status == "pending" { 5 } else { 0 }),
+        _ => (task.est_minutes - task.actual_minutes.unwrap_or(0)).max(0),
     }
 }
 
 fn last_done_date(conn: &Connection, goal_id: &str, before: &str) -> CmdResult<Option<String>> {
     conn.query_row(
         "SELECT MAX(d) FROM (
-            SELECT done_date AS d FROM tasks WHERE goal_id = ?1 AND status = 'done' AND deleted_at IS NULL AND done_date < ?2
+            SELECT done_date AS d FROM tasks WHERE goal_id = ?1 AND tier != 'review' AND status = 'done' AND deleted_at IS NULL AND done_date < ?2
             UNION ALL
-            SELECT log_date AS d FROM time_logs WHERE goal_id = ?1 AND deleted_at IS NULL AND log_date < ?2
+            SELECT l.log_date AS d FROM time_logs l LEFT JOIN tasks t ON l.task_id=t.id
+            WHERE l.goal_id = ?1 AND l.deleted_at IS NULL AND l.log_date < ?2 AND COALESCE(t.tier, '') != 'review'
+              AND t.review_item_id IS NULL
          )",
         params![goal_id, before],
         |r| r.get::<_, Option<String>>(0),
@@ -100,6 +98,11 @@ struct Candidate {
     lite: Option<(String, i64, Vec<String>)>,
 }
 
+fn replaceable(t: &TaskItem, date: &str) -> bool {
+    t.source == "auto" && t.status == "pending" && t.plan_date == date
+        && !t.user_touched && t.actual_minutes.is_none() && !t.steps.iter().any(|s| s.done)
+}
+
 /// Builds (but does not save) the plan for `date`.
 pub fn build_draft(conn: &Connection, date: &str, opts: &PlanOptions) -> CmdResult<DayPlanDraft> {
     let d = parse_date(date)?;
@@ -110,32 +113,39 @@ pub fn build_draft(conn: &Connection, date: &str, opts: &PlanOptions) -> CmdResu
         Some(e @ ("low" | "normal" | "high")) => e.to_string(),
         _ => derive_energy(conn, today)?,
     };
-    let mut capacity = opts.capacity_override.unwrap_or_else(|| settings.capacity_for_weekday(wd as u32));
-    if energy == "low" {
-        capacity = round5(capacity as f64 * 0.8);
-    } else if energy == "high" {
-        capacity = round5(capacity as f64 * 1.1);
-    }
+    let previous = super::planning::get_day_plan_optional(conn, date)?.and_then(|p| p.capacity_minutes);
+    let capacity = opts.capacity_override.or(previous.filter(|_| opts.energy.is_none())).unwrap_or_else(|| {
+        let base = settings.capacity_for_weekday(wd as u32);
+        match energy.as_str() {
+            "low" => base.min(360),
+            "high" => 660,
+            _ => base,
+        }
+    }).clamp(0, 1440);
 
     crate::domain::budget::ensure_all_weeks(conn, d)?;
     let sections = list_sections(conn, false)?;
     let fallback_section = sections.first().map(|s| s.id.clone()).unwrap_or_default();
     let existing = list_tasks_active_on(conn, date)?;
-    let replaceable = |t: &TaskItem| t.source == "auto" && !t.user_touched && t.status == "pending" && t.plan_date == date;
     let fixed: Vec<&TaskItem> = existing
         .iter()
-        .filter(|t| !replaceable(t) && (t.status == "pending" || t.status == "done"))
+        .filter(|t| !replaceable(t, date) && (t.status == "pending" || t.status == "done"))
         .collect();
 
     let mut notes: Vec<String> = Vec::new();
     let mut skipped: Vec<String> = Vec::new();
 
-    let fixed_focus: i64 = fixed.iter().filter(|t| t.slot != "fragment").map(|t| day_share(t, d)).sum();
+    let effort = crate::domain::timelog::daily_effort(conn, date)?;
+    let fixed_focus = effort.focus.max(0) + fixed.iter().filter(|t| t.slot != "fragment" && t.tier != "bonus")
+        .map(|t| day_share(t, d)).sum::<i64>();
     let fixed_review_ids: HashSet<String> = fixed.iter().filter_map(|t| t.review_item_id.clone()).collect();
     // Routines already handled today by a non-replaceable task.
     let mut fixed_single: HashSet<String> = HashSet::new();
     let mut fixed_multi_share: HashMap<String, i64> = HashMap::new();
     for t in &fixed {
+        if t.tier == "review" {
+            continue;
+        }
         if let Some(g) = &t.goal_id {
             if t.due_date.is_some() {
                 *fixed_multi_share.entry(g.clone()).or_default() += day_share(t, d);
@@ -155,11 +165,11 @@ pub fn build_draft(conn: &Connection, date: &str, opts: &PlanOptions) -> CmdResu
     )?;
     let mut taken: HashMap<String, HashSet<String>> = HashMap::new();
     for t in &pending_nearby {
-        if replaceable(t) {
+        if replaceable(t, date) {
             continue;
         }
-        if let (Some(g), Some(k)) = (&t.goal_id, t.meta.get("curriculumKey").and_then(|v| v.as_str())) {
-            taken.entry(g.clone()).or_default().insert(k.to_string());
+        if let Some(g) = &t.goal_id {
+            taken.entry(g.clone()).or_default().extend(super::routines::curriculum_keys(t));
         }
     }
 
@@ -187,6 +197,16 @@ pub fn build_draft(conn: &Connection, date: &str, opts: &PlanOptions) -> CmdResu
         let mut est: i64;
         let mut min_m = spec.min_minutes;
         let mut max_m = spec.max_minutes;
+        if spec.tags.iter().any(|tag| tag == "preset:papers") && min_m == Some(180) {
+            if energy == "low" || capacity <= 360 {
+                min_m = Some(120);
+                max_m = Some(180);
+            } else if energy == "high" && capacity >= 660 {
+                min_m = Some(300);
+            } else {
+                max_m = Some(max_m.unwrap_or(270).min(270));
+            }
+        }
 
         let week_row = target_for(conn, &g, d)?;
         let budget_mode = matches!(spec.cadence, Cadence::WeeklyBudget)
@@ -200,7 +220,7 @@ pub fn build_draft(conn: &Connection, date: &str, opts: &PlanOptions) -> CmdResu
             }
             let ws = week_start_of(d);
             let we = ws + Duration::days(6);
-            let logged_before = sum_for_goal(conn, &g.id, &ymd(ws), &ymd(d - Duration::days(1)))?;
+            let logged_before = super::timelog::budget_credit(conn, &g, &ymd(ws), &ymd(d - Duration::days(1)))?;
             let logged_today = sum_for_goal(conn, &g.id, date, date)?;
             if logged_today > 0 {
                 skipped.push(format!("「{}」今天已记录 {} 分钟", g.title, logged_today));
@@ -245,6 +265,9 @@ pub fn build_draft(conn: &Connection, date: &str, opts: &PlanOptions) -> CmdResu
             let sessions_left = chosen.iter().filter(|x| **x > d).count() + 1;
             let n = sessions_left as i64;
             est = round5(remaining as f64 / n as f64).clamp(smin, smax);
+            if spec.curriculum.as_ref().is_some_and(|c| c.parts_per_session > 1) {
+                est = smax.min(remaining).max(smin);
+            }
             min_m = Some(smin);
             max_m = Some(smax.min(remaining));
             is_budget_session = true;
@@ -254,8 +277,8 @@ pub fn build_draft(conn: &Connection, date: &str, opts: &PlanOptions) -> CmdResu
                 _ => "",
             };
             reason = format!(
-                "本周目标 {} 分钟，已完成 {}，剩 {} → 今天 {} 分钟{}",
-                row.target_minutes, logged_before, remaining, est, status_hint
+                "本周目标 {} 分钟，按进度还需约 {} 分钟{}",
+                row.target_minutes, remaining, status_hint
             );
         } else {
             match &spec.cadence {
@@ -331,7 +354,7 @@ pub fn build_draft(conn: &Connection, date: &str, opts: &PlanOptions) -> CmdResu
 
         let mut meta = json!({ "reason": reason });
         if let Some(c) = &spec.curriculum {
-            let taken_set = taken.get(&g.id).cloned().unwrap_or_default();
+            let mut taken_set = taken.get(&g.id).cloned().unwrap_or_default();
             if let Some(pick) = pick_curriculum(c, d, &taken_set) {
                 title = format!("{} · {}", title, pick.title);
                 if let Some(m) = pick.est_minutes {
@@ -347,7 +370,24 @@ pub fn build_draft(conn: &Connection, date: &str, opts: &PlanOptions) -> CmdResu
                 if pick.overdue {
                     meta["overdue"] = json!(true);
                 }
-                taken.entry(g.id.clone()).or_default().insert(pick.key);
+                if c.mode == "counter" && c.parts_per_session > 1 {
+                    let unit = (g.default_est_minutes / c.parts_per_session).max(1);
+                    let mut keys = vec![pick.key.clone()];
+                    let mut labels = vec![pick.title];
+                    taken_set.insert(pick.key);
+                    for _ in 1..(est / unit).clamp(1, c.parts_per_session.min(20)) {
+                        let Some(next) = pick_curriculum(c, d, &taken_set) else { break };
+                        taken_set.insert(next.key.clone());
+                        keys.push(next.key);
+                        labels.push(next.title);
+                    }
+                    est = unit * keys.len() as i64;
+                    min_m = Some(unit);
+                    meta["partKeys"] = json!(keys);
+                    meta["partLabels"] = json!(labels);
+                }
+            } else if matches!(c.mode.as_str(), "dated" | "sequence" | "counter") {
+                continue;
             }
         }
         if !detail.trim().is_empty() {
@@ -403,7 +443,7 @@ pub fn build_draft(conn: &Connection, date: &str, opts: &PlanOptions) -> CmdResu
                 }
             }
         }
-        notes.push("最近有疲惫信号：容量下调 20%，能降级的任务用了轻量版。".to_string());
+        notes.push("轻量日优先保留必要任务，能降级的任务用了轻量版。".to_string());
     }
 
     // ── Reviews ──
@@ -411,7 +451,8 @@ pub fn build_draft(conn: &Connection, date: &str, opts: &PlanOptions) -> CmdResu
     if energy == "low" {
         review_budget = round5(review_budget as f64 * 0.7);
     }
-    let mut review_used = 0;
+    let mut review_used = effort.review.max(0) + fixed.iter().filter(|t| t.tier == "review")
+        .map(|t| day_share(t, d)).sum::<i64>();
     let mut review_backlog = 0;
     let mut review_items: Vec<DraftItem> = Vec::new();
     if d >= today {
@@ -420,7 +461,7 @@ pub fn build_draft(conn: &Connection, date: &str, opts: &PlanOptions) -> CmdResu
                 continue;
             }
             let m = it.suggested_minutes;
-            if review_used > 0 && review_used + m > review_budget {
+            if review_used + m > review_budget {
                 review_backlog += 1;
                 continue;
             }
@@ -455,107 +496,97 @@ pub fn build_draft(conn: &Connection, date: &str, opts: &PlanOptions) -> CmdResu
             });
         }
     }
-    if review_backlog > 0 {
-        notes.push(format!("还有 {review_backlog} 条复习超出今日预算，顺延到之后几天。"));
-    }
-
     // ── Fit focus capacity ──
     let focus_of = |cands: &[Candidate]| -> i64 {
         cands.iter().filter(|c| c.item.slot != "fragment" && c.item.tier != "bonus").map(|c| c.item.day_share_minutes).sum()
     };
     let review_focus: i64 = review_items.iter().map(|r| r.day_share_minutes).sum();
     let mut need = fixed_focus + focus_of(&cands) + review_focus;
+    // Use roughly 90% of the day. Keep manual/started work even on a short day.
+    let target = (capacity * 9 / 50 * 5).max(fixed_focus);
+    let mut order: Vec<usize> = (0..cands.len()).collect();
+    order.sort_by_key(|&i| {
+        let c = &cands[i];
+        (c.item.priority + u8::from(c.is_budget_session), c.is_budget_session, c.effort)
+    });
+    // Shrink elastic daily blocks before touching a weekly session.
+    for &i in &order {
+        let c = &mut cands[i];
+        if need <= target || c.is_budget_session || c.item.slot == "fragment" || c.item.due_date.is_some() {
+            continue;
+        }
+        let lo = c.item.min_minutes.unwrap_or(c.item.est_minutes);
+        let cut = (c.item.est_minutes - lo).clamp(0, need - target);
+        c.item.est_minutes -= cut;
+        c.item.day_share_minutes -= cut;
+        need -= cut;
+    }
+    for &i in &order {
+        if need <= target {
+            break;
+        }
+        let c = &mut cands[i];
+        if c.item.slot == "fragment" {
+            continue;
+        }
+        if c.is_budget_session {
+            let lo = c.item.min_minutes.unwrap_or(c.item.est_minutes);
+            let cut = c.item.est_minutes - lo;
+            if need - cut <= target {
+                c.item.est_minutes = lo;
+                c.item.day_share_minutes -= cut;
+                need -= cut;
+                continue;
+            }
+        }
+        // Use the reserve before pushing a main task off the day.
+        if c.item.priority >= 4 && need <= capacity {
+            break;
+        }
+        c.item.tier = "bonus".into();
+        let when = if c.is_budget_session && wd == 7 { "下周重新核算".to_string() }
+            else { format!("预计 {} 再评估", ymd(d + Duration::days(1))) };
+        c.item.meta["deferred"] = json!(when);
+        need -= c.item.day_share_minutes;
+    }
+    while need > capacity {
+        let Some(review) = review_items.pop() else { break };
+        need -= review.day_share_minutes;
+        review_backlog += 1;
+    }
     if need > capacity {
-        let mut over = need - capacity;
-        // 1) shrink ranged items toward their minimum, least important first
-        let mut order: Vec<usize> = (0..cands.len()).collect();
-        order.sort_by_key(|i| (cands[*i].item.priority, cands[*i].effort));
-        for i in &order {
-            if over <= 0 {
-                break;
+        notes.push(format!("已投入及锁定任务超出容量 {} 分钟，需手动调整。", need - capacity));
+    }
+    if review_backlog > 0 {
+        notes.push(format!("还有 {review_backlog} 条复习超出今日预算，顺延到之后几天。"));
+    }
+    // Reuse gaps left by moving a whole block without spending the reserve.
+    for i in order.into_iter().rev() {
+        let c = &mut cands[i];
+        let it = &mut c.item;
+        if need < target && !c.is_budget_session && it.tier != "bonus" && it.slot != "fragment"
+            && it.due_date.is_none() && it.meta["lite"] != true {
+            let add = (it.max_minutes.unwrap_or(it.est_minutes) - it.est_minutes).clamp(0, target - need) / 5 * 5;
+            it.est_minutes += add;
+            it.day_share_minutes += add;
+            need += add;
+        }
+        if let Some(when) = it.meta["deferred"].as_str() {
+            it.reason.push_str(&format!("（今天可选，{when}）"));
+        }
+        if let Some(unit) = it.min_minutes.filter(|_| it.meta["partKeys"].is_array()) {
+            let n = (it.est_minutes / unit) as usize;
+            if let Some(keys) = it.meta["partKeys"].as_array_mut() {
+                keys.truncate(n);
             }
-            let c = &mut cands[*i];
-            if c.item.slot == "fragment" {
-                continue;
-            }
-            if let Some(lo) = c.item.min_minutes {
-                let room = c.item.est_minutes - lo;
-                if room > 0 && c.item.due_date.is_none() {
-                    let cut = room.min(over);
-                    c.item.est_minutes -= cut;
-                    c.item.day_share_minutes -= cut;
-                    c.item.reason.push_str(&format!("（今天偏满，压缩到 {} 分钟）", c.item.est_minutes));
-                    over -= cut;
+            if let Some(labels) = it.meta["partLabels"].as_array_mut() {
+                labels.truncate(n);
+                for label in labels.iter().skip(1).filter_map(|label| label.as_str()) {
+                    it.title.push_str(&format!(" + {label}"));
                 }
             }
         }
-        // 2) move weekly-budget sessions to other days (they reflow automatically)
-        if over > 0 {
-            for i in &order {
-                if over <= 0 {
-                    break;
-                }
-                let c = &mut cands[*i];
-                if c.is_budget_session && c.item.tier != "bonus" && c.item.priority <= 4 {
-                    c.item.tier = "bonus".to_string();
-                    c.item.reason.push_str("（今天偏满，标为余力；没做会自动挪到本周其他天）");
-                    over -= c.item.day_share_minutes;
-                }
-            }
-        }
-        // 3) demote low-priority daily items to optional
-        if over > 0 {
-            for i in &order {
-                if over <= 0 {
-                    break;
-                }
-                let c = &mut cands[*i];
-                if c.item.tier == "routine" && c.item.priority <= 2 && c.item.slot != "fragment" {
-                    c.item.tier = "bonus".to_string();
-                    c.item.reason.push_str("（今天偏满，降为余力）");
-                    over -= c.item.day_share_minutes;
-                }
-            }
-        }
-        // 4) trim reviews from the end
-        while over > 0 && review_items.len() > 1 {
-            if let Some(r) = review_items.pop() {
-                over -= r.day_share_minutes;
-                review_backlog += 1;
-            }
-        }
-        need = fixed_focus + focus_of(&cands) + review_items.iter().map(|r| r.day_share_minutes).sum::<i64>();
-        if need > capacity {
-            notes.push(format!(
-                "即使压缩后仍约 {} 分钟，超出今天容量 {} 分钟 —— 建议砍掉一项或接受这是个长日。",
-                need, need - capacity
-            ));
-        } else {
-            notes.push(format!("原计划超出容量，已压缩到 {} 分钟以内。", capacity));
-        }
-    } else if capacity - need >= 30 {
-        // Spare time: grow high-priority ranged items toward their max (keep a 10% buffer).
-        let mut spare = capacity - need - capacity / 10;
-        let mut order: Vec<usize> = (0..cands.len()).collect();
-        order.sort_by_key(|i| std::cmp::Reverse((cands[*i].item.priority, cands[*i].effort)));
-        for i in order {
-            if spare < 10 {
-                break;
-            }
-            let c = &mut cands[i];
-            if c.item.slot == "fragment" || c.item.due_date.is_some() {
-                continue;
-            }
-            if let Some(hi) = c.item.max_minutes {
-                let room = hi - c.item.est_minutes;
-                if room >= 5 {
-                    let add = round5(room.min(spare) as f64).min(room);
-                    c.item.est_minutes += add;
-                    c.item.day_share_minutes += add;
-                    spare -= add;
-                }
-            }
-        }
+        it.meta["reason"] = json!(it.reason);
     }
 
     // ── Core (MIT) selection: keep at most 3 core items for the day ──
@@ -594,7 +625,7 @@ pub fn build_draft(conn: &Connection, date: &str, opts: &PlanOptions) -> CmdResu
 
     let focus_minutes = fixed_focus
         + items.iter().filter(|i| i.slot != "fragment" && i.tier != "bonus").map(|i| i.day_share_minutes).sum::<i64>();
-    let fragment_minutes = fixed.iter().filter(|t| t.slot == "fragment").map(|t| day_share(t, d)).sum::<i64>()
+    let fragment_minutes = effort.fragment.max(0) + fixed.iter().filter(|t| t.slot == "fragment").map(|t| day_share(t, d)).sum::<i64>()
         + items.iter().filter(|i| i.slot == "fragment").map(|i| i.day_share_minutes).sum::<i64>();
 
     Ok(DayPlanDraft {
@@ -631,7 +662,7 @@ pub fn apply_draft(conn: &Connection, draft: DayPlanDraft) -> CmdResult<ApplyDra
         let steps_json = serde_json::to_string(&it.steps).map_err(|e| e.to_string())?;
         let meta_json = serde_json::to_string(&it.meta).map_err(|e| e.to_string())?;
         if let Some(t) = by_key.get(&it.auto_key) {
-            if t.status == "pending" && !t.user_touched {
+            if replaceable(t, &date) {
                 conn.execute(
                     "UPDATE tasks SET title = ?2, tier = ?3, est_minutes = ?4, slot = ?5, steps_json = ?6,
                        due_date = ?7, meta_json = ?8, section_id = ?9, sort_order = ?10, updated_at = ?11
@@ -676,7 +707,7 @@ pub fn apply_draft(conn: &Connection, draft: DayPlanDraft) -> CmdResult<ApplyDra
         created += 1;
     }
     for t in &existing {
-        if t.source == "auto" && !t.user_touched && t.status == "pending" {
+        if replaceable(t, &date) {
             if let Some(k) = &t.auto_key {
                 if !wanted.contains(k) {
                     conn.execute(
@@ -690,8 +721,8 @@ pub fn apply_draft(conn: &Connection, draft: DayPlanDraft) -> CmdResult<ApplyDra
         }
     }
     conn.execute(
-        "UPDATE day_plans SET auto_planned_at = ?2, status = CASE WHEN status = 'unplanned' THEN 'active' ELSE status END, updated_at = ?2 WHERE plan_date = ?1",
-        params![date, ts],
+        "UPDATE day_plans SET auto_planned_at = ?2, capacity_minutes = ?3, status = CASE WHEN status = 'unplanned' THEN 'active' ELSE status END, updated_at = ?2 WHERE plan_date = ?1",
+        params![date, ts, draft.capacity_minutes],
     )
     .map_err(|e| e.to_string())?;
     Ok(ApplyDraftResult { created, updated, removed, kept, draft })
@@ -699,7 +730,12 @@ pub fn apply_draft(conn: &Connection, draft: DayPlanDraft) -> CmdResult<ApplyDra
 
 pub fn plan_day(conn: &Connection, date: &str, opts: &PlanOptions) -> CmdResult<ApplyDraftResult> {
     let draft = build_draft(conn, date, opts)?;
-    apply_draft(conn, draft)
+    let res = apply_draft(conn, draft)?;
+    if briefs::get_brief(conn, date)?.is_none_or(|b| b.source == "local") {
+        let (text, mood) = briefs::local_brief(conn, &res.draft)?;
+        briefs::save_brief(conn, date, &text, &mood, "local")?;
+    }
+    Ok(res)
 }
 
 /// Yesterday's unfinished routine instances and review tasks expire quietly:
@@ -709,6 +745,8 @@ pub fn expire_stale_auto_tasks(conn: &Connection, today: &str) -> CmdResult<i64>
         .execute(
             "UPDATE tasks SET status = 'dropped', reschedule_reason = '自动过期：常规任务每天重新生成', updated_at = ?2
              WHERE deleted_at IS NULL AND status = 'pending' AND source = 'auto'
+               AND user_touched = 0 AND actual_minutes IS NULL
+               AND NOT EXISTS (SELECT 1 FROM json_each(steps_json) WHERE json_extract(value, '$.done') = 1)
                AND COALESCE(due_date, plan_date) < ?1",
             params![today, now_utc()],
         )
@@ -726,24 +764,15 @@ pub fn ensure_day_initialized(conn: &Connection, date: &str, force: bool) -> Cmd
         expire_stale_auto_tasks(conn, date)?;
     }
     let plan = ensure_day_plan(conn, date)?;
-    let already: Option<String> = conn
-        .query_row(
-            "SELECT auto_planned_at FROM day_plans WHERE id = ?1",
-            params![plan.id],
-            |r| r.get(0),
-        )
-        .map_err(|e| e.to_string())?;
+    let already = plan.auto_planned_at;
     // Auto-plan only *today*: browsing future days must not freeze their plan early.
     // A day that was laid out in advance gets refreshed once it actually starts
     // (only untouched scheduler tasks are rewritten).
-    let planned_before_today = already.as_deref().map(|ts| ts.get(0..10).unwrap_or("") < date).unwrap_or(true);
+    let planned_before_today = already.as_deref()
+        .and_then(|ts| crate::db::local_date_of(ts, &settings.timezone))
+        .is_none_or(|planned| planned < d);
     if !(force || (settings.auto_plan && d == today && planned_before_today)) {
         return Ok(None);
     }
-    let res = plan_day(conn, date, &PlanOptions::default())?;
-    if briefs::get_brief(conn, date)?.is_none() || force {
-        let local = briefs::local_brief(conn, &res.draft)?;
-        briefs::save_brief(conn, date, &local.0, &local.1, "local")?;
-    }
-    Ok(Some(res))
+    plan_day(conn, date, &PlanOptions::default()).map(Some)
 }

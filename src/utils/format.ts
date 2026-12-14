@@ -1,8 +1,22 @@
 import dayjs from "dayjs";
 import type { FeelingType, Section, TaskItem } from "../types";
 
-export function todayYmd(): string {
-  return dayjs().format("YYYY-MM-DD");
+export function localClock(timezone?: string, at = new Date()): string {
+  try {
+    const parts = new Intl.DateTimeFormat("sv-SE", {
+      timeZone: timezone && timezone !== "system" ? timezone : undefined,
+      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+      hourCycle: "h23"
+    }).formatToParts(at);
+    const p = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+    return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
+  } catch {
+    return dayjs(at).format("YYYY-MM-DD HH:mm");
+  }
+}
+
+export function todayYmd(timezone?: string, at = new Date()): string {
+  return localClock(timezone, at).slice(0, 10);
 }
 
 export function addDaysYmd(baseYmd: string, deltaDays: number): string {
@@ -19,8 +33,8 @@ export function formatFriendlyDate(ymd: string, today: string): string {
   return `${d.format("M月D日")} ${wk}`;
 }
 
-export function formatDateTimeShort(iso: string): string {
-  return dayjs(iso).format("MM-DD HH:mm");
+export function formatDateTimeShort(iso: string, timezone?: string): string {
+  return localClock(timezone, new Date(iso)).slice(5);
 }
 
 export function daysUntil(deadlineYmd: string | null, today: string): number | null {

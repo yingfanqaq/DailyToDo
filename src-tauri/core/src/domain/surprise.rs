@@ -70,14 +70,21 @@ fn insert(conn: &Connection, entry: &(&str, &str, &str, &str), reason: &str) -> 
 }
 
 fn drops_today(conn: &Connection, reason_like: &str) -> CmdResult<i64> {
-    let today = ymd(today_date_by_settings(conn)?);
-    // created_at is UTC; good enough as a soft daily cap.
-    conn.query_row(
-        "SELECT COUNT(1) FROM stickers WHERE deleted_at IS NULL AND substr(created_at, 1, 10) >= ?1 AND reason LIKE ?2",
-        params![today, reason_like],
-        |r| r.get(0),
-    )
-    .map_err(|e| e.to_string())
+    let today = today_date_by_settings(conn)?;
+    let tz = get_app_settings(conn)?.timezone;
+    // Cover both sides of midnight, including daylight-saving transitions.
+    let mut stmt = conn.prepare(
+        "SELECT created_at FROM stickers WHERE deleted_at IS NULL AND created_at >= ?1 AND reason LIKE ?2"
+    ).map_err(|e| e.to_string())?;
+    let stamps = stmt.query_map(params![ymd(today - chrono::Duration::days(1)), reason_like],
+        |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+    let mut count = 0;
+    for stamp in stamps {
+        if crate::db::local_date_of(&stamp.map_err(|e| e.to_string())?, &tz) == Some(today) {
+            count += 1;
+        }
+    }
+    Ok(count)
 }
 
 pub fn roll_on_completion(conn: &Connection, task: &TaskItem, all_core_done: bool) -> CmdResult<Option<Sticker>> {

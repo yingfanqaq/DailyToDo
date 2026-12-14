@@ -33,14 +33,19 @@ pub fn parse_date(raw: &str) -> CmdResult<NaiveDate> {
 }
 
 pub fn today_date_for_tz(timezone: &str) -> NaiveDate {
-    let tz_str = timezone.trim();
-    if tz_str.is_empty() || tz_str.eq_ignore_ascii_case("system") {
-        return chrono::Local::now().date_naive();
+    date_at(Utc::now(), timezone)
+}
+
+fn date_at(instant: chrono::DateTime<Utc>, timezone: &str) -> NaiveDate {
+    match timezone.trim().parse::<chrono_tz::Tz>() {
+        Ok(tz) => instant.with_timezone(&tz).date_naive(),
+        Err(_) => instant.with_timezone(&chrono::Local).date_naive(),
     }
-    match tz_str.parse::<chrono_tz::Tz>() {
-        Ok(tz) => Utc::now().with_timezone(&tz).date_naive(),
-        Err(_) => chrono::Local::now().date_naive(),
-    }
+}
+
+pub fn local_date_of(timestamp: &str, timezone: &str) -> Option<NaiveDate> {
+    let instant = chrono::DateTime::parse_from_rfc3339(timestamp).ok()?;
+    Some(date_at(instant.with_timezone(&Utc), timezone))
 }
 
 thread_local! {
@@ -355,6 +360,7 @@ fn migrate_v3(conn: &Connection) -> CmdResult<()> {
     add_column_if_missing(conn, "goals", "spec_json", "TEXT NOT NULL DEFAULT '{}'")?;
     // day plans remember whether the scheduler already laid them out
     add_column_if_missing(conn, "day_plans", "auto_planned_at", "TEXT")?;
+    add_column_if_missing(conn, "day_plans", "capacity_minutes", "INTEGER")?;
 
     conn.execute_batch(
         r#"
@@ -633,6 +639,18 @@ pub fn default_shortcuts() -> Vec<ShortcutBinding> {
             action_id: "open_insights".to_string(),
             scope: "in_app".to_string(),
             accelerator: "Cmd+5".to_string(),
+            enabled: true,
+        },
+        ShortcutBinding {
+            action_id: "open_agent".to_string(),
+            scope: "in_app".to_string(),
+            accelerator: "Cmd+6".to_string(),
+            enabled: true,
+        },
+        ShortcutBinding {
+            action_id: "open_review".to_string(),
+            scope: "in_app".to_string(),
+            accelerator: "Cmd+7".to_string(),
             enabled: true,
         },
     ]

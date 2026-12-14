@@ -6,6 +6,25 @@ use rusqlite::{params, Connection};
 use crate::db::{new_id, now_utc, parse_date};
 use crate::models::{CmdResult, TimeLog};
 
+pub fn daily_effort(conn: &Connection, day: &str) -> CmdResult<crate::models::DailyEffort> {
+    conn.query_row(
+        "WITH logs AS (
+            SELECT l.minutes, COALESCE(t.slot, json_extract(g.spec_json, '$.slot'), 'focus') AS slot,
+                   COALESCE(t.tier, 'routine') AS tier
+            FROM time_logs l LEFT JOIN tasks t ON t.id=l.task_id LEFT JOIN goals g ON g.id=l.goal_id
+            WHERE l.log_date=?1 AND l.deleted_at IS NULL
+        )
+        SELECT COALESCE(SUM(minutes) FILTER (WHERE slot != 'fragment' AND tier != 'bonus'), 0),
+               COALESCE(SUM(minutes) FILTER (WHERE slot = 'fragment'), 0),
+               COALESCE(SUM(minutes) FILTER (WHERE tier = 'review'), 0),
+               COALESCE(SUM(minutes) FILTER (WHERE slot != 'fragment' AND tier = 'bonus'), 0) FROM logs",
+        params![day],
+        |r| Ok(crate::models::DailyEffort {
+            focus: r.get(0)?, fragment: r.get(1)?, review: r.get(2)?, bonus: r.get(3)?,
+        }),
+    ).map_err(|e| e.to_string())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn insert_log(
     conn: &Connection,
@@ -30,6 +49,17 @@ pub fn insert_log(
         params![id, log_date, goal_id, section_id, task_id, minutes, note, source, ts],
     )
     .map_err(|e| e.to_string())?;
+    if source == "timer" {
+        if let Some(tid) = task_id {
+            // A checkmark (including from the agent) can arrive before the timer stops.
+            conn.execute(
+                "UPDATE time_logs SET deleted_at=?2, updated_at=?2
+                 WHERE task_id=?1 AND source='estimate' AND deleted_at IS NULL",
+                params![tid, ts],
+            ).map_err(|e| e.to_string())?;
+            refresh_task_actual(conn, tid)?;
+        }
+    }
     Ok(TimeLog {
         id,
         log_date: log_date.to_string(),
@@ -69,7 +99,7 @@ pub fn refresh_task_actual(conn: &Connection, task_id: &str) -> CmdResult<()> {
 pub fn remove_completion_logs(conn: &Connection, task_id: &str) -> CmdResult<()> {
     conn.execute(
         "UPDATE time_logs SET deleted_at = ?2, updated_at = ?2
-         WHERE task_id = ?1 AND source = 'complete' AND deleted_at IS NULL",
+         WHERE task_id = ?1 AND source IN ('complete', 'estimate') AND deleted_at IS NULL",
         params![task_id, now_utc()],
     )
     .map_err(|e| e.to_string())?;
@@ -79,12 +109,31 @@ pub fn remove_completion_logs(conn: &Connection, task_id: &str) -> CmdResult<()>
 /// Minutes logged for a routine in [start, end] (inclusive dates).
 pub fn sum_for_goal(conn: &Connection, goal_id: &str, start: &str, end: &str) -> CmdResult<i64> {
     conn.query_row(
-        "SELECT COALESCE(SUM(minutes), 0) FROM time_logs
-         WHERE goal_id = ?1 AND log_date >= ?2 AND log_date <= ?3 AND deleted_at IS NULL",
+        "SELECT COALESCE(SUM(l.minutes), 0) FROM time_logs l LEFT JOIN tasks t ON l.task_id=t.id
+         WHERE l.goal_id = ?1 AND l.log_date BETWEEN ?2 AND ?3 AND l.deleted_at IS NULL
+           AND COALESCE(t.tier, '') != 'review' AND t.review_item_id IS NULL",
         params![goal_id, start, end],
         |r| r.get(0),
     )
     .map_err(|e| e.to_string())
+}
+
+/// A fast video or problem still completes a whole unit. Keep actual time in the ledger.
+pub fn budget_credit(conn: &Connection, goal: &crate::models::Goal, start: &str, end: &str) -> CmdResult<i64> {
+    let units = goal.spec.curriculum.as_ref().map_or(0, |c| {
+        if c.mode == "dated" { 1 } else { c.parts_per_session }
+    });
+    if units <= 0 {
+        return sum_for_goal(conn, &goal.id, start, end);
+    }
+    let count: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(COALESCE(json_extract(meta_json, '$.completedParts'), 1)), 0)
+         FROM tasks WHERE goal_id=?1 AND done_date BETWEEN ?2 AND ?3
+           AND status='done' AND deleted_at IS NULL AND tier!='review'
+           AND json_extract(meta_json, '$.curriculumKey') IS NOT NULL",
+        params![goal.id, start, end], |r| r.get(0),
+    ).map_err(|e| e.to_string())?;
+    Ok(count * (goal.default_est_minutes / units).max(1))
 }
 
 pub fn list_logs(conn: &Connection, start: &str, end: &str, goal_id: Option<&str>) -> CmdResult<Vec<TimeLog>> {

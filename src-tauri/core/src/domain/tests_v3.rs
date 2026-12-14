@@ -253,8 +253,9 @@ fn completed_work_becomes_review_and_returns_next_day() {
         .into_iter()
         .find(|t| t.title.contains("BBC"))
         .unwrap();
-    let res = complete_task_ex(&conn, &bbc.id, true, Some("学到 a far cry from".into()), Some(45), None).unwrap();
-    let card = res.review_item.expect("BBC has review policy");
+    assert!(!goal_by_tag(&conn, "bbc").spec.review.enabled);
+    let res = complete_task_ex(&conn, &bbc.id, true, Some("学到 a far cry from".into()), Some(45), Some(true)).unwrap();
+    let card = res.review_item.expect("explicitly selected BBC review");
     assert_eq!(card.next_due_date.as_deref(), Some("2026-12-15"));
     assert_eq!(card.suggested_minutes, 5);
 
@@ -292,13 +293,23 @@ fn counter_curriculum_advances_and_rolls_back() {
         .find(|t| t.title.contains("新标日"))
         .expect("新标日 session on Monday");
     assert!(shin.title.contains("第1课 · 视频1/4"), "{}", shin.title);
-    complete_task_ex(&conn, &shin.id, true, None, None, None).unwrap();
+    super::planning::complete_session(&conn, &shin.id, true, None, Some(27), None, Some(1)).unwrap();
     let g = get_goal_by_id(&conn, shin.goal_id.as_deref().unwrap()).unwrap().unwrap();
     let c = g.spec.curriculum.unwrap();
     assert_eq!((c.counter_next, c.counter_part_next), (1, 2));
     complete_task_ex(&conn, &shin.id, false, None, None, None).unwrap();
     let g = get_goal_by_id(&conn, shin.goal_id.as_deref().unwrap()).unwrap().unwrap();
     let c = g.spec.curriculum.unwrap();
+    assert_eq!((c.counter_next, c.counter_part_next), (1, 1));
+    let res = super::planning::complete_session(&conn, &shin.id, true, None, Some(48), None, Some(2)).unwrap();
+    assert_eq!(res.task.actual_minutes, Some(48));
+    let week = week_overview(&conn, d("2026-12-14")).unwrap();
+    let budget = week.items.iter().find(|b| Some(&b.goal_id) == shin.goal_id.as_ref()).unwrap();
+    assert_eq!((budget.actual_minutes, budget.remaining_minutes), (48, 180));
+    let c = goal_by_tag(&conn, "shinhyo").spec.curriculum.unwrap();
+    assert_eq!((c.counter_next, c.counter_part_next), (1, 3));
+    complete_task_ex(&conn, &shin.id, false, None, None, None).unwrap();
+    let c = goal_by_tag(&conn, "shinhyo").spec.curriculum.unwrap();
     assert_eq!((c.counter_next, c.counter_part_next), (1, 1));
 }
 
@@ -339,4 +350,163 @@ fn migrates_a_v2_database_in_place() {
     // running init again is a no-op
     init_schema(&conn).unwrap();
     assert_eq!(sum_for_task(&conn, "t1").unwrap(), 45);
+}
+
+#[test]
+fn mode_switch_updates_brief_and_protects_logged_effort() {
+    let day = "2026-12-14";
+    let conn = conn_at(day);
+    import_study_plan(&conn).unwrap();
+    ensure_day_initialized(&conn, day, true).unwrap();
+    let original = super::briefs::get_brief(&conn, day).unwrap().unwrap();
+    let tasks = list_tasks_active_on(&conn, day).unwrap();
+    let fragment = tasks.iter().find(|t| t.slot == "fragment").unwrap();
+    complete_task_ex(&conn, &fragment.id, true, None, Some(10), None).unwrap();
+    insert_log(&conn, day, None, None, None, 25, None, "agent").unwrap();
+    let low = plan_day(&conn, day, &PlanOptions { energy: Some("low".into()), capacity_override: None }).unwrap();
+    assert_eq!(low.draft.capacity_minutes, 360);
+    assert_eq!(low.draft.fixed_focus_minutes, 25);
+    let bundle = super::planning::get_day_plan_bundle(&conn, Some(day.into())).unwrap();
+    assert_eq!(bundle.effort.fragment, 10);
+    assert_eq!(bundle.effort.focus, 25);
+    assert_ne!(bundle.brief.unwrap().content_md, original.content_md);
+    let high = plan_day(&conn, day, &PlanOptions { energy: Some("high".into()), capacity_override: None }).unwrap();
+    assert_eq!(high.draft.capacity_minutes, 660);
+    assert!(high.draft.items.iter().any(|it| it.title.contains("论文精读") && it.est_minutes >= 300));
+}
+
+#[test]
+fn standard_week_has_a_writing_block_and_discrete_video_sessions() {
+    let conn = conn_at("2026-12-14");
+    import_study_plan(&conn).unwrap();
+    let mut writing = 0;
+    let mut videos = 0;
+    let mut lc = 0;
+    for day in 14..=20 {
+        let date = format!("2026-12-{day}");
+        set_today_override(Some(d(&date)));
+        let draft = ensure_day_initialized(&conn, &date, false).unwrap().unwrap().draft;
+        assert_eq!(draft.capacity_minutes, 540);
+        assert!(draft.focus_minutes <= draft.capacity_minutes);
+        let mut sessions = Vec::new();
+        for t in list_tasks_active_on(&conn, &date).unwrap() {
+            if t.status != "pending" || t.tier == "bonus" { continue; }
+            if t.tier != "review" {
+                if t.title.contains("机考") && t.title.contains("写作") { writing += t.est_minutes; }
+                if t.title.contains("新标日") {
+                    assert!(matches!(t.est_minutes, 30 | 60));
+                    videos += t.est_minutes / 30;
+                }
+                if t.title.contains("算法题") { lc += 1; }
+                if t.goal_id.is_some() && t.slot == "focus" {
+                    sessions.push(format!("{} {}", t.title.split('·').next().unwrap().trim(), t.est_minutes));
+                }
+            }
+            complete_task_ex(&conn, &t.id, true, None, None, None).unwrap();
+        }
+        println!("{date} · {} min · {} due · {}", draft.focus_minutes, list_due(&conn, &date).unwrap().len(), sessions.join(", "));
+    }
+    assert_eq!(writing, 60);
+    assert_eq!(videos, 8);
+    assert_eq!(lc, 3);
+    let counter = goal_by_tag(&conn, "shinhyo").spec.curriculum.unwrap();
+    assert_eq!((counter.counter_next, counter.counter_part_next), (3, 1));
+    assert!(list_due(&conn, "2026-12-20").unwrap().is_empty());
+}
+
+#[test]
+fn short_day_limits_survive_refresh_and_zero_review_budget_is_respected() {
+    let day = "2026-12-14";
+    let conn = conn_at(day);
+    import_study_plan(&conn).unwrap();
+    let mut settings = crate::db::get_app_settings(&conn).unwrap();
+    settings.review_budget_minutes = 0;
+    crate::db::set_kv(&conn, crate::db::KV_APP_SETTINGS, &settings, "synced").unwrap();
+    super::reviews::create_item(&conn, "review", "", "", None, None, None, 25, Some(10), day, day).unwrap();
+    for cap in [180, 360, 0, 540, 660] {
+        let draft = plan_day(&conn, day, &PlanOptions { capacity_override: Some(cap), energy: None }).unwrap().draft;
+        assert!(draft.focus_minutes <= cap, "capacity {cap}: {} planned", draft.focus_minutes);
+        if cap >= 180 {
+            assert!(draft.items.iter().any(|it| it.tier == "core" && it.title.contains("论文精读")));
+        }
+        assert!(!draft.items.iter().any(|i| i.tier == "review"));
+        assert_eq!(draft.review_backlog, 1);
+        let bundle = super::planning::get_day_plan_bundle(&conn, Some(day.into())).unwrap();
+        assert_eq!(bundle.capacity_minutes, cap);
+        assert!(bundle.tasks.iter().filter(|t| t.tier == "core").count() <= 3);
+    }
+}
+
+#[test]
+fn late_timer_replaces_only_the_estimate_and_review_does_not_pay_a_course_budget() {
+    let day = "2026-12-14";
+    let conn = conn_at(day);
+    import_study_plan(&conn).unwrap();
+    plan_day(&conn, day, &PlanOptions::default()).unwrap();
+    let tasks = list_tasks_active_on(&conn, day).unwrap();
+    let task = tasks.iter().find(|t| t.title.contains("BBC")).unwrap();
+    complete_task_ex(&conn, &task.id, true, None, None, Some(true)).unwrap();
+    insert_log(&conn, day, task.goal_id.as_deref(), Some(&task.section_id), Some(&task.id), 25, None, "timer").unwrap();
+    assert_eq!(sum_for_task(&conn, &task.id).unwrap(), 25);
+    let next = "2026-12-15";
+    set_today_override(Some(d(next)));
+    plan_day(&conn, next, &PlanOptions::default()).unwrap();
+    let tasks = list_tasks_active_on(&conn, next).unwrap();
+    let review = tasks.iter().find(|t| t.tier == "review").unwrap();
+    complete_task_ex(&conn, &review.id, true, None, None, None).unwrap();
+    assert_eq!(super::timelog::sum_for_goal(&conn, task.goal_id.as_ref().unwrap(), day, next).unwrap(), 25);
+}
+
+#[test]
+fn logs_drive_achievements_and_calibration_without_double_counting() {
+    let day = "2026-12-14";
+    let conn = conn_at(day);
+    import_study_plan(&conn).unwrap();
+    plan_day(&conn, day, &PlanOptions::default()).unwrap();
+    let tasks = list_tasks_active_on(&conn, day).unwrap();
+    let task = tasks.iter().find(|t| t.title.contains("BBC")).unwrap();
+    set_today_override(Some(d("2026-12-15")));
+    complete_task_ex(&conn, &task.id, true, None, Some(25), Some(false)).unwrap();
+    insert_log(&conn, day, task.goal_id.as_deref(), Some(&task.section_id), None, 75, None, "agent").unwrap();
+    let stats = super::insights::compute_insights_overview(&conn).unwrap();
+    assert_eq!(stats.total_minutes_invested, 100);
+    assert_eq!(stats.section_achievements.iter().find(|s| s.section_id == task.section_id).unwrap().total_minutes, 100);
+    assert_eq!(stats.heatmap.last().unwrap().completed_count, 1);
+    let cal = super::insights::compute_load_calibration(&conn, d("2026-12-16")).unwrap();
+    assert_eq!(cal.avg_completed_minutes_7d, 50.0);
+}
+
+#[test]
+fn shanghai_midnight_uses_local_day_for_plans_and_stickers() {
+    let day = "2026-12-14";
+    let conn = conn_at(day);
+    import_study_plan(&conn).unwrap();
+    plan_day(&conn, day, &PlanOptions::default()).unwrap();
+    let stamp = "2026-12-13T16:40:00+00:00";
+    conn.execute("UPDATE day_plans SET auto_planned_at=?1", [stamp]).unwrap();
+    assert!(ensure_day_initialized(&conn, day, false).unwrap().is_none());
+    let task = list_tasks_active_on(&conn, day).unwrap().remove(0);
+    super::surprise::roll_on_completion(&conn, &task, true).unwrap();
+    conn.execute("UPDATE stickers SET created_at=?1", [stamp]).unwrap();
+    super::surprise::roll_on_completion(&conn, &task, true).unwrap();
+    let count = super::surprise::list(&conn).unwrap().iter().filter(|s| s.reason.starts_with("主线")).count();
+    assert_eq!(count, 1);
+}
+
+#[test]
+fn started_tasks_survive_a_replan() {
+    let day = "2026-12-14";
+    let conn = conn_at(day);
+    import_study_plan(&conn).unwrap();
+    plan_day(&conn, day, &PlanOptions::default()).unwrap();
+    let tasks = list_tasks_active_on(&conn, day).unwrap();
+    let bbc = tasks.iter().find(|t| t.title.contains("BBC")).unwrap();
+    let jp = tasks.iter().find(|t| t.title.contains("新标日")).unwrap();
+    super::planning::toggle_task_step(&conn, &bbc.id, &bbc.steps[0].id, true).unwrap();
+    insert_log(&conn, day, jp.goal_id.as_deref(), Some(&jp.section_id), Some(&jp.id), 15, None, "timer").unwrap();
+    super::timelog::refresh_task_actual(&conn, &jp.id).unwrap();
+    plan_day(&conn, day, &PlanOptions::default()).unwrap();
+    let new_tasks = list_tasks_active_on(&conn, day).unwrap();
+    assert!(new_tasks.iter().find(|t| t.id == bbc.id).unwrap().steps[0].done);
+    assert!(new_tasks.iter().any(|t| t.id == jp.id && t.actual_minutes == Some(15)));
 }

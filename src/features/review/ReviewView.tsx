@@ -28,6 +28,8 @@ export function ReviewView() {
 
   const rate = async (item: ReviewItem, r: ReviewRating) => {
     try {
+      const { timer, stopTimer } = useAppStore.getState();
+      if (timer?.reviewItemId === item.id && !(await stopTimer(true))) return;
       const next = await dataClient.rateReview(item.id, r);
       await Promise.all([refreshReviews(), refreshDay()]);
       pushToast({ tone: "success", message: next.nextDueDate ? `下次 ${next.nextDueDate.slice(5)} 再见` : "这张卡已经掌握了 🎓" });
