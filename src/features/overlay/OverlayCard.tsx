@@ -3,7 +3,7 @@ import { dataClient } from "../../api/tauriTransport";
 import { SectionDot } from "../../components/PaperUI";
 import { useAppStore } from "../../stores/useAppStore";
 import { formatCoins, groupTasksBySection } from "../../utils/format";
-import { TaskRowCard } from "../today/TaskRowCard";
+import { TaskRowCard } from "../today/TaskRow";
 
 export function OverlayCard() {
   const {

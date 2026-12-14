@@ -1,9 +1,21 @@
+pub mod briefs;
+pub mod budget;
 pub mod habits;
 pub mod insights;
 pub mod ledger;
 pub mod markdown_plan;
+pub mod memory;
 pub mod notes;
 pub mod planning;
+pub mod presets;
+pub mod reviews;
+pub mod routines;
+pub mod scheduler;
+pub mod surprise;
+pub mod timelog;
+
+#[cfg(test)]
+mod tests_v3;
 
 #[cfg(test)]
 mod tests {
@@ -142,6 +154,10 @@ mod tests {
                 steps: vec![],
                 note: None,
                 sort_order: None,
+                due_date: None,
+                slot: None,
+                source: None,
+                meta: None,
             },
         )
         .unwrap();
@@ -190,6 +206,7 @@ mod tests {
                 notes: "每日英语听力".into(),
                 is_archived: Some(false),
                 sort_order: None,
+                spec: None,
             },
         )
         .unwrap();
@@ -221,6 +238,10 @@ mod tests {
                 ],
                 note: None,
                 sort_order: None,
+                due_date: None,
+                slot: None,
+                source: None,
+                meta: None,
             },
         )
         .unwrap();
@@ -275,9 +296,8 @@ mod tests {
             &conn,
             crate::db::KV_AI_CONFIG,
             &crate::models::AiConfig {
-                base_url: "https://api.deepseek.com".into(),
                 api_key: "sk-SUPER-SECRET-KEY".into(),
-                model: "deepseek-chat".into(),
+                ..Default::default()
             },
             "local_only",
         )

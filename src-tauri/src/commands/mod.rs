@@ -1,29 +1,42 @@
+use std::sync::Arc;
+
 use chrono::Duration;
 use parking_lot::Mutex;
 use rusqlite::Connection;
 use serde::Deserialize;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
 
-use crate::ai::{self, PlanPromptContext};
-use crate::db::{
+use dailytodo_core::agent::engine::{self, AgentDeps, RunRequest};
+use dailytodo_core::agent::router::{normalize_config, DefaultProviderFactory, Purpose};
+use dailytodo_core::agent::store as agent_store;
+use dailytodo_core::ai::{self, PlanPromptContext};
+use dailytodo_core::db::{
     default_shortcuts, get_ai_config, get_app_settings, get_kv, get_user_context_profile,
-    parse_date, set_kv, today_date_by_settings, KV_AI_CONFIG, KV_APP_SETTINGS, KV_SHORTCUTS,
-    KV_USER_CONTEXT_PROFILE,
+    parse_date, set_kv, today_date_by_settings, week_start_of, ymd, KV_AI_CONFIG, KV_APP_SETTINGS,
+    KV_SHORTCUTS, KV_USER_CONTEXT_PROFILE,
 };
-use crate::desktop;
-use crate::domain::{habits, insights, ledger, markdown_plan, notes, planning};
-use crate::models::{
-    AiConfig, AiHabitBatchResponse, AiPlanResponse, AiReviewRecord, AppSettings, AttachmentInfo,
-    CmdResult, CoinLedgerEntry, CompleteTaskResult, DailyJournal, DayPlan, DayPlanBundle,
-    EbbinghausItem, Goal, GoalInput, HabitBundle, HabitBundleItem, HabitCheckinResult, HabitGroup,
-    HabitGroupInput, HabitLog, InsightsOverview, MarkdownApplySummary, OverlayState, QuickNote,
-    RedemptionLog, RewardInput, RewardItem, Section, SectionInput, ShortcutBinding, TaskInput,
-    TaskItem, WeeklySeason,
+use dailytodo_core::domain::scheduler::{self, PlanOptions};
+use dailytodo_core::domain::{
+    briefs, budget, habits, insights, ledger, markdown_plan, memory, notes, planning, presets,
+    reviews, surprise, timelog,
+};
+use dailytodo_core::models::{
+    AgentEvent, AgentMessageRecord, AgentRunRecord, AgentThread, AiConfig, AiHabitBatchResponse,
+    AiPlanResponse, AiReviewRecord, AppSettings, ApplyDraftResult, AttachmentInfo, CmdResult,
+    CoinLedgerEntry, CompleteTaskResult, DailyJournal, DayBrief, DayPlan, DayPlanBundle,
+    DayPlanDraft, EbbinghausItem, Goal, GoalInput, HabitBundle, HabitBundleItem,
+    HabitCheckinResult, HabitGroup, HabitGroupInput, HabitLog, InsightsOverview,
+    MarkdownApplySummary, Memory, MemoryInput, OverlayState, PresetImportResult, QuickNote,
+    RedemptionLog, ReviewItem, ReviewQueue, RewardInput, RewardItem, RoutineWeek, Section,
+    SectionInput, ShortcutBinding, Sticker, TaskInput, TaskItem, TimeLog, UndoResult,
+    WeekBudgetOverview, WeeklySeason,
 };
 
+use crate::desktop;
+
 pub struct AppState {
-    pub conn: Mutex<Connection>,
+    pub conn: Arc<Mutex<Connection>>,
 }
 
 fn with_conn<T>(
@@ -33,6 +46,12 @@ fn with_conn<T>(
     let mut guard = state.conn.lock();
     f(&mut guard)
 }
+
+fn agent_deps(state: &State<'_, AppState>) -> AgentDeps {
+    AgentDeps { db: state.conn.clone(), factory: Arc::new(DefaultProviderFactory) }
+}
+
+const AGENT_EVENT: &str = "agent://event";
 
 // ── Settings, AI Config, Profile, Shortcuts, Overlay ──
 
@@ -51,13 +70,13 @@ pub fn save_settings(state: State<'_, AppState>, input: AppSettings) -> CmdResul
 
 #[tauri::command]
 pub fn get_ai_config_cmd(state: State<'_, AppState>) -> CmdResult<AiConfig> {
-    with_conn(&state, |c| get_ai_config(c))
+    with_conn(&state, |c| Ok(normalize_config(get_ai_config(c)?)))
 }
 
 #[tauri::command]
 pub fn save_ai_config_cmd(state: State<'_, AppState>, input: AiConfig) -> CmdResult<AiConfig> {
     with_conn(&state, |c| {
-        set_kv(c, KV_AI_CONFIG, &input, "local_only")?;
+        set_kv(c, KV_AI_CONFIG, &normalize_config(input), "local_only")?;
         get_ai_config(c)
     })
 }
@@ -756,4 +775,396 @@ pub async fn ai_generate_period_review_cmd(
     with_conn(&state, |c| {
         insights::save_ai_review(c, &period_type, &period_key, &content, &metrics_json)
     })
+}
+
+
+// ═════════════════════════ v3: planning engine ═════════════════════════
+
+fn today_or(c: &Connection, date: Option<String>) -> CmdResult<String> {
+    match date {
+        Some(d) if !d.trim().is_empty() => Ok(ymd(parse_date(&d)?)),
+        _ => Ok(ymd(today_date_by_settings(c)?)),
+    }
+}
+
+/// Idempotent "open the day": expires stale routine instances, lays the day out
+/// once from routines/budgets/reviews (unless `force`), returns the fresh bundle.
+#[tauri::command]
+pub fn ensure_day_initialized_cmd(
+    state: State<'_, AppState>,
+    date: Option<String>,
+    force: Option<bool>,
+) -> CmdResult<DayPlanBundle> {
+    with_conn(&state, |c| {
+        let d = today_or(c, date)?;
+        scheduler::ensure_day_initialized(c, &d, force.unwrap_or(false))?;
+        planning::get_day_plan_bundle(c, Some(d))
+    })
+}
+
+#[tauri::command]
+pub fn preview_day_plan_cmd(
+    state: State<'_, AppState>,
+    date: Option<String>,
+    energy: Option<String>,
+    capacity_minutes: Option<i64>,
+) -> CmdResult<DayPlanDraft> {
+    with_conn(&state, |c| {
+        let d = today_or(c, date)?;
+        scheduler::build_draft(c, &d, &PlanOptions { energy, capacity_override: capacity_minutes })
+    })
+}
+
+#[tauri::command]
+pub fn apply_day_plan_cmd(
+    state: State<'_, AppState>,
+    date: Option<String>,
+    energy: Option<String>,
+    capacity_minutes: Option<i64>,
+) -> CmdResult<ApplyDraftResult> {
+    with_conn(&state, |c| {
+        let d = today_or(c, date)?;
+        scheduler::plan_day(c, &d, &PlanOptions { energy, capacity_override: capacity_minutes })
+    })
+}
+
+#[tauri::command]
+pub fn complete_task_ex_cmd(
+    state: State<'_, AppState>,
+    task_id: String,
+    done: bool,
+    note: Option<String>,
+    actual_minutes: Option<i64>,
+    make_review: Option<bool>,
+) -> CmdResult<CompleteTaskResult> {
+    with_conn(&state, |c| {
+        planning::complete_task_ex(c, &task_id, done, note, actual_minutes, make_review)
+    })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimeLogInput {
+    pub date: Option<String>,
+    pub goal_id: Option<String>,
+    pub section_id: Option<String>,
+    pub task_id: Option<String>,
+    pub minutes: i64,
+    pub note: Option<String>,
+    pub source: Option<String>,
+}
+
+#[tauri::command]
+pub fn log_time_cmd(state: State<'_, AppState>, input: TimeLogInput) -> CmdResult<TimeLog> {
+    with_conn(&state, |c| {
+        let d = today_or(c, input.date.clone())?;
+        // Timer sessions on a task inherit the task's routine & section.
+        let (goal, section) = match &input.task_id {
+            Some(tid) => {
+                let t = planning::get_task_by_id(c, tid)?.ok_or_else(|| "任务不存在".to_string())?;
+                (t.goal_id.clone().or(input.goal_id.clone()), Some(t.section_id.clone()))
+            }
+            None => (input.goal_id.clone(), input.section_id.clone()),
+        };
+        let log = timelog::insert_log(
+            c,
+            &d,
+            goal.as_deref(),
+            section.as_deref(),
+            input.task_id.as_deref(),
+            input.minutes,
+            input.note.as_deref(),
+            input.source.as_deref().unwrap_or("manual"),
+        )?;
+        if let Some(tid) = &input.task_id {
+            timelog::refresh_task_actual(c, tid)?;
+        }
+        Ok(log)
+    })
+}
+
+#[tauri::command]
+pub fn list_time_logs_cmd(
+    state: State<'_, AppState>,
+    start: String,
+    end: String,
+    goal_id: Option<String>,
+) -> CmdResult<Vec<TimeLog>> {
+    with_conn(&state, |c| timelog::list_logs(c, &start, &end, goal_id.as_deref()))
+}
+
+#[tauri::command]
+pub fn delete_time_log_cmd(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    with_conn(&state, |c| timelog::delete_log(c, &id))
+}
+
+#[tauri::command]
+pub fn week_budget_cmd(state: State<'_, AppState>, date: Option<String>) -> CmdResult<WeekBudgetOverview> {
+    with_conn(&state, |c| {
+        let d = today_or(c, date)?;
+        budget::week_overview(c, parse_date(&d)?)
+    })
+}
+
+#[tauri::command]
+pub fn set_week_target_cmd(
+    state: State<'_, AppState>,
+    goal_id: String,
+    date: Option<String>,
+    target_minutes: i64,
+    reason: String,
+) -> CmdResult<RoutineWeek> {
+    with_conn(&state, |c| {
+        let d = today_or(c, date)?;
+        budget::set_week_target(c, &goal_id, &d, target_minutes, &reason, "user")
+    })
+}
+
+#[tauri::command]
+pub fn pause_routine_cmd(
+    state: State<'_, AppState>,
+    goal_id: String,
+    until_date: Option<String>,
+) -> CmdResult<Goal> {
+    with_conn(&state, |c| {
+        let g = planning::get_goal_by_id(c, &goal_id)?.ok_or_else(|| "常规不存在".to_string())?;
+        let mut spec = g.spec.clone();
+        spec.paused_until = until_date.filter(|d| !d.trim().is_empty());
+        planning::save_goal_spec(c, &goal_id, &spec)?;
+        planning::get_goal_by_id(c, &goal_id)?.ok_or_else(|| "常规不存在".to_string())
+    })
+}
+
+#[tauri::command]
+pub fn import_study_plan_cmd(state: State<'_, AppState>) -> CmdResult<PresetImportResult> {
+    with_conn(&state, |c| presets::import_study_plan(c))
+}
+
+// ── Reviews ──
+
+#[tauri::command]
+pub fn review_queue_cmd(state: State<'_, AppState>, date: Option<String>) -> CmdResult<ReviewQueue> {
+    with_conn(&state, |c| {
+        let d = today_or(c, date)?;
+        reviews::list_queue(c, &d)
+    })
+}
+
+#[tauri::command]
+pub fn list_review_items_cmd(
+    state: State<'_, AppState>,
+    include_inactive: Option<bool>,
+) -> CmdResult<Vec<ReviewItem>> {
+    with_conn(&state, |c| reviews::list_all(c, include_inactive.unwrap_or(false)))
+}
+
+#[tauri::command]
+pub fn rate_review_cmd(state: State<'_, AppState>, id: String, rating: String) -> CmdResult<ReviewItem> {
+    with_conn(&state, |c| {
+        let today = ymd(today_date_by_settings(c)?);
+        let item = reviews::rate_item(c, &id, &rating, &today)?;
+        let pending = planning::query_tasks(c, "review_item_id = ?1 AND status = 'pending' AND plan_date <= ?2", &[&id, &today])?;
+        for t in pending {
+            planning::complete_task_ex(c, &t.id, true, None, None, Some(false))?;
+        }
+        Ok(item)
+    })
+}
+
+#[tauri::command]
+pub fn make_review_from_task_cmd(state: State<'_, AppState>, task_id: String) -> CmdResult<Option<ReviewItem>> {
+    with_conn(&state, |c| {
+        let t = planning::get_task_by_id(c, &task_id)?.ok_or_else(|| "任务不存在".to_string())?;
+        reviews::maybe_create_from_task(c, &t, Some(true))
+    })
+}
+
+#[tauri::command]
+pub fn add_review_cmd(
+    state: State<'_, AppState>,
+    title: String,
+    content_md: Option<String>,
+    minutes: Option<i64>,
+    first_due: Option<String>,
+) -> CmdResult<ReviewItem> {
+    with_conn(&state, |c| {
+        let today = today_date_by_settings(c)?;
+        let first = match first_due {
+            Some(d) if !d.trim().is_empty() => d,
+            _ => ymd(today + Duration::days(1)),
+        };
+        reviews::create_item(c, &title, content_md.as_deref().unwrap_or(""), "", None, None, None, 30, minutes, &ymd(today), &first)
+    })
+}
+
+#[tauri::command]
+pub fn update_review_cmd(
+    state: State<'_, AppState>,
+    id: String,
+    title: String,
+    content_md: String,
+    hint: String,
+) -> CmdResult<ReviewItem> {
+    with_conn(&state, |c| reviews::update_content(c, &id, &title, &content_md, &hint))
+}
+
+#[tauri::command]
+pub fn set_review_status_cmd(state: State<'_, AppState>, id: String, status: String) -> CmdResult<()> {
+    with_conn(&state, |c| reviews::set_status(c, &id, &status))
+}
+
+#[tauri::command]
+pub fn delete_review_cmd(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    with_conn(&state, |c| reviews::delete_item(c, &id))
+}
+
+// ── Memory & surprises ──
+
+#[tauri::command]
+pub fn list_memories_cmd(state: State<'_, AppState>) -> CmdResult<Vec<Memory>> {
+    with_conn(&state, |c| memory::list_memories(c))
+}
+
+#[tauri::command]
+pub fn upsert_memory_cmd(state: State<'_, AppState>, input: MemoryInput) -> CmdResult<Memory> {
+    with_conn(&state, |c| memory::upsert_memory(c, input, "user"))
+}
+
+#[tauri::command]
+pub fn delete_memory_cmd(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    with_conn(&state, |c| memory::delete_memory(c, &id))
+}
+
+#[tauri::command]
+pub fn list_stickers_cmd(state: State<'_, AppState>) -> CmdResult<Vec<Sticker>> {
+    with_conn(&state, |c| surprise::list(c))
+}
+
+// ── Agent ──
+
+#[tauri::command]
+pub async fn agent_send_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    thread_id: Option<String>,
+    message: String,
+    purpose: Option<String>,
+) -> CmdResult<AgentRunRecord> {
+    let deps = agent_deps(&state);
+    let emitter = app.clone();
+    let emit = move |e: AgentEvent| {
+        let _ = emitter.emit(AGENT_EVENT, &e);
+    };
+    engine::run_agent(
+        &deps,
+        RunRequest {
+            purpose: Purpose::parse(purpose.as_deref().unwrap_or("chat")),
+            thread_id,
+            message,
+            max_steps: None,
+        },
+        &emit,
+    )
+    .await
+}
+
+#[tauri::command]
+pub fn agent_undo_cmd(state: State<'_, AppState>, run_id: String) -> CmdResult<UndoResult> {
+    with_conn(&state, |c| engine::undo_run(c, &run_id))
+}
+
+#[tauri::command]
+pub fn agent_list_threads_cmd(state: State<'_, AppState>) -> CmdResult<Vec<AgentThread>> {
+    with_conn(&state, |c| agent_store::list_threads(c))
+}
+
+#[tauri::command]
+pub fn agent_create_thread_cmd(state: State<'_, AppState>, title: Option<String>) -> CmdResult<AgentThread> {
+    with_conn(&state, |c| agent_store::create_thread(c, title.as_deref().unwrap_or("")))
+}
+
+#[tauri::command]
+pub fn agent_delete_thread_cmd(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    with_conn(&state, |c| agent_store::delete_thread(c, &id))
+}
+
+#[tauri::command]
+pub fn agent_messages_cmd(
+    state: State<'_, AppState>,
+    thread_id: String,
+    limit: Option<i64>,
+) -> CmdResult<Vec<AgentMessageRecord>> {
+    with_conn(&state, |c| agent_store::list_messages(c, &thread_id, limit.unwrap_or(200)))
+}
+
+#[tauri::command]
+pub fn agent_runs_cmd(
+    state: State<'_, AppState>,
+    thread_id: Option<String>,
+    limit: Option<i64>,
+) -> CmdResult<Vec<AgentRunRecord>> {
+    with_conn(&state, |c| agent_store::list_runs(c, thread_id.as_deref(), limit.unwrap_or(50)))
+}
+
+/// AI morning brief (keeps the local brief if the model is unreachable).
+#[tauri::command]
+pub async fn refresh_brief_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    date: Option<String>,
+) -> CmdResult<DayBrief> {
+    let d = with_conn(&state, |c| today_or(c, date))?;
+    let deps = agent_deps(&state);
+    let emitter = app.clone();
+    let emit = move |e: AgentEvent| {
+        let _ = emitter.emit(AGENT_EVENT, &e);
+    };
+    match engine::generate_brief(&deps, &d, &emit).await {
+        Ok(b) => Ok(b),
+        Err(e) => with_conn(&state, |c| briefs::get_brief(c, &d)?.ok_or(e)),
+    }
+}
+
+const KV_LAST_WEEKLY_PLAN: &str = "last_weekly_plan_week";
+
+/// Weekly planning run. Without `force` it runs at most once per week.
+#[tauri::command]
+pub async fn agent_weekly_plan_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    force: Option<bool>,
+) -> CmdResult<Option<AgentRunRecord>> {
+    let week = with_conn(&state, |c| Ok(ymd(week_start_of(today_date_by_settings(c)?))))?;
+    let last: Option<String> = with_conn(&state, |c| get_kv::<String>(c, KV_LAST_WEEKLY_PLAN))?;
+    if !force.unwrap_or(false) && last.as_deref() == Some(week.as_str()) {
+        return Ok(None);
+    }
+    let deps = agent_deps(&state);
+    let emitter = app.clone();
+    let emit = move |e: AgentEvent| {
+        let _ = emitter.emit(AGENT_EVENT, &e);
+    };
+    let run = engine::run_agent(
+        &deps,
+        RunRequest {
+            purpose: Purpose::Planning,
+            thread_id: None,
+            message: format!("新的一周（{week} 起）开始啦，帮我看看上周的执行情况和这周的预算安排，需要的话直接调整。"),
+            max_steps: None,
+        },
+        &emit,
+    )
+    .await?;
+    with_conn(&state, |c| set_kv(c, KV_LAST_WEEKLY_PLAN, &week, "local_only"))?;
+    Ok(Some(run))
+}
+
+#[tauri::command]
+pub async fn agent_reflect_cmd(app: AppHandle, state: State<'_, AppState>) -> CmdResult<AgentRunRecord> {
+    let deps = agent_deps(&state);
+    let emitter = app.clone();
+    let emit = move |e: AgentEvent| {
+        let _ = emitter.emit(AGENT_EVENT, &e);
+    };
+    engine::reflect_day(&deps, &emit).await
 }

@@ -1,11 +1,10 @@
-mod ai;
 mod commands;
-mod db;
 mod desktop;
-mod domain;
-mod models;
 
 use std::fs;
+use std::sync::Arc;
+
+use dailytodo_core::db;
 
 use parking_lot::Mutex;
 use rusqlite::Connection;
@@ -50,7 +49,7 @@ pub fn run() {
             db::init_schema(&conn).map_err(io_err)?;
 
             app.manage(AppState {
-                conn: Mutex::new(conn),
+                conn: Arc::new(Mutex::new(conn)),
             });
             Ok(())
         })
@@ -125,7 +124,40 @@ pub fn run() {
             commands::ai_parse_habit_batch_cmd,
             commands::ai_draft_daily_journal_cmd,
             commands::ai_generate_period_review_cmd,
+            commands::ensure_day_initialized_cmd,
+            commands::preview_day_plan_cmd,
+            commands::apply_day_plan_cmd,
+            commands::complete_task_ex_cmd,
+            commands::log_time_cmd,
+            commands::list_time_logs_cmd,
+            commands::delete_time_log_cmd,
+            commands::week_budget_cmd,
+            commands::set_week_target_cmd,
+            commands::pause_routine_cmd,
+            commands::import_study_plan_cmd,
+            commands::review_queue_cmd,
+            commands::list_review_items_cmd,
+            commands::rate_review_cmd,
+            commands::make_review_from_task_cmd,
+            commands::add_review_cmd,
+            commands::update_review_cmd,
+            commands::set_review_status_cmd,
+            commands::delete_review_cmd,
+            commands::list_memories_cmd,
+            commands::upsert_memory_cmd,
+            commands::delete_memory_cmd,
+            commands::list_stickers_cmd,
+            commands::agent_send_cmd,
+            commands::agent_undo_cmd,
+            commands::agent_list_threads_cmd,
+            commands::agent_create_thread_cmd,
+            commands::agent_delete_thread_cmd,
+            commands::agent_messages_cmd,
+            commands::agent_runs_cmd,
+            commands::refresh_brief_cmd,
+            commands::agent_weekly_plan_cmd,
+            commands::agent_reflect_cmd,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running DailyTodo v2");
+        .expect("error while running DailyTodo v3");
 }

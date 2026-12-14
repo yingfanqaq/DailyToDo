@@ -21,6 +21,15 @@ function makeTask(overrides: Partial<TaskItem>): TaskItem {
     sortOrder: 0,
     createdAt: "",
     updatedAt: "",
+    dueDate: null,
+    actualMinutes: null,
+    source: "manual",
+    autoKey: null,
+    reviewItemId: null,
+    slot: "focus",
+    userTouched: false,
+    doneDate: null,
+    meta: {},
     ...overrides
   };
 }
@@ -80,5 +89,31 @@ describe("format & load calibration helpers", () => {
     expect(formatMinutes(95)).toBe("1h 35m");
     expect(formatCoins(-0)).toBe("0");
     expect(normalizeGlobalAccelerator("Ctrl+Option+n")).toBe("Control+Alt+N");
+  });
+});
+
+import { cadenceLabel, curriculumProgress, emptySpec } from "./routine";
+
+describe("routine helpers", () => {
+  it("labels cadences in plain Chinese", () => {
+    expect(cadenceLabel({ ...emptySpec(), cadence: { type: "weekdays", days: [1, 3, 5] } })).toBe("每周一、三、五");
+    expect(cadenceLabel({ ...emptySpec(), cadence: { type: "everyNDays", min: 2, max: 3 } })).toBe("每 2–3 天一次");
+    expect(cadenceLabel({ ...emptySpec(), cadence: { type: "weeklyBudget" }, weeklyBudgetMinutes: 90 })).toBe("每周 1h 30m");
+  });
+  it("shows counter curriculum progress", () => {
+    expect(
+      curriculumProgress({
+        mode: "counter",
+        items: [],
+        doneKeys: [],
+        cycleUnit: "week",
+        anchorDate: null,
+        counterTemplate: "第{n}课 · 视频{p}/4",
+        counterNext: 3,
+        counterParts: 4,
+        counterPartNext: 2,
+        counterMax: null
+      })
+    ).toBe("下一个：第3课 · 视频2/4");
   });
 });

@@ -1,0 +1,152 @@
+//! Actual time spent. Every minute that counts toward a weekly budget lives here:
+//! completion top-ups, focus-timer sessions, and free-form "I did 2h of X" logs.
+
+use rusqlite::{params, Connection};
+
+use crate::db::{new_id, now_utc, parse_date};
+use crate::models::{CmdResult, TimeLog};
+
+#[allow(clippy::too_many_arguments)]
+pub fn insert_log(
+    conn: &Connection,
+    log_date: &str,
+    goal_id: Option<&str>,
+    section_id: Option<&str>,
+    task_id: Option<&str>,
+    minutes: i64,
+    note: Option<&str>,
+    source: &str,
+) -> CmdResult<TimeLog> {
+    parse_date(log_date)?;
+    if minutes == 0 {
+        return Err("时长不能为 0".to_string());
+    }
+    let minutes = minutes.clamp(-24 * 60, 24 * 60);
+    let id = new_id();
+    let ts = now_utc();
+    conn.execute(
+        "INSERT INTO time_logs(id, log_date, goal_id, section_id, task_id, minutes, note, source, created_at, updated_at)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+        params![id, log_date, goal_id, section_id, task_id, minutes, note, source, ts],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(TimeLog {
+        id,
+        log_date: log_date.to_string(),
+        goal_id: goal_id.map(str::to_string),
+        section_id: section_id.map(str::to_string),
+        task_id: task_id.map(str::to_string),
+        minutes,
+        note: note.map(str::to_string),
+        source: source.to_string(),
+        created_at: ts,
+    })
+}
+
+pub fn sum_for_task(conn: &Connection, task_id: &str) -> CmdResult<i64> {
+    conn.query_row(
+        "SELECT COALESCE(SUM(minutes), 0) FROM time_logs WHERE task_id = ?1 AND deleted_at IS NULL",
+        params![task_id],
+        |r| r.get(0),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Recomputes the cached `tasks.actual_minutes` from the log.
+pub fn refresh_task_actual(conn: &Connection, task_id: &str) -> CmdResult<()> {
+    let total = sum_for_task(conn, task_id)?;
+    let value: Option<i64> = if total > 0 { Some(total) } else { None };
+    conn.execute(
+        "UPDATE tasks SET actual_minutes = ?2 WHERE id = ?1",
+        params![task_id, value],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Removes the automatic "completion top-up" when a task is unchecked.
+/// Timer sessions stay: that time was really spent.
+pub fn remove_completion_logs(conn: &Connection, task_id: &str) -> CmdResult<()> {
+    conn.execute(
+        "UPDATE time_logs SET deleted_at = ?2, updated_at = ?2
+         WHERE task_id = ?1 AND source = 'complete' AND deleted_at IS NULL",
+        params![task_id, now_utc()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Minutes logged for a routine in [start, end] (inclusive dates).
+pub fn sum_for_goal(conn: &Connection, goal_id: &str, start: &str, end: &str) -> CmdResult<i64> {
+    conn.query_row(
+        "SELECT COALESCE(SUM(minutes), 0) FROM time_logs
+         WHERE goal_id = ?1 AND log_date >= ?2 AND log_date <= ?3 AND deleted_at IS NULL",
+        params![goal_id, start, end],
+        |r| r.get(0),
+    )
+    .map_err(|e| e.to_string())
+}
+
+pub fn list_logs(conn: &Connection, start: &str, end: &str, goal_id: Option<&str>) -> CmdResult<Vec<TimeLog>> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, log_date, goal_id, section_id, task_id, minutes, note, source, created_at
+             FROM time_logs
+             WHERE log_date >= ?1 AND log_date <= ?2 AND deleted_at IS NULL
+               AND (?3 IS NULL OR goal_id = ?3)
+             ORDER BY log_date DESC, created_at DESC",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![start, end, goal_id], |r| {
+            Ok(TimeLog {
+                id: r.get(0)?,
+                log_date: r.get(1)?,
+                goal_id: r.get(2)?,
+                section_id: r.get(3)?,
+                task_id: r.get(4)?,
+                minutes: r.get(5)?,
+                note: r.get(6)?,
+                source: r.get(7)?,
+                created_at: r.get(8)?,
+            })
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
+}
+
+pub fn delete_log(conn: &Connection, id: &str) -> CmdResult<()> {
+    let task_id: Option<String> = conn
+        .query_row("SELECT task_id FROM time_logs WHERE id = ?1", params![id], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    conn.execute(
+        "UPDATE time_logs SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1",
+        params![id, now_utc()],
+    )
+    .map_err(|e| e.to_string())?;
+    if let Some(t) = task_id {
+        refresh_task_actual(conn, &t)?;
+    }
+    Ok(())
+}
+
+/// Ratio actual / estimate for a routine over its recent finished tasks.
+/// Used to correct chronic under/over-estimation (clamped to 0.7..1.5).
+pub fn estimate_ratio_for_goal(conn: &Connection, goal_id: &str, since: &str) -> CmdResult<Option<f64>> {
+    let (n, est, act): (i64, i64, i64) = conn
+        .query_row(
+            "SELECT COUNT(1), COALESCE(SUM(est_minutes), 0), COALESCE(SUM(actual_minutes), 0)
+             FROM tasks
+             WHERE goal_id = ?1 AND status = 'done' AND actual_minutes IS NOT NULL
+               AND done_date >= ?2 AND deleted_at IS NULL AND tier != 'review'",
+            params![goal_id, since],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map_err(|e| e.to_string())?;
+    if n < 3 || est <= 0 {
+        return Ok(None);
+    }
+    Ok(Some((act as f64 / est as f64).clamp(0.7, 1.5)))
+}

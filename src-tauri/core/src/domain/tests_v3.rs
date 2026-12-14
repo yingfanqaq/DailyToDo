@@ -1,0 +1,342 @@
+//! Tests for the v3 planning domain: presets, scheduler, budgets, reviews,
+//! multi-day tasks, time logs and the v2 → v3 migration.
+
+use chrono::NaiveDate;
+use rusqlite::{params, Connection};
+
+use crate::db::{init_schema, set_today_override};
+use crate::domain::budget::{decide_target, set_week_target, week_overview};
+use crate::domain::planning::{
+    complete_task_ex, get_goal_by_id, list_goals, list_sections, list_tasks_active_on, upsert_task,
+};
+use crate::domain::presets::import_study_plan;
+use crate::domain::reviews::{list_due, rate_item};
+use crate::domain::scheduler::{build_draft, ensure_day_initialized, plan_day, PlanOptions};
+use crate::domain::timelog::{insert_log, sum_for_task};
+use crate::models::TaskInput;
+
+fn d(s: &str) -> NaiveDate {
+    NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
+}
+
+fn conn_at(today: &str) -> Connection {
+    set_today_override(Some(d(today)));
+    let conn = Connection::open_in_memory().unwrap();
+    init_schema(&conn).unwrap();
+    conn
+}
+
+fn goal_by_tag(conn: &Connection, key: &str) -> crate::models::Goal {
+    list_goals(conn, true)
+        .unwrap()
+        .into_iter()
+        .find(|g| g.spec.tags.contains(&format!("preset:{key}")))
+        .unwrap_or_else(|| panic!("preset {key} missing"))
+}
+
+fn backdate_goals(conn: &Connection, created: &str) {
+    conn.execute("UPDATE goals SET created_at = ?1", params![format!("{created}T00:00:00Z")]).unwrap();
+}
+
+#[test]
+fn preset_import_is_idempotent_and_links_substitutes() {
+    let conn = conn_at("2026-12-13");
+    let r1 = import_study_plan(&conn).unwrap();
+    assert_eq!(r1.created_routines, 19);
+    assert!(r1.memories_added >= 8);
+    let r2 = import_study_plan(&conn).unwrap();
+    assert_eq!(r2.created_routines, 0);
+    assert_eq!(r2.updated_routines, 19);
+    assert_eq!(r2.memories_added, 0, "memories must not duplicate");
+    let course = goal_by_tag(&conn, "course");
+    let practice = goal_by_tag(&conn, "ielts_practice");
+    assert_eq!(course.spec.substitutes[0].goal_id, practice.id);
+}
+
+#[test]
+fn monday_plan_fits_capacity_and_uses_variants_and_curricula() {
+    let conn = conn_at("2026-12-14");
+    import_study_plan(&conn).unwrap();
+    let draft = build_draft(&conn, "2026-12-14", &PlanOptions { energy: Some("normal".into()), capacity_override: None }).unwrap();
+    let titles: Vec<&str> = draft.items.iter().map(|i| i.title.as_str()).collect();
+    println!("{:#?}", draft.items.iter().map(|i| (&i.title, i.est_minutes, &i.tier, &i.reason)).collect::<Vec<_>>());
+    println!("skipped: {:#?}\nnotes: {:#?}", draft.skipped, draft.notes);
+
+    assert!(titles.iter().any(|t| t.contains("长难句 8 句")), "Monday reading variant");
+    assert!(titles.iter().any(|t| t.contains("S13")), "handwrite curriculum starts at S13");
+    assert!(titles.iter().any(|t| t.contains("第1课")), "N1 counter");
+    assert!(titles.iter().any(|t| t.contains("常考词汇.md")), "docs cycle day 0");
+    // LeetCode W1 sessions are spread to Tue/Thu/Sat, not Monday
+    assert!(!titles.iter().any(|t| t.contains("LC 128")));
+    assert!(draft.skipped.iter().any(|s| s.contains("算法题")));
+    // never more than 3 core items
+    assert!(draft.items.iter().filter(|i| i.tier == "core").count() <= 3);
+    assert!(draft.items.iter().any(|i| i.tier == "core" && i.title.contains("论文")));
+    // capacity respected
+    assert!(draft.focus_minutes <= draft.capacity_minutes, "{} > {}", draft.focus_minutes, draft.capacity_minutes);
+    // handwrite is a 2–3 day window
+    let hw = draft.items.iter().find(|i| i.title.contains("S13")).unwrap();
+    assert_eq!(hw.due_date.as_deref(), Some("2026-12-15"));
+}
+
+#[test]
+fn tuesday_gets_leetcode_w1_and_replanning_is_idempotent() {
+    let conn = conn_at("2026-12-15");
+    import_study_plan(&conn).unwrap();
+    let r1 = plan_day(&conn, "2026-12-15", &PlanOptions::default()).unwrap();
+    assert!(r1.created > 10);
+    let lc = list_tasks_active_on(&conn, "2026-12-15")
+        .unwrap()
+        .into_iter()
+        .find(|t| t.title.contains("LC 128"))
+        .expect("LC 128 on Tuesday");
+    assert_eq!(lc.meta["curriculumKey"], "W1-1");
+    let r2 = plan_day(&conn, "2026-12-15", &PlanOptions::default()).unwrap();
+    assert_eq!(r2.created, 0, "second run must not duplicate");
+    assert_eq!(r2.removed, 0);
+
+    // Finishing LC 128 advances the curriculum: the next session picks LC 15.
+    complete_task_ex(&conn, &lc.id, true, None, Some(55), None).unwrap();
+    let goal = get_goal_by_id(&conn, lc.goal_id.as_deref().unwrap()).unwrap().unwrap();
+    assert!(goal.spec.curriculum.unwrap().done_keys.contains(&"W1-1".to_string()));
+    set_today_override(Some(d("2026-12-17")));
+    let draft = build_draft(&conn, "2026-12-17", &PlanOptions::default()).unwrap();
+    assert!(draft.items.iter().any(|i| i.title.contains("LC 15 ")), "{:?}", draft.items.iter().map(|i| &i.title).collect::<Vec<_>>());
+}
+
+#[test]
+fn ledger_math_overdraft_floor_debt_and_comfort_drift() {
+    // 2h budget, did 5h → next week shrinks but never below the floor
+    let a = decide_target(120, 30, 0, 120, 300, true, 2, Some(0.8), false);
+    assert_eq!(a.carry_in, 180);
+    assert_eq!(a.target, 30);
+    assert_eq!(a.status, "reduced");
+    // the surplus is consumed over the following week(s)
+    let b = decide_target(120, 30, a.carry_in, a.target, 30, true, 2, Some(0.8), false);
+    assert_eq!(b.carry_in, 90);
+    assert_eq!(b.target, 30);
+    let c = decide_target(120, 30, b.carry_in, b.target, 30, true, 2, Some(0.8), false);
+    assert_eq!(c.target, 120);
+    // deficit: half forgiven, at most +50%
+    let e = decide_target(120, 30, 0, 120, 0, true, 2, Some(0.7), false);
+    assert_eq!(e.carry_in, -60);
+    assert_eq!(e.target, 180);
+    // terrible week: debt dropped entirely
+    let f = decide_target(120, 30, 0, 120, 0, true, 2, Some(0.2), false);
+    assert_eq!(f.target, 120);
+    // comfort drift: easy routine overdone while everything else slipped
+    let g = decide_target(120, 30, 0, 120, 300, true, 1, Some(0.45), true);
+    assert_eq!(g.status, "substituted");
+    assert_eq!(g.target, 0);
+    let h = decide_target(120, 30, 0, 120, 300, true, 1, Some(0.45), false);
+    assert_eq!(h.status, "paused");
+    // same overdraft but a good week → just reduced (floor)
+    let i = decide_target(120, 30, 0, 120, 300, true, 1, Some(0.85), true);
+    assert_eq!(i.status, "reduced");
+}
+
+#[test]
+fn comfort_drift_end_to_end_boosts_the_harder_substitute() {
+    let conn = conn_at("2026-12-07");
+    import_study_plan(&conn).unwrap();
+    backdate_goals(&conn, "2026-11-01");
+    let course = goal_by_tag(&conn, "course");
+    let practice = goal_by_tag(&conn, "ielts_practice");
+    let secs = list_sections(&conn, false).unwrap();
+    // Week of 12-07: binge 5h of lectures...
+    insert_log(&conn, "2026-12-08", Some(&course.id), None, None, 360, None, "manual").unwrap();
+    // ...while 8h of other planned work stays undone
+    for day in ["2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11"] {
+        upsert_task(
+            &conn,
+            TaskInput {
+                id: None,
+                plan_date: day.into(),
+                goal_id: None,
+                section_id: secs[0].id.clone(),
+                tier: "routine".into(),
+                title: "论文".into(),
+                est_minutes: 120,
+                points: 10.0,
+                steps: vec![],
+                note: None,
+                sort_order: None,
+                due_date: None,
+                slot: None,
+                source: None,
+                meta: None,
+            },
+        )
+        .unwrap();
+    }
+    set_today_override(Some(d("2026-12-14")));
+    let ov = week_overview(&conn, d("2026-12-14")).unwrap();
+    let c = ov.items.iter().find(|i| i.goal_id == course.id).unwrap();
+    assert_eq!(c.status, "substituted", "{:?}", c);
+    assert_eq!(c.target_minutes, 0);
+    let p = ov.items.iter().find(|i| i.goal_id == practice.id).expect("substitute shows up");
+    assert!(p.target_minutes >= 60, "{:?}", p);
+    // and the scheduler now schedules the substitute at some point this week
+    let mut found = false;
+    for day in ["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18", "2026-12-19", "2026-12-20"] {
+        let dr = build_draft(&conn, day, &PlanOptions::default()).unwrap();
+        assert!(!dr.items.iter().any(|i| i.goal_id.as_deref() == Some(course.id.as_str())));
+        found |= dr.items.iter().any(|i| i.goal_id.as_deref() == Some(practice.id.as_str()));
+    }
+    assert!(found);
+    // agent / user can override the week
+    let w = set_week_target(&conn, &course.id, "2026-12-16", 60, "听课只保留 1 小时", "agent").unwrap();
+    assert_eq!(w.target_minutes, 60);
+    assert_eq!(w.decided_by, "agent");
+}
+
+#[test]
+fn new_routines_do_not_start_in_debt() {
+    let conn = conn_at("2026-12-14");
+    import_study_plan(&conn).unwrap(); // created "today": no previous week
+    let ov = week_overview(&conn, d("2026-12-14")).unwrap();
+    for it in &ov.items {
+        assert_eq!(it.carry_in_minutes, 0, "{}", it.title);
+        assert_eq!(it.target_minutes, it.base_minutes, "{}", it.title);
+    }
+}
+
+#[test]
+fn multi_day_task_spans_window_and_completes_midway() {
+    let conn = conn_at("2026-12-14");
+    let secs = list_sections(&conn, false).unwrap();
+    let t = upsert_task(
+        &conn,
+        TaskInput {
+            id: None,
+            plan_date: "2026-12-14".into(),
+            goal_id: None,
+            section_id: secs[0].id.clone(),
+            tier: "core".into(),
+            title: "精读 3DGS 论文 + 跑代码".into(),
+            est_minutes: 600,
+            points: 30.0,
+            steps: vec![],
+            note: None,
+            sort_order: None,
+            due_date: Some("2026-12-16".into()),
+            slot: None,
+            source: Some("agent".into()),
+            meta: None,
+        },
+    )
+    .unwrap();
+    for day in ["2026-12-14", "2026-12-15", "2026-12-16"] {
+        assert!(list_tasks_active_on(&conn, day).unwrap().iter().any(|x| x.id == t.id), "{day}");
+    }
+    assert!(!list_tasks_active_on(&conn, "2026-12-17").unwrap().iter().any(|x| x.id == t.id));
+    // progress logged on day 1 via the timer, finished on day 2
+    insert_log(&conn, "2026-12-14", None, Some(&secs[0].id), Some(&t.id), 240, None, "timer").unwrap();
+    set_today_override(Some(d("2026-12-15")));
+    let res = complete_task_ex(&conn, &t.id, true, None, Some(420), None).unwrap();
+    assert_eq!(res.task.done_date.as_deref(), Some("2026-12-15"));
+    assert_eq!(sum_for_task(&conn, &t.id).unwrap(), 420, "timer + top-up, no double count");
+    // no longer shown on day 3
+    assert!(!list_tasks_active_on(&conn, "2026-12-16").unwrap().iter().any(|x| x.id == t.id));
+    // unchecking removes only the top-up
+    complete_task_ex(&conn, &t.id, false, None, None, None).unwrap();
+    assert_eq!(sum_for_task(&conn, &t.id).unwrap(), 240);
+}
+
+#[test]
+fn completed_work_becomes_review_and_returns_next_day() {
+    let conn = conn_at("2026-12-14");
+    import_study_plan(&conn).unwrap();
+    plan_day(&conn, "2026-12-14", &PlanOptions::default()).unwrap();
+    let bbc = list_tasks_active_on(&conn, "2026-12-14")
+        .unwrap()
+        .into_iter()
+        .find(|t| t.title.contains("BBC"))
+        .unwrap();
+    let res = complete_task_ex(&conn, &bbc.id, true, Some("学到 a far cry from".into()), Some(45), None).unwrap();
+    let card = res.review_item.expect("BBC has review policy");
+    assert_eq!(card.next_due_date.as_deref(), Some("2026-12-15"));
+    assert_eq!(card.suggested_minutes, 5);
+
+    set_today_override(Some(d("2026-12-15")));
+    let ran = ensure_day_initialized(&conn, "2026-12-15", false).unwrap();
+    assert!(ran.is_some());
+    let tasks = list_tasks_active_on(&conn, "2026-12-15").unwrap();
+    let rt = tasks.iter().find(|t| t.tier == "review").expect("review inserted");
+    assert_eq!(rt.review_item_id.as_deref(), Some(card.id.as_str()));
+    // yesterday's untouched routine instances expired quietly
+    let left: i64 = conn
+        .query_row("SELECT COUNT(1) FROM tasks WHERE plan_date = '2026-12-14' AND status = 'pending' AND source = 'auto' AND due_date IS NULL", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(left, 0);
+    // checking the review task advances the card
+    complete_task_ex(&conn, &rt.id, true, None, None, None).unwrap();
+    let after = crate::domain::reviews::get_item(&conn, &card.id).unwrap().unwrap();
+    assert_eq!(after.stage, 1);
+    assert_eq!(after.next_due_date.as_deref(), Some("2026-12-18"));
+    // "again" resets
+    let again = rate_item(&conn, &card.id, "again", "2026-12-18").unwrap();
+    assert_eq!(again.stage, 0);
+    assert_eq!(again.lapses, 1);
+    assert!(list_due(&conn, "2026-12-19").unwrap().iter().any(|i| i.id == card.id));
+}
+
+#[test]
+fn counter_curriculum_advances_and_rolls_back() {
+    let conn = conn_at("2026-12-14");
+    import_study_plan(&conn).unwrap();
+    plan_day(&conn, "2026-12-14", &PlanOptions::default()).unwrap();
+    let shin = list_tasks_active_on(&conn, "2026-12-14")
+        .unwrap()
+        .into_iter()
+        .find(|t| t.title.contains("新标日"))
+        .expect("新标日 session on Monday");
+    assert!(shin.title.contains("第1课 · 视频1/4"), "{}", shin.title);
+    complete_task_ex(&conn, &shin.id, true, None, None, None).unwrap();
+    let g = get_goal_by_id(&conn, shin.goal_id.as_deref().unwrap()).unwrap().unwrap();
+    let c = g.spec.curriculum.unwrap();
+    assert_eq!((c.counter_next, c.counter_part_next), (1, 2));
+    complete_task_ex(&conn, &shin.id, false, None, None, None).unwrap();
+    let g = get_goal_by_id(&conn, shin.goal_id.as_deref().unwrap()).unwrap().unwrap();
+    let c = g.spec.curriculum.unwrap();
+    assert_eq!((c.counter_next, c.counter_part_next), (1, 1));
+}
+
+#[test]
+fn low_energy_uses_lite_versions() {
+    let conn = conn_at("2026-12-14");
+    import_study_plan(&conn).unwrap();
+    let draft = build_draft(&conn, "2026-12-14", &PlanOptions { energy: Some("low".into()), capacity_override: None }).unwrap();
+    assert!(draft.items.iter().any(|i| i.title.contains("日语保底")));
+    assert!(draft.items.iter().any(|i| i.title.contains("BBC 轻量版")));
+}
+
+#[test]
+fn migrates_a_v2_database_in_place() {
+    set_today_override(Some(d("2026-12-14")));
+    let conn = Connection::open_in_memory().unwrap();
+    // minimal v2 tasks/goals/day_plans tables
+    conn.execute_batch(
+        "CREATE TABLE tasks (id TEXT PRIMARY KEY, plan_date TEXT NOT NULL, goal_id TEXT, section_id TEXT NOT NULL,
+            tier TEXT NOT NULL DEFAULT 'bonus', title TEXT NOT NULL, est_minutes INTEGER NOT NULL DEFAULT 30,
+            points REAL NOT NULL DEFAULT 15.0, steps_json TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'pending',
+            completed_at TEXT, note TEXT, reschedule_reason TEXT, sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT);
+         CREATE TABLE goals (id TEXT PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'goal', section_id TEXT NOT NULL,
+            deadline_date TEXT, default_est_minutes INTEGER NOT NULL DEFAULT 30, default_points REAL NOT NULL DEFAULT 15.0,
+            playbook_steps_json TEXT NOT NULL DEFAULT '[]', notes TEXT NOT NULL DEFAULT '', is_archived INTEGER NOT NULL DEFAULT 0,
+            sort_order INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT);
+         INSERT INTO tasks(id, plan_date, section_id, tier, title, est_minutes, status, created_at, updated_at)
+            VALUES('t1', '2026-12-10', 's1', 'bonus', '旧任务', 45, 'done', '2026-12-10T10:00:00Z', '2026-12-10T10:00:00Z');",
+    )
+    .unwrap();
+    init_schema(&conn).unwrap();
+    let t = crate::domain::planning::get_task_by_id(&conn, "t1").unwrap().unwrap();
+    assert_eq!(t.done_date.as_deref(), Some("2026-12-10"));
+    assert_eq!(t.actual_minutes, Some(45));
+    assert_eq!(t.slot, "focus");
+    assert_eq!(sum_for_task(&conn, "t1").unwrap(), 45);
+    // running init again is a no-op
+    init_schema(&conn).unwrap();
+    assert_eq!(sum_for_task(&conn, "t1").unwrap(), 45);
+}

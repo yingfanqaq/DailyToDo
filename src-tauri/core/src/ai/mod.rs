@@ -1,54 +1,16 @@
-use std::time::Duration;
-
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
+
+use crate::agent::llm::{ChatMessage, ChatRequest};
+use crate::agent::router::{normalize_config, resolve_profile, DefaultProviderFactory, ProviderFactory, Purpose};
 
 use crate::models::{
     AiConfig, AiHabitBatchResponse, AiHabitMatch, AiPlanProposal, AiPlanProposalTask,
     AiPlanResponse, CmdResult, Goal, HabitGroup, LoadCalibration, PlaybookStep, Section, TaskItem,
 };
 
-#[derive(Debug, Deserialize)]
-struct ChatCompletionResponse {
-    choices: Vec<ChatChoice>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ChatChoice {
-    message: ChatMessage,
-}
-
-#[derive(Debug, Deserialize)]
-struct ChatMessage {
-    content: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct ChatRequest<'a> {
-    model: &'a str,
-    messages: Vec<serde_json::Value>,
-    temperature: f32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    response_format: Option<serde_json::Value>,
-}
-
-fn build_endpoint(base_url: &str) -> String {
-    let trimmed = base_url.trim().trim_end_matches('/');
-    let base = if trimmed.is_empty() {
-        "https://api.deepseek.com"
-    } else {
-        trimmed
-    };
-    if base.ends_with("/chat/completions") {
-        base.to_string()
-    } else if base.ends_with("/v1") {
-        format!("{base}/chat/completions")
-    } else {
-        format!("{base}/v1/chat/completions")
-    }
-}
-
+/// One-shot completion routed through the model profiles (no tools).
 async fn call_deepseek(
     config: &AiConfig,
     system_prompt: &str,
@@ -56,70 +18,40 @@ async fn call_deepseek(
     json_mode: bool,
     temperature: f32,
 ) -> CmdResult<String> {
-    let key = config.api_key.trim();
-    if key.is_empty() {
-        return Err("尚未配置 DeepSeek API Key，请前往「设置」页填写。".to_string());
-    }
-    let model = if config.model.trim().is_empty() {
-        "deepseek-chat"
-    } else {
-        config.model.trim()
-    };
-    let url = build_endpoint(&config.base_url);
+    call_for(config, Purpose::Quick, system_prompt, user_prompt, json_mode, temperature).await
+}
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(60))
-        .build()
-        .map_err(|e| format!("初始化 HTTP 客户端失败: {e}"))?;
-
-    let is_reasoner = model.contains("reasoner");
-    let body = ChatRequest {
-        model,
-        messages: vec![
-            json!({ "role": "system", "content": system_prompt }),
-            json!({ "role": "user", "content": user_prompt }),
-        ],
-        temperature: if is_reasoner { 1.0 } else { temperature },
-        response_format: if json_mode && !is_reasoner {
-            Some(json!({ "type": "json_object" }))
-        } else {
-            None
-        },
-    };
-
-    let resp = client
-        .post(&url)
-        .bearer_auth(key)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("请求 DeepSeek 接口失败: {e}"))?;
-
-    let status = resp.status();
-    let text = resp
-        .text()
-        .await
-        .map_err(|e| format!("读取 DeepSeek 响应失败: {e}"))?;
-
-    if !status.is_success() {
-        return Err(format!("DeepSeek 返回错误 ({status}): {}", text.chars().take(240).collect::<String>()));
-    }
-
-    let parsed: ChatCompletionResponse =
-        serde_json::from_str(&text).map_err(|e| format!("解析响应 JSON 失败: {e}"))?;
-    let content = parsed
-        .choices
-        .into_iter()
-        .next()
-        .and_then(|c| c.message.content)
-        .unwrap_or_default();
+pub async fn call_for(
+    config: &AiConfig,
+    purpose: Purpose,
+    system_prompt: &str,
+    user_prompt: &str,
+    json_mode: bool,
+    temperature: f32,
+) -> CmdResult<String> {
+    let rp = resolve_profile(&normalize_config(config.clone()), purpose);
+    let provider = DefaultProviderFactory.make(&rp)?;
+    let thinking = rp.profile.thinking && !json_mode;
+    let resp = provider
+        .chat(ChatRequest {
+            model: rp.profile.model.clone(),
+            messages: vec![ChatMessage::system(system_prompt), ChatMessage::user(user_prompt)],
+            tools: vec![],
+            thinking,
+            effort: rp.profile.effort.clone(),
+            temperature: Some(temperature),
+            json_mode,
+            max_tokens: None,
+        })
+        .await?;
+    let content = resp.message.content;
     if content.trim().is_empty() {
-        return Err("DeepSeek 返回了空内容".to_string());
+        return Err("模型返回了空内容".to_string());
     }
     Ok(content)
 }
 
-fn extract_json_block(raw: &str) -> &str {
+pub fn extract_json_block(raw: &str) -> &str {
     let trimmed = raw.trim();
     if let Some(rest) = trimmed.strip_prefix("```json") {
         if let Some(end) = rest.rfind("```") {
@@ -332,7 +264,7 @@ JSON Schema:
                 .map(|t| {
                     let est = t.est_minutes.unwrap_or(30).clamp(5, 360);
                     let pts = t.points.unwrap_or(15.0).clamp(0.0, 200.0);
-                    let tier = if t.tier == "core" { "core" } else { "bonus" }.to_string();
+                    let tier = crate::domain::planning::normalize_tier(&t.tier).to_string();
                     let steps = t
                         .steps
                         .into_iter()
@@ -531,8 +463,9 @@ pub async fn generate_period_review(
         "userStageProfile": user_profile,
         "metrics": serde_json::from_str::<serde_json::Value>(metrics_json).unwrap_or(json!({}))
     });
-    call_deepseek(
+    call_for(
         config,
+        Purpose::Review,
         system_prompt,
         &serde_json::to_string_pretty(&payload).unwrap_or_default(),
         false,

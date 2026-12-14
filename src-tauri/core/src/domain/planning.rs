@@ -2,18 +2,42 @@ use chrono::{Datelike, Duration};
 use rusqlite::{params, Connection, OptionalExtension};
 use uuid::Uuid;
 
-use crate::db::{get_app_settings, now_utc, parse_date, round_points, today_date_by_settings};
+use crate::db::{get_app_settings, now_utc, parse_date, round_points, today_date_by_settings, ymd};
 use crate::domain::insights::compute_load_calibration;
+use crate::domain::{briefs, budget, reviews, routines, surprise, timelog};
 use crate::domain::ledger::{
     current_balance, evaluate_mit_settlement, record_coin_delta, soft_delete_ledger_by_source,
 };
 use crate::models::{
-    CmdResult, CompleteTaskResult, DayPlan, DayPlanBundle, Goal, GoalInput, PlaybookStep, Section,
-    SectionInput, TaskInput, TaskItem,
+    CmdResult, CompleteTaskResult, DayPlan, DayPlanBundle, Goal, GoalInput, PlaybookStep,
+    RoutineSpec, Section, SectionInput, TaskInput, TaskItem,
 };
 
+/// Column list shared by every task SELECT (keep in sync with `row_to_task`).
+pub const TASK_COLUMNS: &str = "id, plan_date, goal_id, section_id, tier, title, est_minutes, points, steps_json, status, completed_at, note, reschedule_reason, sort_order, created_at, updated_at, due_date, actual_minutes, source, auto_key, review_item_id, slot, user_touched, done_date, meta_json";
+
+pub const GOAL_COLUMNS: &str = "id, title, kind, section_id, deadline_date, default_est_minutes, default_points, playbook_steps_json, notes, is_archived, sort_order, created_at, updated_at, spec_json";
+
+pub const VALID_TIERS: [&str; 4] = ["core", "routine", "bonus", "review"];
+
+pub fn normalize_tier(raw: &str) -> &'static str {
+    match raw.trim() {
+        "core" => "core",
+        "bonus" => "bonus",
+        "review" => "review",
+        _ => "routine",
+    }
+}
+
+pub fn normalize_slot(raw: Option<&str>) -> &'static str {
+    match raw.map(str::trim) {
+        Some("fragment") => "fragment",
+        _ => "focus",
+    }
+}
+
 const PALETTE: [&str; 6] = [
-    "#C46849", "#4E7A5B", "#5B7B8C", "#8B6F4E", "#C78A28", "#7B5E7B",
+    "#F0607F", "#3E9E6A", "#7A66E8", "#1F93CC", "#E0A100", "#B86BD6",
 ];
 
 pub fn list_sections(conn: &Connection, include_archived: bool) -> CmdResult<Vec<Section>> {
@@ -193,37 +217,61 @@ pub fn reorder_sections(conn: &Connection, ordered_ids: &[String]) -> CmdResult<
 
 pub fn list_goals(conn: &Connection, include_archived: bool) -> CmdResult<Vec<Goal>> {
     let sql = if include_archived {
-        "SELECT id, title, kind, section_id, deadline_date, default_est_minutes, default_points, playbook_steps_json, notes, is_archived, sort_order, created_at, updated_at
-         FROM goals WHERE deleted_at IS NULL ORDER BY is_archived ASC, sort_order ASC, created_at ASC"
+        format!("SELECT {GOAL_COLUMNS} FROM goals WHERE deleted_at IS NULL ORDER BY is_archived ASC, sort_order ASC, created_at ASC")
     } else {
-        "SELECT id, title, kind, section_id, deadline_date, default_est_minutes, default_points, playbook_steps_json, notes, is_archived, sort_order, created_at, updated_at
-         FROM goals WHERE deleted_at IS NULL AND is_archived = 0 ORDER BY sort_order ASC, created_at ASC"
+        format!("SELECT {GOAL_COLUMNS} FROM goals WHERE deleted_at IS NULL AND is_archived = 0 ORDER BY sort_order ASC, created_at ASC")
     };
-    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map([], |row| {
-            let steps_raw: String = row.get(7)?;
-            let steps = serde_json::from_str::<Vec<PlaybookStep>>(&steps_raw).unwrap_or_default();
-            Ok(Goal {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                kind: row.get(2)?,
-                section_id: row.get(3)?,
-                deadline_date: row.get(4)?,
-                default_est_minutes: row.get(5)?,
-                default_points: row.get(6)?,
-                playbook_steps: steps,
-                notes: row.get(8)?,
-                is_archived: row.get::<_, i64>(9)? != 0,
-                sort_order: row.get(10)?,
-                created_at: row.get(11)?,
-                updated_at: row.get(12)?,
-            })
-        })
+        .query_map([], row_to_goal)
         .map_err(|e| e.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
     Ok(rows)
+}
+
+pub fn row_to_goal(row: &rusqlite::Row<'_>) -> rusqlite::Result<Goal> {
+    let steps_raw: String = row.get(7)?;
+    let steps = serde_json::from_str::<Vec<PlaybookStep>>(&steps_raw).unwrap_or_default();
+    let spec_raw: String = row.get(13)?;
+    let spec = serde_json::from_str::<RoutineSpec>(&spec_raw).unwrap_or_default();
+    Ok(Goal {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        kind: row.get(2)?,
+        section_id: row.get(3)?,
+        deadline_date: row.get(4)?,
+        default_est_minutes: row.get(5)?,
+        default_points: row.get(6)?,
+        playbook_steps: steps,
+        notes: row.get(8)?,
+        is_archived: row.get::<_, i64>(9)? != 0,
+        sort_order: row.get(10)?,
+        created_at: row.get(11)?,
+        updated_at: row.get(12)?,
+        spec,
+    })
+}
+
+pub fn get_goal_by_id(conn: &Connection, id: &str) -> CmdResult<Option<Goal>> {
+    conn.query_row(
+        &format!("SELECT {GOAL_COLUMNS} FROM goals WHERE id = ?1 AND deleted_at IS NULL"),
+        params![id],
+        row_to_goal,
+    )
+    .optional()
+    .map_err(|e| e.to_string())
+}
+
+/// Persists only the spec of a routine (used for curriculum progress, pauses...).
+pub fn save_goal_spec(conn: &Connection, goal_id: &str, spec: &RoutineSpec) -> CmdResult<()> {
+    let raw = serde_json::to_string(spec).map_err(|e| e.to_string())?;
+    conn.execute(
+        "UPDATE goals SET spec_json = ?2, updated_at = ?3 WHERE id = ?1",
+        params![goal_id, raw, now_utc()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 pub fn upsert_goal(conn: &Connection, input: GoalInput) -> CmdResult<Goal> {
@@ -263,10 +311,14 @@ pub fn upsert_goal(conn: &Connection, input: GoalInput) -> CmdResult<Goal> {
         })
         .collect();
     let steps_json = serde_json::to_string(&steps).map_err(|e| e.to_string())?;
-    let est = input.default_est_minutes.clamp(5, 600);
+    let est = input.default_est_minutes.clamp(1, 720);
     let pts = round_points(input.default_points.max(0.0));
     let archived = input.is_archived.unwrap_or(false);
     let ts = now_utc();
+    let spec_json_new = match &input.spec {
+        Some(spec) => Some(serde_json::to_string(&routines::sanitize_spec(spec.clone())).map_err(|e| e.to_string())?),
+        None => None,
+    };
 
     if let Some(id) = input.id.filter(|s| !s.trim().is_empty()) {
         let sort_order = input.sort_order.unwrap_or_else(|| {
@@ -281,7 +333,8 @@ pub fn upsert_goal(conn: &Connection, input: GoalInput) -> CmdResult<Goal> {
             "UPDATE goals
              SET title = ?2, kind = ?3, section_id = ?4, deadline_date = ?5,
                  default_est_minutes = ?6, default_points = ?7, playbook_steps_json = ?8,
-                 notes = ?9, is_archived = ?10, sort_order = ?11, updated_at = ?12
+                 notes = ?9, is_archived = ?10, sort_order = ?11, updated_at = ?12,
+                 spec_json = COALESCE(?13, spec_json)
              WHERE id = ?1 AND deleted_at IS NULL",
             params![
                 id,
@@ -295,14 +348,12 @@ pub fn upsert_goal(conn: &Connection, input: GoalInput) -> CmdResult<Goal> {
                 input.notes.trim(),
                 i64::from(archived),
                 sort_order,
-                ts
+                ts,
+                spec_json_new
             ],
         )
         .map_err(|e| e.to_string())?;
-        return list_goals(conn, true)?
-            .into_iter()
-            .find(|g| g.id == id)
-            .ok_or_else(|| "目标不存在".to_string());
+        return get_goal_by_id(conn, &id)?.ok_or_else(|| "目标不存在".to_string());
     }
 
     let next_order: i64 = input.sort_order.unwrap_or_else(|| {
@@ -315,8 +366,8 @@ pub fn upsert_goal(conn: &Connection, input: GoalInput) -> CmdResult<Goal> {
     });
     let id = Uuid::new_v4().to_string();
     conn.execute(
-        "INSERT INTO goals(id, title, kind, section_id, deadline_date, default_est_minutes, default_points, playbook_steps_json, notes, is_archived, sort_order, created_at, updated_at)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        "INSERT INTO goals(id, title, kind, section_id, deadline_date, default_est_minutes, default_points, playbook_steps_json, notes, is_archived, sort_order, created_at, updated_at, spec_json)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             id,
             title,
@@ -330,14 +381,12 @@ pub fn upsert_goal(conn: &Connection, input: GoalInput) -> CmdResult<Goal> {
             i64::from(archived),
             next_order,
             ts,
-            ts
+            ts,
+            spec_json_new.unwrap_or_else(|| "{}".to_string())
         ],
     )
     .map_err(|e| e.to_string())?;
-    list_goals(conn, true)?
-        .into_iter()
-        .find(|g| g.id == id)
-        .ok_or_else(|| "创建目标失败".to_string())
+    get_goal_by_id(conn, &id)?.ok_or_else(|| "创建目标失败".to_string())
 }
 
 pub fn delete_goal(conn: &Connection, id: &str) -> CmdResult<()> {
@@ -371,10 +420,7 @@ pub fn sync_task_steps_to_goal(conn: &Connection, task_id: &str) -> CmdResult<Go
         params![goal_id, json, now_utc()],
     )
     .map_err(|e| e.to_string())?;
-    list_goals(conn, true)?
-        .into_iter()
-        .find(|g| g.id == goal_id)
-        .ok_or_else(|| "目标不存在".to_string())
+    get_goal_by_id(conn, &goal_id)?.ok_or_else(|| "目标不存在".to_string())
 }
 
 pub fn ensure_day_plan(conn: &Connection, plan_date: &str) -> CmdResult<DayPlan> {
@@ -418,9 +464,12 @@ pub fn get_day_plan_optional(conn: &Connection, plan_date: &str) -> CmdResult<Op
     .map_err(|e| e.to_string())
 }
 
-fn row_to_task(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskItem> {
+pub fn row_to_task(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskItem> {
     let steps_raw: String = row.get(8)?;
     let steps = serde_json::from_str::<Vec<PlaybookStep>>(&steps_raw).unwrap_or_default();
+    let meta_raw: String = row.get(24)?;
+    let meta = serde_json::from_str::<serde_json::Value>(&meta_raw)
+        .unwrap_or_else(|_| serde_json::json!({}));
     Ok(TaskItem {
         id: row.get(0)?,
         plan_date: row.get(1)?,
@@ -438,13 +487,21 @@ fn row_to_task(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskItem> {
         sort_order: row.get(13)?,
         created_at: row.get(14)?,
         updated_at: row.get(15)?,
+        due_date: row.get(16)?,
+        actual_minutes: row.get(17)?,
+        source: row.get(18)?,
+        auto_key: row.get(19)?,
+        review_item_id: row.get(20)?,
+        slot: row.get(21)?,
+        user_touched: row.get::<_, i64>(22)? != 0,
+        done_date: row.get(23)?,
+        meta,
     })
 }
 
 pub fn get_task_by_id(conn: &Connection, id: &str) -> CmdResult<Option<TaskItem>> {
     conn.query_row(
-        "SELECT id, plan_date, goal_id, section_id, tier, title, est_minutes, points, steps_json, status, completed_at, note, reschedule_reason, sort_order, created_at, updated_at
-         FROM tasks WHERE id = ?1 AND deleted_at IS NULL",
+        &format!("SELECT {TASK_COLUMNS} FROM tasks WHERE id = ?1 AND deleted_at IS NULL"),
         params![id],
         row_to_task,
     )
@@ -452,21 +509,48 @@ pub fn get_task_by_id(conn: &Connection, id: &str) -> CmdResult<Option<TaskItem>
     .map_err(|e| e.to_string())
 }
 
-pub fn list_tasks_for_date(conn: &Connection, plan_date: &str) -> CmdResult<Vec<TaskItem>> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, plan_date, goal_id, section_id, tier, title, est_minutes, points, steps_json, status, completed_at, note, reschedule_reason, sort_order, created_at, updated_at
-             FROM tasks
-             WHERE plan_date = ?1 AND deleted_at IS NULL
-             ORDER BY sort_order ASC, created_at ASC",
-        )
-        .map_err(|e| e.to_string())?;
+pub fn query_tasks(conn: &Connection, where_sql: &str, args: &[&dyn rusqlite::ToSql]) -> CmdResult<Vec<TaskItem>> {
+    let sql = format!("SELECT {TASK_COLUMNS} FROM tasks WHERE deleted_at IS NULL AND ({where_sql}) ORDER BY plan_date ASC, sort_order ASC, created_at ASC");
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(params![plan_date], row_to_task)
+        .query_map(args, row_to_task)
         .map_err(|e| e.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
     Ok(rows)
+}
+
+/// Tasks whose *start* date is `plan_date` (what the Markdown editor owns).
+pub fn list_tasks_for_date(conn: &Connection, plan_date: &str) -> CmdResult<Vec<TaskItem>> {
+    query_tasks(conn, "plan_date = ?1", &[&plan_date])
+}
+
+/// Everything visible on `date`: tasks starting that day plus multi-day windows
+/// covering it (pending ones, or ones finished on/after that day).
+pub fn list_tasks_active_on(conn: &Connection, date: &str) -> CmdResult<Vec<TaskItem>> {
+    let mut rows = query_tasks(
+        conn,
+        "plan_date = ?1
+         OR (due_date IS NOT NULL AND plan_date < ?1 AND due_date >= ?1
+             AND (status = 'pending' OR (status = 'done' AND done_date >= ?1)))",
+        &[&date],
+    )?;
+    // Same-day tasks first in their saved order, multi-day carry-ins after.
+    rows.sort_by(|a, b| {
+        let a_carry = a.plan_date.as_str() != date;
+        let b_carry = b.plan_date.as_str() != date;
+        a_carry.cmp(&b_carry).then(a.sort_order.cmp(&b.sort_order))
+    });
+    Ok(rows)
+}
+
+/// Pending tasks whose window ended on `date` (yesterday's leftovers).
+pub fn list_leftovers_ending_on(conn: &Connection, date: &str) -> CmdResult<Vec<TaskItem>> {
+    query_tasks(
+        conn,
+        "status = 'pending' AND COALESCE(due_date, plan_date) = ?1",
+        &[&date],
+    )
 }
 
 pub fn upsert_task(conn: &Connection, input: TaskInput) -> CmdResult<TaskItem> {
@@ -477,8 +561,26 @@ pub fn upsert_task(conn: &Connection, input: TaskInput) -> CmdResult<TaskItem> {
     }
     ensure_day_plan(conn, &input.plan_date)?;
 
-    let tier = if input.tier == "core" { "core" } else { "bonus" };
-    let est = input.est_minutes.clamp(1, 600);
+    let tier = normalize_tier(&input.tier);
+    let est = input.est_minutes.clamp(1, 24 * 60);
+    let due_date = match input.due_date.as_deref().map(str::trim) {
+        Some(d) if !d.is_empty() => {
+            let dd = parse_date(d)?;
+            let start = parse_date(&input.plan_date)?;
+            if dd < start {
+                return Err("截止日期不能早于开始日期".to_string());
+            }
+            if dd == start { None } else { Some(ymd(dd)) }
+        }
+        _ => None,
+    };
+    let slot = normalize_slot(input.slot.as_deref());
+    let source = match input.source.as_deref() {
+        Some("agent") => "agent",
+        Some("review") => "review",
+        Some("auto") => "auto",
+        _ => "manual",
+    };
     let pts = round_points(input.points.max(0.0));
     let steps: Vec<PlaybookStep> = input
         .steps
@@ -511,11 +613,18 @@ pub fn upsert_task(conn: &Connection, input: TaskInput) -> CmdResult<TaskItem> {
             )
             .unwrap_or(0)
         });
+        let meta_json = match &input.meta {
+            Some(m) => Some(serde_json::to_string(m).map_err(|e| e.to_string())?),
+            None => None,
+        };
+        // Any edit to a scheduler-owned task pins it: the scheduler won't overwrite it.
         conn.execute(
             "UPDATE tasks
              SET plan_date = ?2, goal_id = ?3, section_id = ?4, tier = ?5,
                  title = ?6, est_minutes = ?7, points = ?8, steps_json = ?9,
-                 note = ?10, sort_order = ?11, updated_at = ?12
+                 note = ?10, sort_order = ?11, updated_at = ?12, due_date = ?13, slot = ?14,
+                 meta_json = COALESCE(?15, meta_json),
+                 user_touched = CASE WHEN source = 'auto' THEN 1 ELSE user_touched END
              WHERE id = ?1 AND deleted_at IS NULL",
             params![
                 id,
@@ -529,7 +638,10 @@ pub fn upsert_task(conn: &Connection, input: TaskInput) -> CmdResult<TaskItem> {
                 steps_json,
                 note,
                 sort_order,
-                ts
+                ts,
+                due_date,
+                slot,
+                meta_json
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -545,9 +657,11 @@ pub fn upsert_task(conn: &Connection, input: TaskInput) -> CmdResult<TaskItem> {
         .unwrap_or(0)
     });
     let id = Uuid::new_v4().to_string();
+    let meta_json = serde_json::to_string(&input.meta.clone().unwrap_or_else(|| serde_json::json!({})))
+        .map_err(|e| e.to_string())?;
     conn.execute(
-        "INSERT INTO tasks(id, plan_date, goal_id, section_id, tier, title, est_minutes, points, steps_json, status, completed_at, note, reschedule_reason, sort_order, created_at, updated_at)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', NULL, ?10, NULL, ?11, ?12, ?13)",
+        "INSERT INTO tasks(id, plan_date, goal_id, section_id, tier, title, est_minutes, points, steps_json, status, completed_at, note, reschedule_reason, sort_order, created_at, updated_at, due_date, source, slot, meta_json)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', NULL, ?10, NULL, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
         params![
             id,
             input.plan_date,
@@ -561,7 +675,11 @@ pub fn upsert_task(conn: &Connection, input: TaskInput) -> CmdResult<TaskItem> {
             note,
             next_order,
             ts,
-            ts
+            ts,
+            due_date,
+            source,
+            slot,
+            meta_json
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -582,12 +700,30 @@ pub fn toggle_task_complete(
     done: bool,
     note: Option<String>,
 ) -> CmdResult<CompleteTaskResult> {
+    complete_task_ex(conn, task_id, done, note, None, None)
+}
+
+/// Completes / un-completes a task.
+/// * `actual_minutes`: total minutes really spent (None = keep timer logs, else estimate).
+/// * `make_review`: force (Some(true)) or suppress (Some(false)) a review item; None = routine policy.
+pub fn complete_task_ex(
+    conn: &Connection,
+    task_id: &str,
+    done: bool,
+    note: Option<String>,
+    actual_minutes: Option<i64>,
+    make_review: Option<bool>,
+) -> CmdResult<CompleteTaskResult> {
     let task = get_task_by_id(conn, task_id)?.ok_or_else(|| "任务不存在".to_string())?;
     let ts = now_utc();
+    let today = ymd(today_date_by_settings(conn)?);
 
     let mut awarded = 0.0;
     let mut mit_bonus = 0.0;
     let mut mit_refund = 0.0;
+    let mut review_item = None;
+    let mut sticker = None;
+    let mut all_core_done = false;
 
     if done {
         if task.status != "done" {
@@ -597,11 +733,34 @@ pub fn toggle_task_complete(
                     if t.is_empty() { None } else { Some(t) }
                 })
                 .or(task.note.clone());
+            // A task finished "today" while it was planned for a later day still counts today.
+            let done_date = if task.plan_date.as_str() > today.as_str() { task.plan_date.clone() } else { today.clone() };
+            let done_date = match &task.due_date {
+                Some(due) if done_date.as_str() > due.as_str() && task.plan_date.as_str() <= today.as_str() => today.clone(),
+                _ => done_date,
+            };
             conn.execute(
-                "UPDATE tasks SET status = 'done', completed_at = ?2, note = ?3, updated_at = ?2 WHERE id = ?1",
-                params![task_id, ts, final_note],
+                "UPDATE tasks SET status = 'done', completed_at = ?2, note = ?3, updated_at = ?2, done_date = ?4 WHERE id = ?1",
+                params![task_id, ts, final_note, done_date],
             )
             .map_err(|e| e.to_string())?;
+
+            // Time accounting: top up the logs so the task's total equals the real effort.
+            let logged = timelog::sum_for_task(conn, task_id)?;
+            let target_total = actual_minutes.filter(|m| *m > 0).unwrap_or(if logged > 0 { logged } else { task.est_minutes });
+            if target_total > logged {
+                timelog::insert_log(
+                    conn,
+                    &done_date,
+                    task.goal_id.as_deref(),
+                    Some(&task.section_id),
+                    Some(task_id),
+                    target_total - logged,
+                    None,
+                    "complete",
+                )?;
+            }
+            timelog::refresh_task_actual(conn, task_id)?;
 
             if task.points > 0.0 {
                 let (applied, _) = record_coin_delta(
@@ -616,14 +775,29 @@ pub fn toggle_task_complete(
             let (b, r) = evaluate_mit_settlement(conn, &task.plan_date)?;
             mit_bonus = b;
             mit_refund = r;
+            all_core_done = b > 0.0 || r > 0.0;
+
+            // Curriculum progress + review candidate + review rescheduling
+            let fresh = get_task_by_id(conn, task_id)?.ok_or_else(|| "任务不存在".to_string())?;
+            routines::on_task_completed(conn, &fresh)?;
+            if let Some(rid) = &fresh.review_item_id {
+                reviews::mark_reviewed_from_task(conn, rid, &done_date)?;
+            } else {
+                review_item = reviews::maybe_create_from_task(conn, &fresh, make_review)?;
+            }
+            sticker = surprise::roll_on_completion(conn, &fresh, all_core_done)?;
         }
     } else if task.status == "done" {
         conn.execute(
-            "UPDATE tasks SET status = 'pending', completed_at = NULL, updated_at = ?2 WHERE id = ?1",
+            "UPDATE tasks SET status = 'pending', completed_at = NULL, done_date = NULL, updated_at = ?2 WHERE id = ?1",
             params![task_id, ts],
         )
         .map_err(|e| e.to_string())?;
         let _ = soft_delete_ledger_by_source(conn, "task", task_id)?;
+        timelog::remove_completion_logs(conn, task_id)?;
+        timelog::refresh_task_actual(conn, task_id)?;
+        routines::on_task_uncompleted(conn, &task)?;
+        reviews::remove_unreviewed_for_task(conn, task_id)?;
     }
 
     let updated = get_task_by_id(conn, task_id)?.ok_or_else(|| "任务不存在".to_string())?;
@@ -633,6 +807,9 @@ pub fn toggle_task_complete(
         mit_bonus_awarded: mit_bonus,
         mit_stake_refunded: mit_refund,
         coin_balance: current_balance(conn)?,
+        review_item,
+        sticker,
+        all_core_done,
     })
 }
 
@@ -715,6 +892,7 @@ pub fn defer_or_drop_task(
                         notes: task.note.clone().unwrap_or_default(),
                         is_archived: Some(false),
                         sort_order: None,
+                        spec: None,
                     },
                 )?;
             }
@@ -861,9 +1039,18 @@ pub fn mark_day_disruption(
         let next_date = (parse_date(plan_date)? + Duration::days(1))
             .format("%Y-%m-%d")
             .to_string();
-        let tasks = list_tasks_for_date(conn, plan_date)?;
+        let tasks = list_tasks_active_on(conn, plan_date)?;
         for t in tasks {
-            if t.status == "pending" {
+            if t.status != "pending" {
+                continue;
+            }
+            if t.source == "auto" || t.tier == "review" {
+                // Routine instances & reviews regenerate tomorrow on their own.
+                defer_or_drop_task(conn, &t.id, "drop", None, Some(reason))?;
+            } else if t.due_date.as_deref().map(|d| d > plan_date).unwrap_or(false) {
+                // Multi-day window still open: nothing to move.
+                continue;
+            } else {
                 defer_or_drop_task(conn, &t.id, "move_to_date", Some(&next_date), Some(reason))?;
             }
         }
@@ -885,17 +1072,19 @@ pub fn get_day_plan_bundle(
         }
         _ => today_str.clone(),
     };
+    let plan_date = parse_date(&plan_date_str)?;
 
     let day_plan = ensure_day_plan(conn, &plan_date_str)?;
-    let tasks = list_tasks_for_date(conn, &plan_date_str)?;
+    let tasks = list_tasks_active_on(conn, &plan_date_str)?;
     let sections = list_sections(conn, false)?;
 
-    // Only surface YESTERDAY's pending tasks (never pile up older days!)
+    // Only surface YESTERDAY's leftovers (never pile up older days!). Scheduler-owned
+    // routine instances are excluded: they regenerate every day by design.
     let yesterday_str = (today - Duration::days(1)).format("%Y-%m-%d").to_string();
     let yesterday_pending = if plan_date_str == today_str {
-        list_tasks_for_date(conn, &yesterday_str)?
+        list_leftovers_ending_on(conn, &yesterday_str)?
             .into_iter()
-            .filter(|t| t.status == "pending")
+            .filter(|t| t.source != "auto" && t.tier != "review")
             .collect()
     } else {
         Vec::new()
@@ -905,9 +1094,11 @@ pub fn get_day_plan_bundle(
     let calibration = compute_load_calibration(conn, today)?;
     let weekly_excused_used = count_weekly_excused_disruptions(conn, &plan_date_str)?;
     let coin_balance = current_balance(conn)?;
+    let week_budgets = budget::week_overview(conn, plan_date)?.items;
+    let review_backlog = reviews::backlog_after_plan(conn, &plan_date_str)?;
 
     Ok(DayPlanBundle {
-        plan_date: plan_date_str,
+        plan_date: plan_date_str.clone(),
         today_date: today_str,
         day_plan,
         tasks,
@@ -917,5 +1108,10 @@ pub fn get_day_plan_bundle(
         weekly_excused_used,
         weekly_excused_limit: settings.weekly_excused_limit,
         coin_balance,
+        brief: briefs::get_brief(conn, &plan_date_str)?,
+        week_budgets,
+        capacity_minutes: settings.capacity_for_weekday(plan_date.weekday().number_from_monday()),
+        review_backlog,
+        sticker_count: surprise::count(conn)?,
     })
 }

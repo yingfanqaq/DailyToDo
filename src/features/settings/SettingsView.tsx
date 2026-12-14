@@ -70,7 +70,7 @@ export function SettingsView() {
     try {
       await dataClient.saveAiConfig(aiDraft);
       await refreshSettingsAll();
-      pushToast({ tone: "success", message: "DeepSeek 配置已保存到本机（导出备份时会自动脱敏）" });
+      pushToast({ tone: "success", message: "AI 配置已保存到本机" });
     } catch (err) {
       pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
     }
@@ -136,10 +136,10 @@ export function SettingsView() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `dailytodo-v2-backup-${todayYmd()}.json`;
+      a.download = `dailytodo-backup-${todayYmd()}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      pushToast({ tone: "success", message: "已导出 v2 备份（API Key 已自动剔除）" });
+      pushToast({ tone: "success", message: "备份已导出（不含 API Key）" });
     } catch (err) {
       pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
     }
@@ -160,73 +160,114 @@ export function SettingsView() {
   return (
     <div className="mx-auto max-w-4xl space-y-5 pb-12">
       <div>
-        <p className="text-xs font-medium tracking-wide text-ink-muted uppercase">SETTINGS</p>
-        <h2 className="mt-0.5 font-serif text-2xl font-bold text-ink">偏好设置 & AI 配置</h2>
+        <h1 className="font-serif text-2xl font-bold text-ink">设置</h1>
       </div>
 
-      {/* DeepSeek AI Config */}
-      <PaperCard className="space-y-3 border-terracotta/30">
-        <div className="flex items-center justify-between">
+      {/* AI models */}
+      <PaperCard className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <KeyRound className="h-4 w-4 text-terracotta" />
-            <h3 className="font-serif text-base font-semibold text-ink">DeepSeek AI 配置</h3>
+            <KeyRound className="h-4 w-4 text-sage" />
+            <h3 className="font-serif text-base font-semibold text-ink">AI 模型</h3>
           </div>
-          <StampBadge tone="muted">仅存本机 · 备份自动脱敏</StampBadge>
+          <span className="text-xs text-ink-muted">Key 只存在本机，导出备份时会自动去掉</span>
         </div>
-
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="space-y-1 text-xs text-ink-muted">
-            API Base URL
+            接口地址（OpenAI 兼容）
             <input
               value={aiDraft.baseUrl}
               onChange={(e) => setAiDraft((p) => ({ ...p, baseUrl: e.target.value }))}
               placeholder="https://api.deepseek.com"
-              className="w-full rounded-lg border border-hairline bg-canvas/70 px-3 py-2 text-xs text-ink font-mono"
+              className="w-full rounded-row border border-hairline bg-canvas px-3 py-2 font-mono text-xs text-ink"
             />
           </label>
           <label className="space-y-1 text-xs text-ink-muted">
-            模型名称
-            <select
-              value={aiDraft.model}
-              onChange={(e) => setAiDraft((p) => ({ ...p, model: e.target.value }))}
-              className="w-full rounded-lg border border-hairline bg-canvas/70 px-3 py-2 text-xs text-ink font-mono"
-            >
-              <option value="deepseek-chat">deepseek-chat（推荐，响应快）</option>
-              <option value="deepseek-reasoner">deepseek-reasoner（深度推理）</option>
-            </select>
-          </label>
-          <label className="space-y-1 text-xs text-ink-muted sm:col-span-2">
             API Key
             <input
               type="password"
               value={aiDraft.apiKey}
               onChange={(e) => setAiDraft((p) => ({ ...p, apiKey: e.target.value }))}
               placeholder="sk-..."
-              className="w-full rounded-lg border border-hairline bg-canvas/70 px-3 py-2 text-xs text-ink font-mono"
+              className="w-full rounded-row border border-hairline bg-canvas px-3 py-2 font-mono text-xs text-ink"
             />
           </label>
         </div>
-
+        <div className="space-y-2">
+          <p className="text-xs text-ink-muted">
+            日常对话、打卡、晨间简报用快速模型；每周规划和周期复盘用深度模型（开思考模式）。模型名可以直接改，以后换别家的模型也只要改这里。
+          </p>
+          {(aiDraft.profiles ?? []).map((p, i) => (
+            <div key={p.id} className="grid items-end gap-2 rounded-row border border-hairline p-3 sm:grid-cols-[1fr_1fr_auto_auto]">
+              <label className="space-y-1 text-xs text-ink-muted">
+                {p.id === "flash" ? "快速模型" : p.id === "pro" ? "深度模型" : p.label}
+                <input
+                  value={p.model}
+                  onChange={(e) =>
+                    setAiDraft((d) => ({ ...d, profiles: d.profiles.map((x, j) => (j === i ? { ...x, model: e.target.value } : x)) }))
+                  }
+                  className="w-full rounded-row border border-hairline bg-canvas px-3 py-1.5 font-mono text-xs text-ink"
+                />
+              </label>
+              <label className="space-y-1 text-xs text-ink-muted">
+                单独的接口地址（可空）
+                <input
+                  value={p.baseUrl}
+                  placeholder="沿用上面的地址"
+                  onChange={(e) =>
+                    setAiDraft((d) => ({ ...d, profiles: d.profiles.map((x, j) => (j === i ? { ...x, baseUrl: e.target.value } : x)) }))
+                  }
+                  className="w-full rounded-row border border-hairline bg-canvas px-3 py-1.5 font-mono text-xs text-ink"
+                />
+              </label>
+              <label className="flex items-center gap-1.5 pb-1.5 text-xs text-ink">
+                <input
+                  type="checkbox"
+                  checked={p.thinking}
+                  onChange={(e) =>
+                    setAiDraft((d) => ({ ...d, profiles: d.profiles.map((x, j) => (j === i ? { ...x, thinking: e.target.checked } : x)) }))
+                  }
+                />
+                思考模式
+              </label>
+              <select
+                value={p.effort}
+                disabled={!p.thinking}
+                onChange={(e) =>
+                  setAiDraft((d) => ({ ...d, profiles: d.profiles.map((x, j) => (j === i ? { ...x, effort: e.target.value } : x)) }))
+                }
+                className="rounded-row border border-hairline bg-canvas px-2 py-1.5 text-xs text-ink disabled:opacity-40"
+                aria-label="思考强度"
+              >
+                <option value="low">low</option>
+                <option value="high">high</option>
+                <option value="max">max</option>
+              </select>
+            </div>
+          ))}
+        </div>
         <div className="flex flex-wrap justify-end gap-2">
           <button
             type="button"
             disabled={testingAi}
             onClick={() => void handleTestAi()}
-            className="inline-flex items-center gap-1 rounded-xl border border-hairline bg-surface px-3.5 py-1.5 text-xs font-medium text-ink hover:bg-subtle disabled:opacity-50"
+            className="inline-flex items-center gap-1 rounded-full border border-hairline bg-surface px-3.5 py-1.5 text-xs font-medium text-ink hover:bg-subtle disabled:opacity-50"
           >
             <CheckCircle2 className="h-3.5 w-3.5 text-sage" />
-            {testingAi ? "测试中..." : "测试连接"}
+            {testingAi ? "测试中…" : "测试连接"}
           </button>
           <button
             type="button"
             onClick={() => void handleSaveAi()}
-            className="inline-flex items-center gap-1 rounded-xl bg-terracotta px-4 py-1.5 text-xs font-medium text-white hover:opacity-90"
+            className="inline-flex items-center gap-1 rounded-full bg-sage px-4 py-1.5 text-xs font-semibold text-white"
           >
             <Save className="h-3.5 w-3.5" />
-            保存 AI 配置
+            保存
           </button>
         </div>
       </PaperCard>
+
+      <PlannerSettingsCard />
 
       {/* Current Stage Profile Card */}
       <PaperCard className="space-y-3">
@@ -471,5 +512,125 @@ export function SettingsView() {
         </div>
       </PaperCard>
     </div>
+  );
+}
+
+
+const WEEKDAY_NAMES = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+
+function PlannerSettingsCard() {
+  const { settings, setSettings, pushToast, refreshBlueprint, initDay, todayDate } = useAppStore();
+  const [draft, setDraft] = useState(settings);
+  useEffect(() => setDraft(settings), [settings]);
+
+  const save = async () => {
+    try {
+      const saved = await dataClient.saveSettings(draft);
+      setSettings({ ...draft, ...saved });
+      pushToast({ tone: "success", message: "排程设置已保存，下次排程生效" });
+    } catch (err) {
+      pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
+    }
+  };
+
+  const importPlan = async () => {
+    try {
+      const r = await dataClient.importStudyPlan();
+      await refreshBlueprint();
+      await initDay(todayDate, true);
+      pushToast({ tone: "success", message: `载入完成：新建 ${r.createdRoutines} 个、更新 ${r.updatedRoutines} 个常规计划，写入 ${r.memoriesAdded} 条记忆` });
+    } catch (err) {
+      pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
+    }
+  };
+
+  const cap = draft.capacityMinutes?.length === 7 ? draft.capacityMinutes : [660, 660, 660, 660, 660, 600, 540];
+  return (
+    <PaperCard className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="font-serif text-base font-semibold text-ink">排程与团子</h3>
+          <p className="text-xs text-ink-muted">每天能用来专注的时间决定了排多少；碎片时间（通勤、手机）不占这个容量。</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void importPlan()}
+          className="rounded-full bg-terracotta px-3.5 py-1.5 text-xs font-semibold text-white"
+        >
+          一键载入我的备考计划
+        </button>
+      </div>
+      <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
+        {WEEKDAY_NAMES.map((w, i) => (
+          <label key={w} className="space-y-1 text-center text-xs text-ink-muted">
+            {w}
+            <input
+              inputMode="numeric"
+              value={Math.round(cap[i] / 6) / 10}
+              onChange={(e) => {
+                const h = Number(e.target.value);
+                const next = [...cap];
+                next[i] = Number.isFinite(h) ? Math.round(h * 60) : cap[i];
+                setDraft((d) => ({ ...d, capacityMinutes: next }));
+              }}
+              className="w-full rounded-row border border-hairline bg-canvas px-2 py-1.5 text-center font-round text-sm text-ink num"
+              aria-label={`${w}专注小时`}
+            />
+          </label>
+        ))}
+      </div>
+      <p className="-mt-2 text-[11px] text-ink-muted">单位：小时</p>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <label className="space-y-1 text-xs text-ink-muted">
+          每天复习预算（分钟）
+          <input
+            inputMode="numeric"
+            value={draft.reviewBudgetMinutes}
+            onChange={(e) => setDraft((d) => ({ ...d, reviewBudgetMinutes: Number(e.target.value.replace(/[^\d]/g, "")) || 0 }))}
+            className="w-full rounded-row border border-hairline bg-canvas px-3 py-1.5 text-sm text-ink"
+          />
+        </label>
+        <label className="space-y-1 text-xs text-ink-muted">
+          吉祥物的名字
+          <input
+            value={draft.mascotName}
+            onChange={(e) => setDraft((d) => ({ ...d, mascotName: e.target.value }))}
+            className="w-full rounded-row border border-hairline bg-canvas px-3 py-1.5 text-sm text-ink"
+          />
+        </label>
+        <label className="space-y-1 text-xs text-ink-muted">
+          惊喜程度
+          <select
+            value={draft.surpriseLevel}
+            onChange={(e) => setDraft((d) => ({ ...d, surpriseLevel: Number(e.target.value) }))}
+            className="w-full rounded-row border border-hairline bg-canvas px-3 py-1.5 text-sm text-ink"
+          >
+            <option value={0}>关掉（安静模式）</option>
+            <option value={1}>正常</option>
+            <option value={2}>多一点彩纸和贴纸</option>
+          </select>
+        </label>
+      </div>
+      <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm text-ink">
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={draft.autoPlan} onChange={(e) => setDraft((d) => ({ ...d, autoPlan: e.target.checked }))} />
+          每天自动按常规排好
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={draft.autoBrief} onChange={(e) => setDraft((d) => ({ ...d, autoBrief: e.target.checked }))} />
+          早上让 AI 写简报
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={draft.autoReflect} onChange={(e) => setDraft((d) => ({ ...d, autoReflect: e.target.checked }))} />
+          盖体感印章后沉淀记忆
+        </label>
+      </div>
+      <div className="flex justify-end">
+        <button type="button" onClick={() => void save()} className="inline-flex items-center gap-1 rounded-full bg-sage px-4 py-1.5 text-xs font-semibold text-white">
+          <Save className="h-3.5 w-3.5" />
+          保存
+        </button>
+      </div>
+    </PaperCard>
   );
 }

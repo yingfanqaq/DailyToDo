@@ -6,12 +6,10 @@ use rusqlite::{params, Connection};
 use uuid::Uuid;
 
 use crate::db::{now_utc, parse_date, round_points};
-use crate::domain::ledger::{
-    evaluate_mit_settlement, record_coin_delta, soft_delete_ledger_by_source,
-};
+use crate::domain::ledger::evaluate_mit_settlement;
 use crate::domain::planning::{
-    ensure_day_plan, find_or_create_section_by_name, get_day_plan_bundle, list_sections,
-    list_tasks_for_date, reorder_sections,
+    complete_task_ex, ensure_day_plan, find_or_create_section_by_name, get_day_plan_bundle,
+    list_sections, list_tasks_for_date, reorder_sections,
 };
 use crate::models::{CmdResult, MarkdownApplySummary, PlaybookStep, Section, TaskItem};
 
@@ -108,7 +106,12 @@ fn format_section_block(section_name: &str, items: &[&TaskItem]) -> String {
     let mut lines = vec![format!("## {section_name}")];
     for task in items {
         let check = if task.status == "done" { "x" } else { " " };
-        let star = if task.tier == "core" { "★ " } else { "" };
+        let star = match task.tier.as_str() {
+            "core" => "★ ",
+            "bonus" => "✨ ",
+            "review" => "🔁 ",
+            _ => "",
+        };
         let pts_str = format_compact_num(task.points);
         lines.push(format!(
             "- [{check}] {star}{} ({}m, +{pts_str})",
@@ -167,14 +170,25 @@ fn parse_meta_tail(raw_title: &str) -> (String, Option<i64>, Option<f64>) {
     (clean, est_minutes, points)
 }
 
-fn strip_core_marker(raw: &str) -> (String, bool) {
+/// Leading marker → tier. No marker = a normal "routine" line.
+fn strip_tier_marker(raw: &str) -> (String, &'static str) {
     let t = raw.trim();
     for prefix in ["★", "⭐", "!", "！", "[主线]", "【主线】"] {
         if let Some(rest) = t.strip_prefix(prefix) {
-            return (rest.trim().to_string(), true);
+            return (rest.trim().to_string(), "core");
         }
     }
-    (t.to_string(), false)
+    for prefix in ["✨", "[余力]", "【余力】", "(余力)", "（余力）"] {
+        if let Some(rest) = t.strip_prefix(prefix) {
+            return (rest.trim().to_string(), "bonus");
+        }
+    }
+    for prefix in ["🔁", "[复习]", "【复习】"] {
+        if let Some(rest) = t.strip_prefix(prefix) {
+            return (rest.trim().to_string(), "review");
+        }
+    }
+    (t.to_string(), "routine")
 }
 
 /// Forgiving parser turning clean Markdown (`## Section`, `- [ ] ★ Task (30m, +15)`, indented substeps)
@@ -246,7 +260,7 @@ pub fn parse_markdown_plan(md: &str) -> ParsedMarkdownPlan {
                 current_section.clone()
             };
 
-            let (without_star, is_core) = strip_core_marker(body);
+            let (without_star, tier) = strip_tier_marker(body);
             let (clean_title, est_minutes, points) = parse_meta_tail(&without_star);
             if clean_title.is_empty() {
                 continue;
@@ -255,7 +269,7 @@ pub fn parse_markdown_plan(md: &str) -> ParsedMarkdownPlan {
             tasks.push(ParsedTaskLine {
                 section_name: sec,
                 title: clean_title,
-                tier: if is_core { "core" } else { "bonus" }.to_string(),
+                tier: tier.to_string(),
                 done,
                 est_minutes,
                 points,
@@ -431,17 +445,18 @@ pub fn apply_markdown_to_day_plan(
                 || e_task.sort_order != sort_order;
 
             if changed {
-                let completed_at = if new_status == "done" {
-                    e_task.completed_at.clone().or_else(|| Some(ts.clone()))
-                } else {
-                    None
-                };
                 let steps_json = serde_json::to_string(&new_steps).map_err(|e| e.to_string())?;
+                let content_changed = e_task.section_id != sec.id
+                    || e_task.title != p_task.title
+                    || e_task.tier != p_task.tier
+                    || e_task.est_minutes != new_est
+                    || (e_task.points - new_pts).abs() > 1e-6
+                    || e_task.steps != new_steps;
                 conn.execute(
                     "UPDATE tasks
                      SET section_id = ?2, tier = ?3, title = ?4, est_minutes = ?5,
-                         points = ?6, steps_json = ?7, status = ?8, completed_at = ?9,
-                         sort_order = ?10, updated_at = ?11
+                         points = ?6, steps_json = ?7, sort_order = ?8, updated_at = ?9,
+                         user_touched = CASE WHEN ?10 = 1 AND source = 'auto' THEN 1 ELSE user_touched END
                      WHERE id = ?1",
                     params![
                         e_task.id,
@@ -451,25 +466,17 @@ pub fn apply_markdown_to_day_plan(
                         new_est,
                         new_pts,
                         steps_json,
-                        new_status,
-                        completed_at,
                         sort_order,
-                        ts
+                        ts,
+                        i64::from(content_changed)
                     ],
                 )
                 .map_err(|e| e.to_string())?;
 
-                // Sync coin ledger ONLY on status transitions (never double-award!)
-                if e_task.status != "done" && new_status == "done" && new_pts > 0.0 {
-                    let _ = record_coin_delta(
-                        conn,
-                        "task",
-                        &e_task.id,
-                        new_pts,
-                        Some(&format!("完成任务：{}", p_task.title)),
-                    )?;
-                } else if e_task.status == "done" && new_status != "done" {
-                    let _ = soft_delete_ledger_by_source(conn, "task", &e_task.id)?;
+                // Status transitions go through the same path as clicking the checkbox
+                // (coins, time logs, reviews) and never double-award.
+                if e_task.status != new_status {
+                    complete_task_ex(conn, &e_task.id, new_status == "done", None, None, None)?;
                 }
                 updated_count += 1;
             } else {
@@ -479,8 +486,8 @@ pub fn apply_markdown_to_day_plan(
             let new_id = Uuid::new_v4().to_string();
             let est = p_task.est_minutes.unwrap_or(sec.default_est_minutes);
             let pts = p_task.points.unwrap_or(sec.default_points);
-            let status = if p_task.done { "done" } else { "pending" };
-            let completed_at = if p_task.done { Some(ts.clone()) } else { None };
+            let status = "pending";
+            let completed_at: Option<String> = None;
             let steps: Vec<PlaybookStep> = p_task
                 .steps
                 .iter()
@@ -513,14 +520,8 @@ pub fn apply_markdown_to_day_plan(
             )
             .map_err(|e| e.to_string())?;
 
-            if p_task.done && pts > 0.0 {
-                let _ = record_coin_delta(
-                    conn,
-                    "task",
-                    &new_id,
-                    pts,
-                    Some(&format!("完成任务：{}", p_task.title)),
-                )?;
+            if p_task.done {
+                complete_task_ex(conn, &new_id, true, None, None, None)?;
             }
             created_count += 1;
         }
@@ -535,7 +536,12 @@ pub fn apply_markdown_to_day_plan(
             )
             .map_err(|e| e.to_string())?;
             if e_task.status == "done" {
-                let _ = soft_delete_ledger_by_source(conn, "task", &e_task.id)?;
+                complete_task_ex(conn, &e_task.id, false, None, None, None)?;
+                conn.execute(
+                    "UPDATE tasks SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1",
+                    params![e_task.id, ts],
+                )
+                .map_err(|e| e.to_string())?;
             }
             removed_count += 1;
         }

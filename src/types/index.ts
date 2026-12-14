@@ -1,6 +1,16 @@
-export type TabKey = "today" | "plan" | "habits" | "notes" | "insights" | "settings";
+export type TabKey =
+  | "today"
+  | "agent"
+  | "blueprint"
+  | "review"
+  | "habits"
+  | "notes"
+  | "insights"
+  | "settings";
 export type FeelingType = "easy" | "steady" | "strained" | "fatigued";
-export type TaskTier = "core" | "bonus";
+export type TaskTier = "core" | "routine" | "bonus" | "review";
+export type TaskSlot = "focus" | "fragment";
+export type MascotMood = "happy" | "focused" | "worried" | "sleepy" | "celebrate" | "thinking";
 export type TaskStatus = "pending" | "done" | "deferred" | "dropped";
 
 export interface AppSettings {
@@ -12,12 +22,34 @@ export interface AppSettings {
   defaultTaskPoints: number;
   themeMode: "light" | "dark";
   fontScale: number;
+  /** Focus capacity per weekday Mon..Sun (minutes). */
+  capacityMinutes: number[];
+  reviewBudgetMinutes: number;
+  autoPlan: boolean;
+  autoBrief: boolean;
+  autoReflect: boolean;
+  surpriseLevel: number;
+  mascotName: string;
+}
+
+export interface ModelProfile {
+  id: string;
+  label: string;
+  provider: string;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  thinking: boolean;
+  effort: "low" | "high" | "max" | string;
+  temperature: number | null;
 }
 
 export interface AiConfig {
   baseUrl: string;
   apiKey: string;
   model: string;
+  profiles: ModelProfile[];
+  routing: Record<string, string>;
 }
 
 export interface OverlayState {
@@ -83,6 +115,7 @@ export interface Goal {
   sortOrder: number;
   createdAt: string;
   updatedAt: string;
+  spec: RoutineSpec;
 }
 
 export interface GoalInput {
@@ -97,6 +130,7 @@ export interface GoalInput {
   notes: string;
   isArchived?: boolean;
   sortOrder?: number;
+  spec?: RoutineSpec | null;
 }
 
 export interface DayPlan {
@@ -130,6 +164,28 @@ export interface TaskItem {
   sortOrder: number;
   createdAt: string;
   updatedAt: string;
+  dueDate: string | null;
+  actualMinutes: number | null;
+  source: "manual" | "auto" | "agent" | "review";
+  autoKey: string | null;
+  reviewItemId: string | null;
+  slot: TaskSlot;
+  userTouched: boolean;
+  doneDate: string | null;
+  meta: TaskMeta;
+}
+
+export interface TaskMeta {
+  reason?: string;
+  curriculumKey?: string;
+  curriculumTitle?: string;
+  detail?: string;
+  hasPrompts?: boolean;
+  lite?: boolean;
+  overdue?: boolean;
+  reviewStage?: number;
+  content?: string;
+  [k: string]: unknown;
 }
 
 export interface TaskInput {
@@ -144,6 +200,10 @@ export interface TaskInput {
   steps: PlaybookStep[];
   note?: string | null;
   sortOrder?: number;
+  dueDate?: string | null;
+  slot?: TaskSlot | null;
+  source?: string | null;
+  meta?: TaskMeta | null;
 }
 
 export interface DayFeelingPoint {
@@ -169,6 +229,11 @@ export interface DayPlanBundle {
   weeklyExcusedUsed: number;
   weeklyExcusedLimit: number;
   coinBalance: number;
+  brief: DayBrief | null;
+  weekBudgets: BudgetStatus[];
+  capacityMinutes: number;
+  reviewBacklog: number;
+  stickerCount: number;
 }
 
 export interface MarkdownApplySummary {
@@ -186,6 +251,9 @@ export interface CompleteTaskResult {
   mitBonusAwarded: number;
   mitStakeRefunded: number;
   coinBalance: number;
+  reviewItem: ReviewItem | null;
+  sticker: Sticker | null;
+  allCoreDone: boolean;
 }
 
 export interface HabitOption {
@@ -434,4 +502,335 @@ export interface AiHabitMatch {
 export interface AiHabitBatchResponse {
   matches: AiHabitMatch[];
   unmatchedNote: string | null;
+}
+
+
+// ═════════════════════════ v3 ═════════════════════════
+
+export type Cadence =
+  | { type: "daily" }
+  | { type: "weekdays"; days: number[] }
+  | { type: "weeklyBudget" }
+  | { type: "everyNDays"; min: number; max: number }
+  | { type: "flexible" };
+
+export interface WeekdayVariant {
+  days: number[];
+  title: string;
+  estMinutes: number | null;
+  steps: string[];
+  detail: string;
+}
+
+export interface LiteVariant {
+  title: string;
+  estMinutes: number;
+  steps: string[];
+}
+
+export interface Substitute {
+  goalId: string;
+  title: string;
+  ratio: number;
+}
+
+export interface CurriculumItem {
+  key: string;
+  title: string;
+  detail: string;
+  startDate: string | null;
+  endDate: string | null;
+  estMinutes: number | null;
+}
+
+export interface Curriculum {
+  mode: "sequence" | "dated" | "cycle" | "counter" | string;
+  items: CurriculumItem[];
+  doneKeys: string[];
+  cycleUnit: string;
+  anchorDate: string | null;
+  counterTemplate: string;
+  counterNext: number;
+  counterParts: number;
+  counterPartNext: number;
+  counterMax: number | null;
+}
+
+export interface PromptSnippet {
+  label: string;
+  content: string;
+}
+
+export interface ReviewPolicy {
+  enabled: boolean;
+  minutes: number | null;
+  hint: string;
+}
+
+export interface RoutineSpec {
+  cadence: Cadence;
+  minMinutes: number | null;
+  maxMinutes: number | null;
+  weeklyBudgetMinutes: number | null;
+  weeklyFloorMinutes: number | null;
+  sessionMinMinutes: number | null;
+  sessionMaxMinutes: number | null;
+  preferredWeekdays: number[];
+  variants: WeekdayVariant[];
+  lite: LiteVariant | null;
+  effort: number;
+  priority: number;
+  slot: TaskSlot | string;
+  substitutes: Substitute[];
+  curriculum: Curriculum | null;
+  prompts: PromptSnippet[];
+  review: ReviewPolicy;
+  pausedUntil: string | null;
+  startDate: string | null;
+  endDate: string | null;
+  tags: string[];
+  detail: string;
+}
+
+export interface TimeLog {
+  id: string;
+  logDate: string;
+  goalId: string | null;
+  sectionId: string | null;
+  taskId: string | null;
+  minutes: number;
+  note: string | null;
+  source: string;
+  createdAt: string;
+}
+
+export interface TimeLogInput {
+  date?: string | null;
+  goalId?: string | null;
+  sectionId?: string | null;
+  taskId?: string | null;
+  minutes: number;
+  note?: string | null;
+  source?: string | null;
+}
+
+export interface RoutineWeek {
+  id: string;
+  goalId: string;
+  weekStart: string;
+  baseMinutes: number;
+  carryInMinutes: number;
+  targetMinutes: number;
+  status: string;
+  reason: string;
+  decidedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type BudgetState = "normal" | "reduced" | "boosted" | "paused" | "substituted" | "projected";
+
+export interface BudgetStatus {
+  goalId: string;
+  title: string;
+  sectionId: string;
+  weekStart: string;
+  baseMinutes: number;
+  floorMinutes: number;
+  carryInMinutes: number;
+  targetMinutes: number;
+  actualMinutes: number;
+  remainingMinutes: number;
+  status: BudgetState | string;
+  reason: string;
+  decidedBy: string;
+  effort: number;
+}
+
+export interface WeekBudgetOverview {
+  weekStart: string;
+  items: BudgetStatus[];
+  prevWeekCompletion: number | null;
+  notes: string[];
+}
+
+export interface ReviewItem {
+  id: string;
+  title: string;
+  contentMd: string;
+  hint: string;
+  sourceTaskId: string | null;
+  goalId: string | null;
+  sectionId: string | null;
+  baseMinutes: number;
+  fixedMinutes: number | null;
+  stage: number;
+  ease: number;
+  intervalDays: number;
+  nextDueDate: string | null;
+  lastReviewedDate: string | null;
+  lapses: number;
+  status: "active" | "graduated" | "muted" | string;
+  createdDate: string;
+  suggestedMinutes: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReviewQueue {
+  date: string;
+  due: ReviewItem[];
+  upcoming: ReviewItem[];
+  totalActive: number;
+}
+
+export type ReviewRating = "again" | "hard" | "good" | "easy";
+
+export interface DraftItem {
+  autoKey: string;
+  goalId: string | null;
+  reviewItemId: string | null;
+  sectionId: string;
+  title: string;
+  tier: TaskTier;
+  estMinutes: number;
+  slot: TaskSlot;
+  steps: PlaybookStep[];
+  dueDate: string | null;
+  reason: string;
+  priority: number;
+  meta: TaskMeta;
+  dayShareMinutes: number;
+  minMinutes: number | null;
+  maxMinutes: number | null;
+}
+
+export interface DayPlanDraft {
+  date: string;
+  items: DraftItem[];
+  capacityMinutes: number;
+  focusMinutes: number;
+  fragmentMinutes: number;
+  fixedFocusMinutes: number;
+  energy: string;
+  notes: string[];
+  skipped: string[];
+  reviewBacklog: number;
+}
+
+export interface ApplyDraftResult {
+  created: number;
+  updated: number;
+  removed: number;
+  kept: number;
+  draft: DayPlanDraft;
+}
+
+export interface Memory {
+  id: string;
+  kind: "preference" | "fact" | "pattern" | "goal" | "constraint" | string;
+  content: string;
+  importance: number;
+  pinned: boolean;
+  source: string;
+  useCount: number;
+  lastUsedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MemoryInput {
+  id?: string | null;
+  kind: string;
+  content: string;
+  importance?: number | null;
+  pinned?: boolean | null;
+}
+
+export interface Sticker {
+  id: string;
+  stickerKey: string;
+  emoji: string;
+  name: string;
+  rarity: "common" | "rare" | "legendary" | string;
+  reason: string;
+  createdAt: string;
+}
+
+export interface DayBrief {
+  planDate: string;
+  contentMd: string;
+  mood: MascotMood | string;
+  source: "ai" | "local" | string;
+  createdAt: string;
+}
+
+export interface AgentThread {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AgentToolCallRecord {
+  id: string;
+  name: string;
+  arguments: string;
+}
+
+export interface AgentMessageRecord {
+  id: string;
+  threadId: string;
+  runId: string | null;
+  role: "user" | "assistant" | "tool" | "system";
+  content: string;
+  reasoning: string | null;
+  toolCalls: AgentToolCallRecord[];
+  toolCallId: string | null;
+  toolName: string | null;
+  createdAt: string;
+}
+
+export interface AgentActionSummary {
+  tool: string;
+  summary: string;
+  ok: boolean;
+}
+
+export interface AgentRunRecord {
+  id: string;
+  threadId: string | null;
+  purpose: string;
+  model: string;
+  status: "running" | "done" | "error" | "undone";
+  finalMessage: string;
+  actions: AgentActionSummary[];
+  undoable: boolean;
+  tokensIn: number;
+  tokensOut: number;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type AgentEvent =
+  | { kind: "runStarted"; runId: string; purpose: string; model: string }
+  | { kind: "thinking"; runId: string; text: string }
+  | { kind: "assistantMessage"; runId: string; content: string }
+  | { kind: "toolCall"; runId: string; callId: string; name: string; arguments: string }
+  | { kind: "toolResult"; runId: string; callId: string; name: string; ok: boolean; summary: string }
+  | { kind: "finished"; run: AgentRunRecord }
+  | { kind: "failed"; runId: string; message: string };
+
+export interface UndoResult {
+  runId: string;
+  applied: boolean;
+  skippedConflicts: number;
+}
+
+export interface PresetImportResult {
+  createdRoutines: number;
+  updatedRoutines: number;
+  createdSections: number;
+  memoriesAdded: number;
 }

@@ -503,35 +503,7 @@ pub fn export_bundle_v2(conn: &Connection) -> CmdResult<String> {
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
 
-    let mut t_stmt = conn
-        .prepare("SELECT id, plan_date, goal_id, section_id, tier, title, est_minutes, points, steps_json, status, completed_at, note, reschedule_reason, sort_order, created_at, updated_at FROM tasks WHERE deleted_at IS NULL ORDER BY plan_date ASC, sort_order ASC")
-        .map_err(|e| e.to_string())?;
-    let tasks = t_stmt
-        .query_map([], |row| {
-            let steps_raw: String = row.get(8)?;
-            let steps = serde_json::from_str(&steps_raw).unwrap_or_default();
-            Ok(TaskItem {
-                id: row.get(0)?,
-                plan_date: row.get(1)?,
-                goal_id: row.get(2)?,
-                section_id: row.get(3)?,
-                tier: row.get(4)?,
-                title: row.get(5)?,
-                est_minutes: row.get(6)?,
-                points: row.get(7)?,
-                steps,
-                status: row.get(9)?,
-                completed_at: row.get(10)?,
-                note: row.get(11)?,
-                reschedule_reason: row.get(12)?,
-                sort_order: row.get(13)?,
-                created_at: row.get(14)?,
-                updated_at: row.get(15)?,
-            })
-        })
-        .map_err(|e| e.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
+    let tasks: Vec<TaskItem> = crate::domain::planning::query_tasks(conn, "1 = 1", &[])?;
 
     let habit_groups = list_habit_groups(conn, None, true)?;
     let habit_bundles = list_habit_bundles(conn)?;
@@ -563,7 +535,7 @@ pub fn export_bundle_v2(conn: &Connection) -> CmdResult<String> {
     let ai_reviews = list_ai_reviews(conn, 500)?;
 
     let bundle = ExportBundleV2 {
-        version: "2.0".to_string(),
+        version: "3.0".to_string(),
         exported_at: now_utc(),
         app_settings,
         user_context_profile,
@@ -581,6 +553,12 @@ pub fn export_bundle_v2(conn: &Connection) -> CmdResult<String> {
         daily_journals,
         weekly_seasons,
         ai_reviews,
+        time_logs: crate::domain::timelog::list_logs(conn, "0000-01-01", "9999-12-31", None)?,
+        routine_weeks: crate::domain::budget::list_all_weeks(conn)?,
+        review_items: crate::domain::reviews::list_all(conn, true)?,
+        memories: crate::domain::memory::list_memories(conn)?,
+        stickers: crate::domain::surprise::list(conn)?,
+        day_briefs: crate::domain::briefs::list_briefs(conn)?,
     };
 
     serde_json::to_string_pretty(&bundle).map_err(|e| e.to_string())
@@ -607,6 +585,12 @@ pub fn import_bundle_v2(conn: &mut Connection, raw_json: &str) -> CmdResult<()> 
         "daily_journals",
         "weekly_seasons",
         "ai_reviews",
+        "time_logs",
+        "routine_weeks",
+        "review_items",
+        "memories",
+        "stickers",
+        "day_briefs",
     ] {
         tx.execute(&format!("DELETE FROM {table}"), [])
             .map_err(|e| e.to_string())?;
@@ -629,10 +613,11 @@ pub fn import_bundle_v2(conn: &mut Connection, raw_json: &str) -> CmdResult<()> 
     }
     for g in bundle.goals {
         let steps = serde_json::to_string(&g.playbook_steps).unwrap_or_else(|_| "[]".into());
+        let spec = serde_json::to_string(&g.spec).unwrap_or_else(|_| "{}".into());
         tx.execute(
-            "INSERT INTO goals(id, title, kind, section_id, deadline_date, default_est_minutes, default_points, playbook_steps_json, notes, is_archived, sort_order, created_at, updated_at)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-            params![g.id, g.title, g.kind, g.section_id, g.deadline_date, g.default_est_minutes, g.default_points, steps, g.notes, i64::from(g.is_archived), g.sort_order, g.created_at, g.updated_at],
+            "INSERT INTO goals(id, title, kind, section_id, deadline_date, default_est_minutes, default_points, playbook_steps_json, notes, is_archived, sort_order, created_at, updated_at, spec_json)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            params![g.id, g.title, g.kind, g.section_id, g.deadline_date, g.default_est_minutes, g.default_points, steps, g.notes, i64::from(g.is_archived), g.sort_order, g.created_at, g.updated_at, spec],
         ).map_err(|e| e.to_string())?;
     }
     for dp in bundle.day_plans {
@@ -644,10 +629,12 @@ pub fn import_bundle_v2(conn: &mut Connection, raw_json: &str) -> CmdResult<()> 
     }
     for t in bundle.tasks {
         let steps = serde_json::to_string(&t.steps).unwrap_or_else(|_| "[]".into());
+        let meta = if t.meta.is_null() { "{}".to_string() } else { serde_json::to_string(&t.meta).unwrap_or_else(|_| "{}".into()) };
+        let done_date = t.done_date.clone().or_else(|| if t.status == "done" { Some(t.plan_date.clone()) } else { None });
         tx.execute(
-            "INSERT INTO tasks(id, plan_date, goal_id, section_id, tier, title, est_minutes, points, steps_json, status, completed_at, note, reschedule_reason, sort_order, created_at, updated_at)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
-            params![t.id, t.plan_date, t.goal_id, t.section_id, t.tier, t.title, t.est_minutes, t.points, steps, t.status, t.completed_at, t.note, t.reschedule_reason, t.sort_order, t.created_at, t.updated_at],
+            "INSERT INTO tasks(id, plan_date, goal_id, section_id, tier, title, est_minutes, points, steps_json, status, completed_at, note, reschedule_reason, sort_order, created_at, updated_at, due_date, actual_minutes, source, auto_key, review_item_id, slot, user_touched, done_date, meta_json)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
+            params![t.id, t.plan_date, t.goal_id, t.section_id, t.tier, t.title, t.est_minutes, t.points, steps, t.status, t.completed_at, t.note, t.reschedule_reason, t.sort_order, t.created_at, t.updated_at, t.due_date, t.actual_minutes, t.source, t.auto_key, t.review_item_id, t.slot, i64::from(t.user_touched), done_date, meta],
         ).map_err(|e| e.to_string())?;
     }
     for hg in bundle.habit_groups {
@@ -728,6 +715,49 @@ pub fn import_bundle_v2(conn: &mut Connection, raw_json: &str) -> CmdResult<()> 
             "INSERT INTO ai_reviews(id, period_type, period_key, content_md, metrics_snapshot_json, created_at, updated_at)
              VALUES(?1, ?2, ?3, ?4, '{}', ?5, ?6)",
             params![rev.id, rev.period_type, rev.period_key, rev.content_md, rev.created_at, rev.created_at],
+        ).map_err(|e| e.to_string())?;
+    }
+
+    for l in bundle.time_logs {
+        tx.execute(
+            "INSERT INTO time_logs(id, log_date, goal_id, section_id, task_id, minutes, note, source, created_at, updated_at)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+            params![l.id, l.log_date, l.goal_id, l.section_id, l.task_id, l.minutes, l.note, l.source, l.created_at],
+        ).map_err(|e| e.to_string())?;
+    }
+    for w in bundle.routine_weeks {
+        tx.execute(
+            "INSERT INTO routine_weeks(id, goal_id, week_start, base_minutes, carry_in_minutes, target_minutes, status, reason, decided_by, created_at, updated_at)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![w.id, w.goal_id, w.week_start, w.base_minutes, w.carry_in_minutes, w.target_minutes, w.status, w.reason, w.decided_by, w.created_at, w.updated_at],
+        ).map_err(|e| e.to_string())?;
+    }
+    for r in bundle.review_items {
+        tx.execute(
+            "INSERT INTO review_items(id, title, content_md, hint, source_task_id, goal_id, section_id, base_minutes, fixed_minutes, stage, ease, interval_days, next_due_date, last_reviewed_date, lapses, status, created_date, created_at, updated_at)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+            params![r.id, r.title, r.content_md, r.hint, r.source_task_id, r.goal_id, r.section_id, r.base_minutes, r.fixed_minutes, r.stage, r.ease, r.interval_days, r.next_due_date, r.last_reviewed_date, r.lapses, r.status, r.created_date, r.created_at, r.updated_at],
+        ).map_err(|e| e.to_string())?;
+    }
+    for m in bundle.memories {
+        tx.execute(
+            "INSERT INTO memories(id, kind, content, importance, pinned, source, use_count, last_used_at, created_at, updated_at)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![m.id, m.kind, m.content, m.importance, i64::from(m.pinned), m.source, m.use_count, m.last_used_at, m.created_at, m.updated_at],
+        ).map_err(|e| e.to_string())?;
+    }
+    for st in bundle.stickers {
+        tx.execute(
+            "INSERT INTO stickers(id, sticker_key, emoji, name, rarity, reason, created_at, updated_at)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+            params![st.id, st.sticker_key, st.emoji, st.name, st.rarity, st.reason, st.created_at],
+        ).map_err(|e| e.to_string())?;
+    }
+    for b in bundle.day_briefs {
+        tx.execute(
+            "INSERT INTO day_briefs(id, plan_date, content_md, mood, source, created_at, updated_at)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+            params![crate::db::new_id(), b.plan_date, b.content_md, b.mood, b.source, b.created_at],
         ).map_err(|e| e.to_string())?;
     }
 

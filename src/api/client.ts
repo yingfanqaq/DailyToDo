@@ -31,7 +31,26 @@ import type {
   ShortcutBinding,
   TaskInput,
   TaskItem,
-  WeeklySeason
+  WeeklySeason,
+  AgentEvent,
+  AgentMessageRecord,
+  AgentRunRecord,
+  AgentThread,
+  ApplyDraftResult,
+  DayBrief,
+  DayPlanDraft,
+  Memory,
+  MemoryInput,
+  PresetImportResult,
+  ReviewItem,
+  ReviewQueue,
+  ReviewRating,
+  RoutineWeek,
+  Sticker,
+  TimeLog,
+  TimeLogInput,
+  UndoResult,
+  WeekBudgetOverview
 } from "../types";
 
 /**
@@ -146,4 +165,49 @@ export interface DataClient {
   aiParseHabitBatch(userText: string): Promise<AiHabitBatchResponse>;
   aiDraftDailyJournal(entryDate: string): Promise<string>;
   aiGeneratePeriodReview(periodType: "week" | "month"): Promise<AiReviewRecord>;
+
+  // ── v3: planning engine ──
+  ensureDayInitialized: (date?: string, force?: boolean) => Promise<DayPlanBundle>;
+  previewDayPlan: (date?: string, energy?: string, capacityMinutes?: number) => Promise<DayPlanDraft>;
+  applyDayPlan: (date?: string, energy?: string, capacityMinutes?: number) => Promise<ApplyDraftResult>;
+  completeTaskEx: (
+    taskId: string,
+    done: boolean,
+    note?: string | null,
+    actualMinutes?: number | null,
+    makeReview?: boolean | null
+  ) => Promise<CompleteTaskResult>;
+  logTime: (input: TimeLogInput) => Promise<TimeLog>;
+  listTimeLogs: (start: string, end: string, goalId?: string) => Promise<TimeLog[]>;
+  deleteTimeLog: (id: string) => Promise<void>;
+  weekBudget: (date?: string) => Promise<WeekBudgetOverview>;
+  setWeekTarget: (goalId: string, date: string | undefined, targetMinutes: number, reason: string) => Promise<RoutineWeek>;
+  pauseRoutine: (goalId: string, untilDate: string | null) => Promise<Goal>;
+  importStudyPlan: () => Promise<PresetImportResult>;
+
+  reviewQueue: (date?: string) => Promise<ReviewQueue>;
+  listReviewItems: (includeInactive?: boolean) => Promise<ReviewItem[]>;
+  rateReview: (id: string, rating: ReviewRating) => Promise<ReviewItem>;
+  makeReviewFromTask: (taskId: string) => Promise<ReviewItem | null>;
+  addReview: (title: string, contentMd?: string, minutes?: number | null, firstDue?: string | null) => Promise<ReviewItem>;
+  updateReview: (id: string, title: string, contentMd: string, hint: string) => Promise<ReviewItem>;
+  setReviewStatus: (id: string, status: string) => Promise<void>;
+  deleteReview: (id: string) => Promise<void>;
+
+  listMemories: () => Promise<Memory[]>;
+  upsertMemory: (input: MemoryInput) => Promise<Memory>;
+  deleteMemory: (id: string) => Promise<void>;
+  listStickers: () => Promise<Sticker[]>;
+
+  agentSend: (threadId: string | null, message: string, purpose?: string) => Promise<AgentRunRecord>;
+  agentUndo: (runId: string) => Promise<UndoResult>;
+  agentListThreads: () => Promise<AgentThread[]>;
+  agentCreateThread: (title?: string) => Promise<AgentThread>;
+  agentDeleteThread: (id: string) => Promise<void>;
+  agentMessages: (threadId: string, limit?: number) => Promise<AgentMessageRecord[]>;
+  agentRuns: (threadId?: string | null, limit?: number) => Promise<AgentRunRecord[]>;
+  refreshBrief: (date?: string) => Promise<DayBrief>;
+  agentWeeklyPlan: (force?: boolean) => Promise<AgentRunRecord | null>;
+  agentReflect: () => Promise<AgentRunRecord>;
+  onAgentEvent: (handler: (e: AgentEvent) => void) => Promise<() => void>;
 }

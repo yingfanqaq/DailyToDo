@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { AgentEvent } from "../types";
 import type { DataClient } from "./client";
 
 export const tauriClient: DataClient = {
@@ -99,7 +101,57 @@ export const tauriClient: DataClient = {
     invoke("ai_propose_day_plan_cmd", { planDate, mode, userPrompt }),
   aiParseHabitBatch: (userText) => invoke("ai_parse_habit_batch_cmd", { userText }),
   aiDraftDailyJournal: (entryDate) => invoke("ai_draft_daily_journal_cmd", { entryDate }),
-  aiGeneratePeriodReview: (periodType) => invoke("ai_generate_period_review_cmd", { periodType })
+  aiGeneratePeriodReview: (periodType) => invoke("ai_generate_period_review_cmd", { periodType }),
+
+  ensureDayInitialized: (date, force) => invoke("ensure_day_initialized_cmd", { date, force }),
+  previewDayPlan: (date, energy, capacityMinutes) =>
+    invoke("preview_day_plan_cmd", { date, energy, capacityMinutes }),
+  applyDayPlan: (date, energy, capacityMinutes) =>
+    invoke("apply_day_plan_cmd", { date, energy, capacityMinutes }),
+  completeTaskEx: (taskId, done, note, actualMinutes, makeReview) =>
+    invoke("complete_task_ex_cmd", { taskId, done, note, actualMinutes, makeReview }),
+  logTime: (input) => invoke("log_time_cmd", { input }),
+  listTimeLogs: (start, end, goalId) => invoke("list_time_logs_cmd", { start, end, goalId }),
+  deleteTimeLog: (id) => invoke("delete_time_log_cmd", { id }),
+  weekBudget: (date) => invoke("week_budget_cmd", { date }),
+  setWeekTarget: (goalId, date, targetMinutes, reason) =>
+    invoke("set_week_target_cmd", { goalId, date, targetMinutes, reason }),
+  pauseRoutine: (goalId, untilDate) => invoke("pause_routine_cmd", { goalId, untilDate }),
+  importStudyPlan: () => invoke("import_study_plan_cmd"),
+
+  reviewQueue: (date) => invoke("review_queue_cmd", { date }),
+  listReviewItems: (includeInactive) => invoke("list_review_items_cmd", { includeInactive }),
+  rateReview: (id, rating) => invoke("rate_review_cmd", { id, rating }),
+  makeReviewFromTask: (taskId) => invoke("make_review_from_task_cmd", { taskId }),
+  addReview: (title, contentMd, minutes, firstDue) =>
+    invoke("add_review_cmd", { title, contentMd, minutes, firstDue }),
+  updateReview: (id, title, contentMd, hint) => invoke("update_review_cmd", { id, title, contentMd, hint }),
+  setReviewStatus: (id, status) => invoke("set_review_status_cmd", { id, status }),
+  deleteReview: (id) => invoke("delete_review_cmd", { id }),
+
+  listMemories: () => invoke("list_memories_cmd"),
+  upsertMemory: (input) => invoke("upsert_memory_cmd", { input }),
+  deleteMemory: (id) => invoke("delete_memory_cmd", { id }),
+  listStickers: () => invoke("list_stickers_cmd"),
+
+  agentSend: (threadId, message, purpose) => invoke("agent_send_cmd", { threadId, message, purpose }),
+  agentUndo: (runId) => invoke("agent_undo_cmd", { runId }),
+  agentListThreads: () => invoke("agent_list_threads_cmd"),
+  agentCreateThread: (title) => invoke("agent_create_thread_cmd", { title }),
+  agentDeleteThread: (id) => invoke("agent_delete_thread_cmd", { id }),
+  agentMessages: (threadId, limit) => invoke("agent_messages_cmd", { threadId, limit }),
+  agentRuns: (threadId, limit) => invoke("agent_runs_cmd", { threadId, limit }),
+  refreshBrief: (date) => invoke("refresh_brief_cmd", { date }),
+  agentWeeklyPlan: (force) => invoke("agent_weekly_plan_cmd", { force }),
+  agentReflect: () => invoke("agent_reflect_cmd"),
+  onAgentEvent: async (handler) => {
+    const unlisten = await listen<AgentEvent>("agent://event", (e) => handler(e.payload));
+    return unlisten;
+  }
 };
 
-export const dataClient: DataClient = tauriClient;
+import { mockClient } from "./mockTransport";
+
+/** Inside Tauri → real backend. In a plain browser (vite dev / previews) → in-memory demo data. */
+const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+export const dataClient: DataClient = isTauri ? tauriClient : mockClient;

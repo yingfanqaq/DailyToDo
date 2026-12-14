@@ -1,22 +1,33 @@
 import { create } from "zustand";
 import { dataClient } from "../api/tauriTransport";
 import type {
+  AgentEvent,
+  AgentMessageRecord,
+  AgentRunRecord,
+  AgentThread,
   AiConfig,
   AppSettings,
+  CompleteTaskResult,
   DayPlanBundle,
   EbbinghausItem,
   Goal,
   HabitBundle,
   HabitGroup,
   InsightsOverview,
+  MascotMood,
+  Memory,
   OverlayState,
   QuickNote,
+  ReviewQueue,
   RewardItem,
   Section,
   ShortcutBinding,
-  TabKey
+  Sticker,
+  TabKey,
+  TaskItem,
+  WeekBudgetOverview
 } from "../types";
-import { todayYmd } from "../utils/format";
+import { formatCoins, todayYmd } from "../utils/format";
 
 export interface ToastItem {
   id: string;
@@ -24,7 +35,31 @@ export interface ToastItem {
   tone: "info" | "success" | "error";
   undoLabel?: string;
   onUndo?: () => void | Promise<void>;
+  actionLabel?: string;
+  onAction?: () => void;
 }
+
+/** One visible step of a running agent (thinking, tool call, interim text). */
+export interface LiveStep {
+  id: string;
+  kind: "thinking" | "tool" | "text";
+  name?: string;
+  text: string;
+  ok?: boolean;
+  done?: boolean;
+}
+
+export interface FocusTimer {
+  taskId: string;
+  title: string;
+  startedAt: number; // ms epoch of the current running segment, 0 when paused
+  accumulatedMs: number;
+}
+
+export type Celebration =
+  | { id: string; kind: "coins"; amount: number; x: number; y: number }
+  | { id: string; kind: "sticker"; sticker: Sticker }
+  | { id: string; kind: "allCore" };
 
 interface AppStoreState {
   initialized: boolean;
@@ -33,6 +68,7 @@ interface AppStoreState {
   todayDate: string;
   quickCaptureOpen: boolean;
   quickCaptureMode: "note" | "habit";
+  stickerBookOpen: boolean;
 
   settings: AppSettings;
   aiConfig: AiConfig;
@@ -50,6 +86,23 @@ interface AppStoreState {
   quickNotes: QuickNote[];
   ebbinghaus: EbbinghausItem[];
   insights: InsightsOverview | null;
+  weekBudget: WeekBudgetOverview | null;
+  reviewQueue: ReviewQueue | null;
+  memories: Memory[];
+  stickers: Sticker[];
+
+  // agent
+  threads: AgentThread[];
+  activeThreadId: string | null;
+  messages: AgentMessageRecord[];
+  agentRunning: boolean;
+  liveSteps: LiveStep[];
+  lastRun: AgentRunRecord | null;
+  inlineReply: { text: string; run: AgentRunRecord | null; error?: string } | null;
+
+  timer: FocusTimer | null;
+  celebrations: Celebration[];
+  moodPulse: { mood: MascotMood; until: number } | null;
 
   toasts: ToastItem[];
   lightboxSrc: string | null;
@@ -58,24 +111,57 @@ interface AppStoreState {
   setPlanDate: (date: string) => Promise<void>;
   openQuickCapture: (mode?: "note" | "habit") => void;
   closeQuickCapture: () => void;
+  setStickerBookOpen: (open: boolean) => void;
   openLightbox: (src: string) => void;
   closeLightbox: () => void;
 
   pushToast: (toast: Omit<ToastItem, "id">) => void;
   dismissToast: (id: string) => void;
+  pulseMood: (mood: MascotMood, ms?: number) => void;
+  celebrate: (c: Omit<Celebration, "id"> & Record<string, unknown>) => void;
+  dropCelebration: (id: string) => void;
 
   bootstrap: () => Promise<void>;
   refreshDay: (date?: string) => Promise<void>;
+  initDay: (date?: string, force?: boolean) => Promise<void>;
   refreshGoalsAndSections: () => Promise<void>;
   refreshHabitsAndMall: () => Promise<void>;
   refreshNotesAndReview: () => Promise<void>;
   refreshInsights: () => Promise<void>;
   refreshSettingsAll: () => Promise<void>;
+  refreshBlueprint: () => Promise<void>;
+  refreshReviews: () => Promise<void>;
+  refreshMemories: () => Promise<void>;
+  refreshStickers: () => Promise<void>;
   setCoinBalance: (bal: number) => void;
   setDayBundle: (bundle: DayPlanBundle) => void;
   setOverlay: (overlay: OverlayState) => void;
   setSettings: (settings: AppSettings) => void;
   setUserProfile: (profile: string) => void;
+  setAiConfig: (cfg: AiConfig) => void;
+
+  completeTask: (
+    task: TaskItem,
+    done: boolean,
+    opts?: { actualMinutes?: number | null; note?: string | null; makeReview?: boolean | null; origin?: { x: number; y: number } }
+  ) => Promise<CompleteTaskResult | null>;
+
+  // agent
+  loadThreads: () => Promise<void>;
+  selectThread: (id: string | null) => Promise<void>;
+  newThread: () => Promise<void>;
+  sendToAgent: (message: string, opts?: { inline?: boolean; purpose?: string }) => Promise<AgentRunRecord | null>;
+  handleAgentEvent: (e: AgentEvent) => void;
+  undoRun: (runId: string) => Promise<void>;
+  clearInlineReply: () => void;
+
+  // timer
+  startTimer: (task: TaskItem) => void;
+  pauseTimer: () => void;
+  resumeTimer: () => void;
+  stopTimer: (save: boolean) => Promise<void>;
+
+  backgroundAi: () => Promise<void>;
 }
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -86,7 +172,14 @@ const DEFAULT_SETTINGS: AppSettings = {
   defaultEstMinutes: 30,
   defaultTaskPoints: 15,
   themeMode: "light",
-  fontScale: 1
+  fontScale: 1,
+  capacityMinutes: [660, 660, 660, 660, 660, 600, 540],
+  reviewBudgetMinutes: 30,
+  autoPlan: true,
+  autoBrief: true,
+  autoReflect: true,
+  surpriseLevel: 1,
+  mascotName: "团子"
 };
 
 const DEFAULT_OVERLAY: OverlayState = {
@@ -100,6 +193,34 @@ const DEFAULT_OVERLAY: OverlayState = {
   opacity: 0.96
 };
 
+const TIMER_KEY = "dailytodo.focusTimer";
+
+function loadTimer(): FocusTimer | null {
+  try {
+    const raw = window.localStorage.getItem(TIMER_KEY);
+    return raw ? (JSON.parse(raw) as FocusTimer) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveTimer(t: FocusTimer | null) {
+  try {
+    if (t) window.localStorage.setItem(TIMER_KEY, JSON.stringify(t));
+    else window.localStorage.removeItem(TIMER_KEY);
+  } catch {
+    // storage unavailable: timer just won't survive a reload
+  }
+}
+
+export function timerElapsedMs(t: FocusTimer | null, now = Date.now()): number {
+  if (!t) return 0;
+  return t.accumulatedMs + (t.startedAt > 0 ? now - t.startedAt : 0);
+}
+
+const errMsg = (err: unknown) => (err instanceof Error ? err.message : String(err));
+const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
 export const useAppStore = create<AppStoreState>((set, get) => ({
   initialized: false,
   activeTab: "today",
@@ -107,9 +228,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   todayDate: todayYmd(),
   quickCaptureOpen: false,
   quickCaptureMode: "note",
+  stickerBookOpen: false,
 
   settings: DEFAULT_SETTINGS,
-  aiConfig: { baseUrl: "https://api.deepseek.com", apiKey: "", model: "deepseek-chat" },
+  aiConfig: { baseUrl: "https://api.deepseek.com", apiKey: "", model: "deepseek-flash", profiles: [], routing: {} },
   userProfile: "",
   overlay: DEFAULT_OVERLAY,
   shortcuts: [],
@@ -124,85 +246,93 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   quickNotes: [],
   ebbinghaus: [],
   insights: null,
+  weekBudget: null,
+  reviewQueue: null,
+  memories: [],
+  stickers: [],
+
+  threads: [],
+  activeThreadId: null,
+  messages: [],
+  agentRunning: false,
+  liveSteps: [],
+  lastRun: null,
+  inlineReply: null,
+
+  timer: loadTimer(),
+  celebrations: [],
+  moodPulse: null,
 
   toasts: [],
   lightboxSrc: null,
 
   setActiveTab: (tab) => {
     set({ activeTab: tab });
-    if (tab === "insights") {
-      void get().refreshInsights();
-    } else if (tab === "habits") {
-      void get().refreshHabitsAndMall();
-    } else if (tab === "notes") {
-      void get().refreshNotesAndReview();
+    if (tab === "insights") void get().refreshInsights();
+    else if (tab === "habits") void get().refreshHabitsAndMall();
+    else if (tab === "notes") void get().refreshNotesAndReview();
+    else if (tab === "blueprint") void get().refreshBlueprint();
+    else if (tab === "review") void get().refreshReviews();
+    else if (tab === "agent") {
+      void get().loadThreads();
+      void get().refreshMemories();
     }
   },
 
   setPlanDate: async (date) => {
     set({ planDate: date });
-    await get().refreshDay(date);
+    await get().initDay(date);
   },
 
   openQuickCapture: (mode = "note") => set({ quickCaptureOpen: true, quickCaptureMode: mode }),
   closeQuickCapture: () => set({ quickCaptureOpen: false }),
+  setStickerBookOpen: (open) => {
+    set({ stickerBookOpen: open });
+    if (open) void get().refreshStickers();
+  },
   openLightbox: (src) => set({ lightboxSrc: src }),
   closeLightbox: () => set({ lightboxSrc: null }),
 
   pushToast: (toast) => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const id = uid();
     set((s) => ({ toasts: [...s.toasts.slice(-3), { ...toast, id }] }));
-    window.setTimeout(() => {
-      get().dismissToast(id);
-    }, toast.onUndo ? 4500 : 2800);
+    window.setTimeout(() => get().dismissToast(id), toast.onUndo || toast.onAction ? 5500 : 3000);
   },
-
-  dismissToast: (id) =>
-    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+  dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+  pulseMood: (mood, ms = 2600) => set({ moodPulse: { mood, until: Date.now() + ms } }),
+  celebrate: (c) => {
+    if (get().settings.surpriseLevel <= 0 && c.kind !== "sticker") return;
+    set((s) => ({ celebrations: [...s.celebrations, { ...(c as Celebration), id: uid() }] }));
+  },
+  dropCelebration: (id) => set((s) => ({ celebrations: s.celebrations.filter((c) => c.id !== id) })),
 
   setCoinBalance: (bal) => set({ coinBalance: bal }),
   setDayBundle: (bundle) =>
-    set({
-      dayBundle: bundle,
-      todayDate: bundle.todayDate,
-      coinBalance: bundle.coinBalance,
-      sections: bundle.sections
-    }),
+    set({ dayBundle: bundle, todayDate: bundle.todayDate, coinBalance: bundle.coinBalance, sections: bundle.sections }),
   setOverlay: (overlay) => set({ overlay }),
   setSettings: (settings) => set({ settings }),
   setUserProfile: (userProfile) => set({ userProfile }),
+  setAiConfig: (aiConfig) => set({ aiConfig }),
 
   bootstrap: async () => {
     try {
-      const [
-        settings,
-        aiConfig,
-        userProfile,
-        overlay,
-        shortcuts,
-        dayBundle,
-        goals,
-        habitGroups,
-        habitBundles,
-        rewards,
-        ebbinghaus
-      ] = await Promise.all([
-        dataClient.getSettings(),
-        dataClient.getAiConfig(),
-        dataClient.getUserProfile(),
-        dataClient.getOverlayState(),
-        dataClient.listShortcuts(),
-        dataClient.getDayPlan(),
-        dataClient.listGoals(false),
-        dataClient.listHabitGroups(),
-        dataClient.listHabitBundles(),
-        dataClient.listRewards(),
-        dataClient.listEbbinghausReview()
-      ]);
-
+      const [settings, aiConfig, userProfile, overlay, shortcuts, goals, habitGroups, habitBundles, rewards, ebbinghaus] =
+        await Promise.all([
+          dataClient.getSettings(),
+          dataClient.getAiConfig(),
+          dataClient.getUserProfile(),
+          dataClient.getOverlayState(),
+          dataClient.listShortcuts(),
+          dataClient.listGoals(false),
+          dataClient.listHabitGroups(),
+          dataClient.listHabitBundles(),
+          dataClient.listRewards(),
+          dataClient.listEbbinghausReview()
+        ]);
+      const dayBundle = await dataClient.ensureDayInitialized();
       set({
         initialized: true,
-        settings,
+        settings: { ...DEFAULT_SETTINGS, ...settings },
         aiConfig,
         userProfile,
         overlay,
@@ -218,12 +348,39 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         rewards,
         ebbinghaus
       });
+      void get().loadThreads();
+      void get().backgroundAi();
     } catch (err) {
       set({ initialized: true });
-      get().pushToast({
-        tone: "error",
-        message: `初始化失败：${err instanceof Error ? err.message : String(err)}`
-      });
+      get().pushToast({ tone: "error", message: `初始化失败：${errMsg(err)}` });
+    }
+  },
+
+  backgroundAi: async () => {
+    const { aiConfig, settings, dayBundle } = get();
+    if (!aiConfig.apiKey.trim()) return;
+    if (settings.autoBrief && dayBundle && dayBundle.planDate === dayBundle.todayDate && dayBundle.brief?.source !== "ai") {
+      try {
+        const brief = await dataClient.refreshBrief(dayBundle.planDate);
+        const cur = get().dayBundle;
+        if (cur && cur.planDate === brief.planDate) set({ dayBundle: { ...cur, brief } });
+      } catch {
+        // offline: the local brief stays
+      }
+    }
+    try {
+      const run = await dataClient.agentWeeklyPlan(false);
+      if (run && run.status === "done") {
+        await Promise.all([get().refreshDay(), get().loadThreads()]);
+        get().pushToast({
+          tone: "success",
+          message: `${settings.mascotName}做好了这周的规划 🗓️`,
+          actionLabel: "去看看",
+          onAction: () => get().setActiveTab("agent")
+        });
+      }
+    } catch {
+      // ignore: weekly plan will retry next launch
     }
   },
 
@@ -231,33 +388,28 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const target = date ?? get().planDate;
     try {
       const bundle = await dataClient.getDayPlan(target);
-      set({
-        dayBundle: bundle,
-        planDate: bundle.planDate,
-        todayDate: bundle.todayDate,
-        coinBalance: bundle.coinBalance,
-        sections: bundle.sections
-      });
+      set({ dayBundle: bundle, planDate: bundle.planDate, todayDate: bundle.todayDate, coinBalance: bundle.coinBalance, sections: bundle.sections });
     } catch (err) {
-      get().pushToast({
-        tone: "error",
-        message: err instanceof Error ? err.message : String(err)
-      });
+      get().pushToast({ tone: "error", message: errMsg(err) });
+    }
+  },
+
+  initDay: async (date, force) => {
+    const target = date ?? get().planDate;
+    try {
+      const bundle = await dataClient.ensureDayInitialized(target, force);
+      set({ dayBundle: bundle, planDate: bundle.planDate, todayDate: bundle.todayDate, coinBalance: bundle.coinBalance, sections: bundle.sections });
+    } catch (err) {
+      get().pushToast({ tone: "error", message: errMsg(err) });
     }
   },
 
   refreshGoalsAndSections: async () => {
     try {
-      const [sections, goals] = await Promise.all([
-        dataClient.listSections(false),
-        dataClient.listGoals(false)
-      ]);
+      const [sections, goals] = await Promise.all([dataClient.listSections(false), dataClient.listGoals(false)]);
       set({ sections, goals });
     } catch (err) {
-      get().pushToast({
-        tone: "error",
-        message: err instanceof Error ? err.message : String(err)
-      });
+      get().pushToast({ tone: "error", message: errMsg(err) });
     }
   },
 
@@ -271,10 +423,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       ]);
       set({ habitGroups, habitBundles, rewards, coinBalance });
     } catch (err) {
-      get().pushToast({
-        tone: "error",
-        message: err instanceof Error ? err.message : String(err)
-      });
+      get().pushToast({ tone: "error", message: errMsg(err) });
     }
   },
 
@@ -286,22 +435,16 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       ]);
       set({ quickNotes, ebbinghaus });
     } catch (err) {
-      get().pushToast({
-        tone: "error",
-        message: err instanceof Error ? err.message : String(err)
-      });
+      get().pushToast({ tone: "error", message: errMsg(err) });
     }
   },
 
   refreshInsights: async () => {
     try {
       const insights = await dataClient.getInsightsOverview();
-      set({ insights, coinBalance: insights.coinBalance });
+      if (insights) set({ insights, coinBalance: insights.coinBalance });
     } catch (err) {
-      get().pushToast({
-        tone: "error",
-        message: err instanceof Error ? err.message : String(err)
-      });
+      get().pushToast({ tone: "error", message: errMsg(err) });
     }
   },
 
@@ -313,6 +456,245 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       dataClient.listShortcuts(),
       dataClient.getOverlayState()
     ]);
-    set({ settings, aiConfig, userProfile, shortcuts, overlay });
+    set({ settings: { ...DEFAULT_SETTINGS, ...settings }, aiConfig, userProfile, shortcuts, overlay });
+  },
+
+  refreshBlueprint: async () => {
+    try {
+      const [goals, sections, weekBudget] = await Promise.all([
+        dataClient.listGoals(false),
+        dataClient.listSections(false),
+        dataClient.weekBudget(get().planDate)
+      ]);
+      set({ goals, sections, weekBudget });
+    } catch (err) {
+      get().pushToast({ tone: "error", message: errMsg(err) });
+    }
+  },
+
+  refreshReviews: async () => {
+    try {
+      const [reviewQueue, ebbinghaus] = await Promise.all([dataClient.reviewQueue(get().todayDate), dataClient.listEbbinghausReview()]);
+      set({ reviewQueue, ebbinghaus });
+    } catch (err) {
+      get().pushToast({ tone: "error", message: errMsg(err) });
+    }
+  },
+
+  refreshMemories: async () => {
+    try {
+      set({ memories: await dataClient.listMemories() });
+    } catch (err) {
+      get().pushToast({ tone: "error", message: errMsg(err) });
+    }
+  },
+
+  refreshStickers: async () => {
+    try {
+      set({ stickers: await dataClient.listStickers() });
+    } catch {
+      // non-critical
+    }
+  },
+
+  completeTask: async (task, done, opts) => {
+    try {
+      const res = await dataClient.completeTaskEx(task.id, done, opts?.note ?? null, opts?.actualMinutes ?? null, opts?.makeReview ?? null);
+      await get().refreshDay();
+      set({ coinBalance: res.coinBalance });
+      if (done) {
+        const origin = opts?.origin ?? { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+        if (res.awardedPoints > 0) get().celebrate({ kind: "coins", amount: res.awardedPoints, x: origin.x, y: origin.y });
+        if (res.allCoreDone) {
+          get().celebrate({ kind: "allCore" });
+          get().pulseMood("celebrate", 4000);
+        } else {
+          get().pulseMood("happy");
+        }
+        if (res.sticker) get().celebrate({ kind: "sticker", sticker: res.sticker });
+        const extras: string[] = [];
+        if (res.awardedPoints > 0) extras.push(`+${formatCoins(res.awardedPoints)} 🪙`);
+        if (res.mitBonusAwarded > 0) extras.push(`主线全勤 +${formatCoins(res.mitBonusAwarded)}`);
+        if (res.reviewItem) extras.push("已进复习池 🔁");
+        get().pushToast({
+          tone: "success",
+          message: `完成「${task.title}」${extras.length ? ` · ${extras.join(" · ")}` : ""}`,
+          undoLabel: "撤销",
+          onUndo: async () => {
+            await dataClient.completeTaskEx(task.id, false);
+            await get().refreshDay();
+          }
+        });
+      }
+      return res;
+    } catch (err) {
+      get().pushToast({ tone: "error", message: errMsg(err) });
+      return null;
+    }
+  },
+
+  loadThreads: async () => {
+    try {
+      const threads = await dataClient.agentListThreads();
+      set({ threads });
+      const current = get().activeThreadId;
+      // Keep the open thread; otherwise continue today's latest one, or start fresh on a new day.
+      const latestToday = threads.find((t) => t.updatedAt.slice(0, 10) === new Date().toISOString().slice(0, 10));
+      const target = current && threads.some((t) => t.id === current) ? current : latestToday?.id ?? null;
+      await get().selectThread(target);
+    } catch (err) {
+      get().pushToast({ tone: "error", message: errMsg(err) });
+    }
+  },
+
+  selectThread: async (id) => {
+    set({ activeThreadId: id, messages: [] });
+    if (!id) return;
+    try {
+      const messages = await dataClient.agentMessages(id, 300);
+      if (get().activeThreadId === id) set({ messages });
+    } catch (err) {
+      get().pushToast({ tone: "error", message: errMsg(err) });
+    }
+  },
+
+  newThread: async () => {
+    const t = await dataClient.agentCreateThread();
+    set((s) => ({ threads: [t, ...s.threads] }));
+    await get().selectThread(t.id);
+  },
+
+  sendToAgent: async (message, opts) => {
+    const text = message.trim();
+    if (!text || get().agentRunning) return null;
+    const threadId = get().activeThreadId;
+    const optimistic: AgentMessageRecord = {
+      id: `local-${uid()}`,
+      threadId: threadId ?? "",
+      runId: null,
+      role: "user",
+      content: text,
+      reasoning: null,
+      toolCalls: [],
+      toolCallId: null,
+      toolName: null,
+      createdAt: new Date().toISOString()
+    };
+    set((s) => ({
+      agentRunning: true,
+      liveSteps: [],
+      messages: [...s.messages, optimistic],
+      inlineReply: opts?.inline ? { text: "", run: null } : s.inlineReply
+    }));
+    try {
+      const run = await dataClient.agentSend(threadId, text, opts?.purpose);
+      set({ lastRun: run });
+      if (opts?.inline) set({ inlineReply: { text: run.finalMessage, run } });
+      if (run.threadId && run.threadId !== get().activeThreadId) set({ activeThreadId: run.threadId });
+      await Promise.all([get().refreshDay(), get().refreshGoalsAndSections(), get().loadThreads()]);
+      if (get().activeTab === "review") void get().refreshReviews();
+      if (get().activeTab === "blueprint") void get().refreshBlueprint();
+      if (run.actions.some((a) => a.tool === "remember" || a.tool === "forget")) void get().refreshMemories();
+      get().pulseMood(run.actions.some((a) => a.ok && a.tool === "complete_task") ? "celebrate" : "happy");
+      return run;
+    } catch (err) {
+      const msg = errMsg(err);
+      if (opts?.inline) set({ inlineReply: { text: "", run: null, error: msg } });
+      get().pushToast({ tone: "error", message: msg });
+      get().pulseMood("worried");
+      await get().loadThreads();
+      return null;
+    } finally {
+      set({ agentRunning: false });
+    }
+  },
+
+  handleAgentEvent: (e) => {
+    set((s) => {
+      const steps = [...s.liveSteps];
+      switch (e.kind) {
+        case "runStarted":
+          return { liveSteps: [] };
+        case "thinking":
+          steps.push({ id: uid(), kind: "thinking", text: e.text, done: true });
+          return { liveSteps: steps.slice(-12) };
+        case "assistantMessage":
+          steps.push({ id: uid(), kind: "text", text: e.content, done: true });
+          return { liveSteps: steps.slice(-12) };
+        case "toolCall":
+          steps.push({ id: e.callId, kind: "tool", name: e.name, text: e.arguments });
+          return { liveSteps: steps.slice(-12) };
+        case "toolResult": {
+          const idx = steps.findIndex((x) => x.id === e.callId);
+          if (idx >= 0) steps[idx] = { ...steps[idx], text: e.summary, ok: e.ok, done: true };
+          else steps.push({ id: e.callId, kind: "tool", name: e.name, text: e.summary, ok: e.ok, done: true });
+          return { liveSteps: steps.slice(-12) };
+        }
+        default:
+          return {};
+      }
+    });
+  },
+
+  undoRun: async (runId) => {
+    try {
+      const res = await dataClient.agentUndo(runId);
+      await Promise.all([get().refreshDay(), get().refreshGoalsAndSections(), get().loadThreads()]);
+      const inline = get().inlineReply;
+      if (inline?.run?.id === runId) set({ inlineReply: { ...inline, run: { ...inline.run, undoable: false, status: "undone" } } });
+      if (get().lastRun?.id === runId) set({ lastRun: { ...get().lastRun!, undoable: false, status: "undone" } });
+      get().pushToast({
+        tone: "info",
+        message: res.skippedConflicts > 0 ? `已撤销（${res.skippedConflicts} 处你之后改过的地方保留不动）` : "已撤销这次的全部改动 ↩️"
+      });
+    } catch (err) {
+      get().pushToast({ tone: "error", message: errMsg(err) });
+    }
+  },
+
+  clearInlineReply: () => set({ inlineReply: null }),
+
+  startTimer: (task) => {
+    const cur = get().timer;
+    if (cur && cur.taskId !== task.id) {
+      get().pushToast({ tone: "info", message: `先结束「${cur.title}」的计时再开新的哦` });
+      return;
+    }
+    const t: FocusTimer = { taskId: task.id, title: task.title, startedAt: Date.now(), accumulatedMs: cur?.accumulatedMs ?? 0 };
+    saveTimer(t);
+    set({ timer: t });
+    get().pulseMood("focused", 3000);
+  },
+  pauseTimer: () => {
+    const t = get().timer;
+    if (!t || t.startedAt === 0) return;
+    const next = { ...t, accumulatedMs: timerElapsedMs(t), startedAt: 0 };
+    saveTimer(next);
+    set({ timer: next });
+  },
+  resumeTimer: () => {
+    const t = get().timer;
+    if (!t || t.startedAt > 0) return;
+    const next = { ...t, startedAt: Date.now() };
+    saveTimer(next);
+    set({ timer: next });
+  },
+  stopTimer: async (save) => {
+    const t = get().timer;
+    saveTimer(null);
+    set({ timer: null });
+    if (!t || !save) return;
+    const minutes = Math.round(timerElapsedMs(t) / 60000);
+    if (minutes < 1) {
+      get().pushToast({ tone: "info", message: "不到 1 分钟，没有记录～" });
+      return;
+    }
+    try {
+      await dataClient.logTime({ taskId: t.taskId, minutes, source: "timer", date: get().todayDate });
+      await get().refreshDay();
+      get().pushToast({ tone: "success", message: `⏱️ 「${t.title}」记录了 ${minutes} 分钟` });
+    } catch (err) {
+      get().pushToast({ tone: "error", message: errMsg(err) });
+    }
   }
 }));

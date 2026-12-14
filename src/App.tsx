@@ -3,38 +3,47 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { register, unregisterAll } from "@tauri-apps/plugin-global-shortcut";
 import {
   BarChart3,
-  BookOpen,
-  CalendarRange,
-  Coins,
-  Compass,
   Feather,
+  Map,
+  MessageCircleHeart,
   Moon,
   PictureInPicture2,
+  Repeat,
   Settings,
   Sparkles,
-  Sun
+  Sun,
+  SunMedium
 } from "lucide-react";
 import { dataClient } from "./api/tauriTransport";
+import { CelebrationLayer } from "./components/Celebrations";
+import { FocusTimerWidget } from "./components/FocusTimer";
+import { Mascot } from "./components/Mascot";
 import { LightboxModal, ToastStack } from "./components/PaperUI";
+import { StickerBook } from "./components/StickerBook";
+import { AgentView } from "./features/agent/AgentView";
+import { BlueprintView } from "./features/blueprint/BlueprintView";
 import { HabitsMallView } from "./features/habits/HabitsMallView";
 import { InsightsView } from "./features/insights/InsightsView";
 import { NotesReviewView } from "./features/notes/NotesReviewView";
 import { OverlayCard } from "./features/overlay/OverlayCard";
 import { QuickCaptureModal } from "./features/overlay/QuickCaptureModal";
-import { PlanStudioView } from "./features/plan/PlanStudioView";
+import { ReviewView } from "./features/review/ReviewView";
 import { SettingsView } from "./features/settings/SettingsView";
 import { TodayView } from "./features/today/TodayView";
+import { useMascotMood } from "./hooks/useMascotMood";
 import { useAppStore } from "./stores/useAppStore";
 import type { TabKey } from "./types";
 import { formatCoins, isEditableTarget, todayYmd } from "./utils/format";
 import { normalizeGlobalAccelerator, shortcutMatches } from "./utils/shortcuts";
 
-const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: typeof BookOpen }> = [
-  { key: "today", label: "今日手账", icon: BookOpen },
-  { key: "plan", label: "规划工作台", icon: Compass },
+const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: typeof SunMedium }> = [
+  { key: "today", label: "今天", icon: SunMedium },
+  { key: "agent", label: "团子", icon: MessageCircleHeart },
+  { key: "blueprint", label: "蓝图", icon: Map },
+  { key: "review", label: "复习", icon: Repeat },
   { key: "habits", label: "习惯与商城", icon: Sparkles },
-  { key: "notes", label: "速记与回顾", icon: Feather },
-  { key: "insights", label: "成就与节奏", icon: BarChart3 }
+  { key: "notes", label: "速记", icon: Feather },
+  { key: "insights", label: "成就", icon: BarChart3 }
 ];
 
 export default function App() {
@@ -48,42 +57,52 @@ export default function App() {
     todayDate,
     toasts,
     lightboxSrc,
+    dayBundle,
+    reviewQueue,
     setActiveTab,
     setOverlay,
     setSettings,
     openQuickCapture,
+    setStickerBookOpen,
     dismissToast,
     closeLightbox,
     bootstrap,
-    refreshDay,
+    initDay,
+    handleAgentEvent,
     pushToast
   } = useAppStore();
-
+  const mood = useMascotMood();
   const [mdToggleSignal, setMdToggleSignal] = useState(0);
 
-  // Bootstrap once on mount
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
 
-  // Apply warm paper Light / Lamp Dark theme & font scale
+  // Agent progress streams in from the backend.
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    void dataClient.onAgentEvent(handleAgentEvent).then((fn) => {
+      off = fn;
+    });
+    return () => off?.();
+  }, [handleAgentEvent]);
+
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", settings.themeMode || "light");
     document.documentElement.style.setProperty("--font-scale", String(settings.fontScale || 1));
   }, [settings.themeMode, settings.fontScale]);
 
-  // Midnight rollover detector (fixes v1 stale-day bug!)
+  // Midnight rollover: open the new day (scheduler runs once, stale routine instances expire).
   useEffect(() => {
     const timer = window.setInterval(() => {
       const nowDay = todayYmd();
       if (todayDate && nowDay !== todayDate) {
-        void refreshDay(nowDay);
+        void initDay(nowDay).then(() => void useAppStore.getState().backgroundAi());
       }
     }, 60_000);
     return () => window.clearInterval(timer);
-  }, [todayDate, refreshDay]);
+  }, [todayDate, initDay]);
 
-  // Persist logical window metrics cleanly on close
   useEffect(() => {
     const onUnload = () => {
       void dataClient.saveWindowMetrics().catch(() => undefined);
@@ -92,7 +111,6 @@ export default function App() {
     return () => window.removeEventListener("beforeunload", onUnload);
   }, []);
 
-  // Stable action dispatcher via ref (eliminates v1 shortcut unregister/re-register race!)
   const actionHandlerRef = useRef<(actionId: string) => Promise<void>>(async () => {});
   actionHandlerRef.current = async (actionId: string) => {
     try {
@@ -123,7 +141,7 @@ export default function App() {
           setActiveTab("today");
           break;
         case "open_plan":
-          setActiveTab("plan");
+          setActiveTab("blueprint");
           break;
         case "open_habits":
           setActiveTab("habits");
@@ -140,13 +158,11 @@ export default function App() {
     }
   };
 
-  // In-app keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const inApp = shortcuts.filter((s) => s.scope === "in_app" && s.enabled);
       const matched = inApp.find((s) => shortcutMatches(event, s.accelerator));
       if (!matched) return;
-      // Allow Cmd+E to toggle MD mode even from inside inputs, block others when editing text
       if (matched.actionId !== "toggle_md_mode" && isEditableTarget(event.target)) return;
       event.preventDefault();
       void actionHandlerRef.current(matched.actionId);
@@ -155,30 +171,25 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [shortcuts]);
 
-  // Global OS shortcuts — ONLY re-registers when `shortcuts` config actually changes!
   useEffect(() => {
+    if (!("__TAURI_INTERNALS__" in window)) return;
     let cancelled = false;
     const bindGlobals = async () => {
       try {
         await unregisterAll();
         if (cancelled) return;
-        const globals = shortcuts.filter((s) => s.scope === "global" && s.enabled);
-        for (const item of globals) {
+        for (const item of shortcuts.filter((s) => s.scope === "global" && s.enabled)) {
           const acc = normalizeGlobalAccelerator(item.accelerator);
           if (!acc) continue;
           await register(acc, (event) => {
-            if (event.state === "Pressed") {
-              void actionHandlerRef.current(item.actionId);
-            }
+            if (event.state === "Pressed") void actionHandlerRef.current(item.actionId);
           });
         }
       } catch {
-        // Ignore OS-level shortcut conflicts gracefully
+        // OS-level conflicts are ignored
       }
     };
-    if (shortcuts.length > 0) {
-      void bindGlobals();
-    }
+    if (shortcuts.length > 0) void bindGlobals();
     return () => {
       cancelled = true;
       void unregisterAll().catch(() => undefined);
@@ -186,20 +197,18 @@ export default function App() {
   }, [shortcuts]);
 
   const handleToggleTheme = async () => {
-    const nextMode: "light" | "dark" = settings.themeMode === "dark" ? "light" : "dark";
-    const next = { ...settings, themeMode: nextMode };
+    const next = { ...settings, themeMode: (settings.themeMode === "dark" ? "light" : "dark") as "light" | "dark" };
     setSettings(next);
     try {
       await dataClient.saveSettings(next);
     } catch {
-      // ignore transient save error
+      // transient
     }
   };
 
   const handleToggleOverlay = async () => {
     try {
-      const next = await dataClient.toggleOverlay(!overlay.enabled);
-      setOverlay(next);
+      setOverlay(await dataClient.toggleOverlay(!overlay.enabled));
     } catch (err) {
       pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
     }
@@ -207,167 +216,149 @@ export default function App() {
 
   if (!initialized) {
     return (
-      <div className="flex h-full items-center justify-center bg-canvas text-ink">
-        <div className="text-center space-y-1">
-          <h1 className="font-serif text-2xl font-bold">DailyTodo</h1>
-          <p className="text-xs text-ink-muted">正在翻开今日手账...</p>
-        </div>
+      <div className="flex h-full flex-col items-center justify-center gap-3 bg-canvas text-ink">
+        <Mascot mood="sleepy" size={88} />
+        <p className="text-sm text-ink-muted">{settings.mascotName}正在醒过来…</p>
       </div>
     );
   }
 
-  // Compact Warm Desk Overlay Mode
   if (overlay.enabled) {
     return (
       <>
         <OverlayCard />
         <QuickCaptureModal />
+        <CelebrationLayer />
         <ToastStack toasts={toasts} onDismiss={dismissToast} />
         <LightboxModal src={lightboxSrc} onClose={closeLightbox} />
       </>
     );
   }
 
+  const badge = (key: TabKey): number | null => {
+    if (key === "review") return reviewQueue?.due.length ?? (dayBundle?.tasks.filter((t) => t.tier === "review" && t.status === "pending").length || null);
+    return null;
+  };
+
   return (
     <div className="flex h-full flex-col bg-canvas text-ink md:flex-row">
-      {/* Desktop Warm Sidebar */}
-      <aside className="hidden w-56 shrink-0 flex-col justify-between border-r border-hairline bg-surface/85 p-4 md:flex">
-        <div className="space-y-6">
-          <div className="px-2">
-            <div className="flex items-center gap-2">
-              <CalendarRange className="h-5 w-5 text-terracotta" />
-              <h1 className="font-serif text-lg font-bold tracking-tight text-ink">DailyTodo</h1>
+      <aside className="hidden w-60 shrink-0 flex-col justify-between border-r border-hairline bg-surface/70 p-4 backdrop-blur md:flex">
+        <div className="space-y-5">
+          <button type="button" onClick={() => setActiveTab("agent")} className="flex w-full items-center gap-2 rounded-panel px-1 text-left" title={`和${settings.mascotName}聊聊`}>
+            <Mascot mood={mood} size={52} />
+            <div>
+              <p className="font-serif text-lg font-bold leading-tight text-ink">DailyTodo</p>
+              <p className="text-xs text-ink-muted">和{settings.mascotName}一起推进</p>
             </div>
-            <p className="mt-0.5 text-[11px] text-ink-muted">个人成长手账 · v2</p>
-          </div>
-
-          {/* Bounded Coin Balance Pill */}
-          <button
-            type="button"
-            onClick={() => setActiveTab("habits")}
-            className="flex w-full items-center justify-between rounded-xl border border-amberink/30 bg-amberink-soft/65 px-3 py-2 text-left transition-colors hover:bg-amberink-soft"
-          >
-            <span className="flex items-center gap-1.5 text-xs font-medium text-amberink">
-              <Coins className="h-4 w-4" />
-              手账金币
-            </span>
-            <strong className="font-serif text-base font-bold text-amberink tabular-nums">
-              {formatCoins(coinBalance)}
-            </strong>
           </button>
 
-          {/* Primary Navigation */}
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab("habits")}
+              title="金币：去商城兑换奖励"
+              className="flex flex-1 items-center justify-between rounded-row bg-amberink-soft px-3 py-2 text-left hover:brightness-[0.98]"
+            >
+              <span className="text-base">🪙</span>
+              <strong className="font-round text-base font-bold text-amberink num">{formatCoins(coinBalance)}</strong>
+            </button>
+            <button
+              type="button"
+              onClick={() => setStickerBookOpen(true)}
+              title="贴纸册"
+              className="flex items-center gap-1 rounded-row bg-terracotta-soft px-3 py-2 hover:brightness-[0.98]"
+            >
+              <span className="text-base">🍡</span>
+              <strong className="font-round text-sm font-bold text-terracotta num">{dayBundle?.stickerCount ?? 0}</strong>
+            </button>
+          </div>
+
           <nav className="space-y-1">
             {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
               const active = activeTab === key;
+              const n = badge(key);
               return (
                 <button
                   key={key}
                   type="button"
                   onClick={() => setActiveTab(key)}
-                  className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm transition-colors ${
-                    active
-                      ? "bg-subtle font-semibold text-ink shadow-sm"
-                      : "text-ink-muted hover:bg-subtle/60 hover:text-ink"
+                  className={`flex w-full items-center gap-2.5 rounded-row px-3 py-2 text-sm transition-colors ${
+                    active ? "bg-sage-soft font-semibold text-ink" : "text-ink-muted hover:bg-subtle hover:text-ink"
                   }`}
                 >
-                  <Icon className={`h-4 w-4 ${active ? "text-terracotta" : ""}`} />
-                  {label}
+                  <Icon className={`h-4 w-4 ${active ? "text-sage" : ""}`} />
+                  <span className="flex-1 text-left">{label}</span>
+                  {n ? <span className="rounded-full bg-lavender-soft px-1.5 font-round text-[11px] font-bold text-lavender num">{n}</span> : null}
                 </button>
               );
             })}
           </nav>
         </div>
 
-        {/* Bottom Utility Actions */}
         <div className="space-y-1.5 border-t border-hairline pt-3">
           <button
             type="button"
             onClick={() => openQuickCapture("note")}
-            className="flex w-full items-center gap-2 rounded-xl border border-dashed border-hairline px-3 py-1.5 text-xs text-ink-muted hover:border-sage hover:text-ink"
+            className="flex w-full items-center gap-2 rounded-row border border-dashed border-hairline px-3 py-1.5 text-xs text-ink-muted hover:border-sage hover:text-ink"
           >
             <Feather className="h-3.5 w-3.5 text-sage" />
-            随手速记 / 快录
+            随手记一笔
           </button>
-
           <div className="flex items-center justify-between gap-1 pt-1">
             <button
               type="button"
               onClick={() => setActiveTab("settings")}
-              className={`flex flex-1 items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs ${
-                activeTab === "settings"
-                  ? "bg-subtle font-semibold text-ink"
-                  : "text-ink-muted hover:bg-subtle/60 hover:text-ink"
+              className={`flex flex-1 items-center gap-2 rounded-row px-2.5 py-1.5 text-xs ${
+                activeTab === "settings" ? "bg-subtle font-semibold text-ink" : "text-ink-muted hover:bg-subtle hover:text-ink"
               }`}
             >
               <Settings className="h-3.5 w-3.5" />
               设置
             </button>
-            <button
-              type="button"
-              onClick={() => void handleToggleOverlay()}
-              title="切换桌角悬浮手账卡"
-              className="rounded-xl p-2 text-ink-muted hover:bg-subtle hover:text-ink"
-            >
+            <button type="button" onClick={() => void handleToggleOverlay()} title="切换桌角悬浮卡" className="rounded-row p-2 text-ink-muted hover:bg-subtle hover:text-ink">
               <PictureInPicture2 className="h-4 w-4" />
             </button>
             <button
               type="button"
               onClick={() => void handleToggleTheme()}
-              title={settings.themeMode === "dark" ? "切回日光手账" : "切到台灯夜读"}
-              className="rounded-xl p-2 text-ink-muted hover:bg-subtle hover:text-ink"
+              title={settings.themeMode === "dark" ? "切回白天" : "切到夜祭"}
+              className="rounded-row p-2 text-ink-muted hover:bg-subtle hover:text-ink"
             >
-              {settings.themeMode === "dark" ? (
-                <Sun className="h-4 w-4 text-amberink" />
-              ) : (
-                <Moon className="h-4 w-4" />
-              )}
+              {settings.themeMode === "dark" ? <Sun className="h-4 w-4 text-amberink" /> : <Moon className="h-4 w-4" />}
             </button>
           </div>
         </div>
       </aside>
 
-      {/* Main Content Area */}
-      <main className="flex-1 overflow-y-auto px-4 py-5 md:px-8 md:py-6">
+      <main className="flex-1 overflow-y-auto px-4 py-5 md:px-8 md:py-7">
         {activeTab === "today" && <TodayView mdModeToggleSignal={mdToggleSignal} />}
-        {activeTab === "plan" && <PlanStudioView mdModeToggleSignal={mdToggleSignal} />}
+        {activeTab === "agent" && <AgentView />}
+        {activeTab === "blueprint" && <BlueprintView />}
+        {activeTab === "review" && <ReviewView />}
         {activeTab === "habits" && <HabitsMallView />}
         {activeTab === "notes" && <NotesReviewView />}
         {activeTab === "insights" && <InsightsView />}
         {activeTab === "settings" && <SettingsView />}
       </main>
 
-      {/* Mobile / Narrow-Screen Bottom Tab Bar (Phase 2 iPhone PWA Ready!) */}
       <nav className="flex items-center justify-around border-t border-hairline bg-surface px-1 py-1.5 md:hidden">
-        {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
-          const active = activeTab === key;
-          return (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setActiveTab(key)}
-              className={`flex flex-col items-center gap-0.5 rounded-lg px-2 py-1 text-[10px] ${
-                active ? "font-semibold text-terracotta" : "text-ink-muted"
-              }`}
-            >
-              <Icon className="h-4 w-4" />
-              {label.slice(0, 2)}
-            </button>
-          );
-        })}
-        <button
-          type="button"
-          onClick={() => setActiveTab("settings")}
-          className={`flex flex-col items-center gap-0.5 rounded-lg px-2 py-1 text-[10px] ${
-            activeTab === "settings" ? "font-semibold text-terracotta" : "text-ink-muted"
-          }`}
-        >
-          <Settings className="h-4 w-4" />
-          设置
-        </button>
+        {[...NAV_ITEMS.slice(0, 4), { key: "settings" as TabKey, label: "设置", icon: Settings }].map(({ key, label, icon: Icon }) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setActiveTab(key)}
+            className={`flex flex-col items-center gap-0.5 rounded-lg px-2 py-1 text-[10px] ${activeTab === key ? "font-semibold text-sage" : "text-ink-muted"}`}
+          >
+            <Icon className="h-4 w-4" />
+            {label.slice(0, 2)}
+          </button>
+        ))}
       </nav>
 
+      <FocusTimerWidget />
       <QuickCaptureModal />
+      <StickerBook />
+      <CelebrationLayer />
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
       <LightboxModal src={lightboxSrc} onClose={closeLightbox} />
     </div>

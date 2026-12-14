@@ -2,44 +2,74 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * Wagashi palette — "matcha milk" day theme and "night festival" dark theme.
+ * Token names are kept from v2 so every view restyles at once:
+ *   sage → matcha (actions) · terracotta → sakura (core / celebration)
+ *   amber → yuzu (coins) · lavender (reviews) · ramune (fragment time)
+ */
 :root,
 [data-theme="light"] {
-  --bg-canvas: #f6f1e7;
-  --bg-surface: #fcf9f2;
-  --bg-subtle: #efe8dc;
-  --border-hairline: #e4dac9;
-  --ink-primary: #2c2621;
-  --ink-muted: #7a6f64;
+  --bg-canvas: #eef6f0;
+  --bg-surface: #ffffff;
+  --bg-subtle: #e3f0e7;
+  --border-hairline: #d3e6d9;
+  --ink-primary: #3b2a3f;
+  --ink-muted: #7e6f84;
 
-  --accent-sage: #4e7a5b;
-  --accent-sage-soft: #e7f0ea;
-  --accent-terracotta: #c46849;
-  --accent-terracotta-soft: #f7e7e1;
-  --accent-amber: #c78a28;
-  --accent-amber-soft: #f8eed9;
-  --accent-danger: #b5473c;
-  --accent-danger-soft: #f9e4e1;
+  --accent-sage: #3e9e6a;
+  --accent-sage-soft: #ddf2e4;
+  --accent-terracotta: #f0607f;
+  --accent-terracotta-soft: #ffe3ea;
+  --accent-amber: #c98a00;
+  --accent-amber-fill: #ffc94a;
+  --accent-amber-soft: #fff3cc;
+  --accent-danger: #d9485f;
+  --accent-danger-soft: #fde2e6;
+  --accent-lavender: #7a66e8;
+  --accent-lavender-soft: #ece8ff;
+  --accent-ramune: #1f93cc;
+  --accent-ramune-soft: #ddf2fc;
 
+  --dango-pink: #ffb3c4;
+  --dango-white: #fff8ee;
+  --dango-green: #a9dbb4;
+  --mochi-body: #ffffff;
+  --mochi-shade: #e7f3ea;
+
+  --shadow-color: 59 42 63;
   --font-scale: 1;
 }
 
 [data-theme="dark"] {
-  --bg-canvas: #1c1917;
-  --bg-surface: #24201d;
-  --bg-subtle: #2e2925;
-  --border-hairline: #3a332d;
-  --ink-primary: #ede6da;
-  --ink-muted: #a09588;
+  --bg-canvas: #1b1a2e;
+  --bg-surface: #25233d;
+  --bg-subtle: #2e2b4a;
+  --border-hairline: #3b3860;
+  --ink-primary: #f3eef8;
+  --ink-muted: #a9a2c0;
 
-  --accent-sage: #6fa07d;
-  --accent-sage-soft: #263329;
-  --accent-terracotta: #d97d5e;
-  --accent-terracotta-soft: #3a2620;
-  --accent-amber: #e0a646;
-  --accent-amber-soft: #382e1d;
-  --accent-danger: #d96b60;
-  --accent-danger-soft: #3a2220;
+  --accent-sage: #6fd39b;
+  --accent-sage-soft: #24413a;
+  --accent-terracotta: #ff8aa3;
+  --accent-terracotta-soft: #4a2a3d;
+  --accent-amber: #ffd36b;
+  --accent-amber-fill: #ffc94a;
+  --accent-amber-soft: #463b22;
+  --accent-danger: #ff7a8c;
+  --accent-danger-soft: #4a2531;
+  --accent-lavender: #b4a8ff;
+  --accent-lavender-soft: #35305e;
+  --accent-ramune: #7fd0f7;
+  --accent-ramune-soft: #213a52;
 
+  --dango-pink: #ff9fb5;
+  --dango-white: #efe6ff;
+  --dango-green: #86cfa0;
+  --mochi-body: #f6f1ff;
+  --mochi-shade: #d9d0f0;
+
+  --shadow-color: 0 0 0;
   --font-scale: 1;
 }
 
@@ -55,42 +85,61 @@
     -webkit-font-smoothing: antialiased;
   }
 
-  /* Subtle warm analog paper texture without noisy gradients */
   body {
-    background-image: radial-gradient(rgba(122, 111, 100, 0.055) 1px, transparent 0);
-    background-size: 20px 20px;
+    /* faint sesame-seed dots */
+    background-image: radial-gradient(rgb(var(--shadow-color) / 0.05) 1.2px, transparent 0);
+    background-size: 22px 22px;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-sage);
+    outline-offset: 2px;
+    border-radius: 8px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
   }
 }
 
-.tabular-nums {
+.tabular-nums,
+.num {
   font-variant-numeric: tabular-nums;
 }
 
-/* Subtle custom scrollbars matching paper tone */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
 }
-
 ::-webkit-scrollbar-track {
   background: transparent;
 }
-
 ::-webkit-scrollbar-thumb {
   background: var(--border-hairline);
   border-radius: 999px;
 }
-
 ::-webkit-scrollbar-thumb:hover {
   background: var(--ink-muted);
 }
 
-/* Stamp / paper micro-styling */
+/* Paper surfaces: hierarchy by radius — hero 28px, panels 20px, rows 14px. */
 .paper-card {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-hairline);
-  border-radius: 14px;
-  box-shadow: 0 1px 2px rgba(44, 38, 33, 0.04), 0 4px 12px rgba(44, 38, 33, 0.03);
+  border-radius: 20px;
+  box-shadow: 0 1px 0 rgb(var(--shadow-color) / 0.03), 0 8px 24px -12px rgb(var(--shadow-color) / 0.12);
+}
+
+.hero-card {
+  background-color: var(--bg-surface);
+  border-radius: 28px;
+  box-shadow: 0 2px 0 rgb(var(--shadow-color) / 0.04), 0 18px 40px -22px rgb(var(--shadow-color) / 0.25);
 }
 
 .stamp-pill {
@@ -98,10 +147,91 @@
   border-radius: 999px;
 }
 
-/* Markdown rendered content styling */
+/* Speech bubble with a tail pointing at the mascot (left). */
+.speech {
+  position: relative;
+  background: var(--bg-surface);
+  border: 1.5px solid var(--border-hairline);
+  border-radius: 22px;
+}
+.speech::before {
+  content: "";
+  position: absolute;
+  left: -9px;
+  top: 26px;
+  width: 16px;
+  height: 16px;
+  background: var(--bg-surface);
+  border-left: 1.5px solid var(--border-hairline);
+  border-bottom: 1.5px solid var(--border-hairline);
+  transform: rotate(45deg);
+  border-bottom-left-radius: 4px;
+}
+
+/* Mascot idle life: a slow breath and a swaying sprout. */
+@keyframes mochi-breathe {
+  0%,
+  100% {
+    transform: scale(1, 1);
+  }
+  50% {
+    transform: scale(1.025, 0.975);
+  }
+}
+@keyframes sprout-sway {
+  0%,
+  100% {
+    transform: rotate(-6deg);
+  }
+  50% {
+    transform: rotate(8deg);
+  }
+}
+@keyframes blink {
+  0%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  95% {
+    transform: scaleY(0.1);
+  }
+}
+@keyframes zzz {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.6);
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(10px, -18px) scale(1);
+  }
+}
+.mochi-breathe {
+  transform-origin: 50% 100%;
+  animation: mochi-breathe 3.6s ease-in-out infinite;
+}
+.mochi-sprout {
+  transform-origin: 50% 100%;
+  transform-box: fill-box;
+  animation: sprout-sway 4.2s ease-in-out infinite;
+}
+.mochi-eye {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: blink 5.5s infinite;
+}
+.mochi-zzz {
+  animation: zzz 2.4s ease-out infinite;
+}
+
+/* Markdown rendered content */
 .journal-prose p {
   margin: 0.25rem 0;
-  line-height: 1.65;
+  line-height: 1.7;
 }
 .journal-prose ul,
 .journal-prose ol {
@@ -117,25 +247,36 @@
 .journal-prose h1,
 .journal-prose h2,
 .journal-prose h3 {
-  font-weight: 600;
-  margin: 0.6rem 0 0.3rem;
+  font-family: "Yuanti SC", "YuanTi SC", "PingFang SC", ui-rounded, sans-serif;
+  font-weight: 700;
+  margin: 0.7rem 0 0.3rem;
 }
 .journal-prose code {
   background: var(--bg-subtle);
   padding: 0.1rem 0.35rem;
-  border-radius: 4px;
+  border-radius: 6px;
   font-size: 0.88em;
 }
 .journal-prose pre {
   background: var(--bg-subtle);
   padding: 0.75rem;
-  border-radius: 8px;
+  border-radius: 12px;
   overflow-x: auto;
   margin: 0.4rem 0;
+  white-space: pre-wrap;
 }
 .journal-prose blockquote {
   border-left: 3px solid var(--accent-terracotta);
   padding-left: 0.75rem;
   color: var(--ink-muted);
   margin: 0.4rem 0;
+}
+.journal-prose table {
+  border-collapse: collapse;
+  margin: 0.4rem 0;
+}
+.journal-prose th,
+.journal-prose td {
+  border: 1px solid var(--border-hairline);
+  padding: 0.2rem 0.5rem;
 }

@@ -43,9 +43,45 @@ pub fn today_date_for_tz(timezone: &str) -> NaiveDate {
     }
 }
 
+thread_local! {
+    /// Test hook: pretend "today" is a fixed date on this thread.
+    static TODAY_OVERRIDE: std::cell::Cell<Option<NaiveDate>> = const { std::cell::Cell::new(None) };
+}
+
+/// Pins "today" for the current thread (tests / simulations). `None` restores the clock.
+pub fn set_today_override(d: Option<NaiveDate>) {
+    TODAY_OVERRIDE.with(|c| c.set(d));
+}
+
 pub fn today_date_by_settings(conn: &Connection) -> CmdResult<NaiveDate> {
+    if let Some(d) = TODAY_OVERRIDE.with(|c| c.get()) {
+        return Ok(d);
+    }
     let settings = get_app_settings(conn)?;
     Ok(today_date_for_tz(&settings.timezone))
+}
+
+/// Local wall-clock time "HH:MM" in the configured timezone.
+pub fn local_time_hhmm(conn: &Connection) -> String {
+    let tz_str = get_app_settings(conn).map(|s| s.timezone).unwrap_or_default();
+    match tz_str.trim().parse::<chrono_tz::Tz>() {
+        Ok(tz) => Utc::now().with_timezone(&tz).format("%H:%M").to_string(),
+        Err(_) => chrono::Local::now().format("%H:%M").to_string(),
+    }
+}
+
+pub fn ymd(d: NaiveDate) -> String {
+    d.format("%Y-%m-%d").to_string()
+}
+
+/// Monday of the ISO week containing `d`.
+pub fn week_start_of(d: NaiveDate) -> NaiveDate {
+    use chrono::Datelike;
+    d - chrono::Duration::days(d.weekday().num_days_from_monday() as i64)
+}
+
+pub fn new_id() -> String {
+    Uuid::new_v4().to_string()
 }
 
 pub fn init_schema(conn: &Connection) -> CmdResult<()> {
@@ -275,7 +311,221 @@ pub fn init_schema(conn: &Connection) -> CmdResult<()> {
     )
     .map_err(|e| format!("初始化数据库结构失败: {e}"))?;
 
+    migrate_v3(conn)?;
     seed_defaults_if_empty(conn)?;
+    Ok(())
+}
+
+/// Current schema version stored in `PRAGMA user_version`.
+pub const SCHEMA_VERSION: i64 = 3;
+
+fn column_exists(conn: &Connection, table: &str, column: &str) -> CmdResult<bool> {
+    let mut stmt = conn
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(|e| e.to_string())?;
+    let names = stmt
+        .query_map([], |r| r.get::<_, String>(1))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(names.iter().any(|n| n.eq_ignore_ascii_case(column)))
+}
+
+fn add_column_if_missing(conn: &Connection, table: &str, column: &str, decl: &str) -> CmdResult<()> {
+    if !column_exists(conn, table, column)? {
+        conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl};"))
+            .map_err(|e| format!("迁移 {table}.{column} 失败: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Non-destructive v2 → v3 migration. Safe to run on every start.
+fn migrate_v3(conn: &Connection) -> CmdResult<()> {
+    // tasks: multi-day windows, actual time, scheduler bookkeeping
+    add_column_if_missing(conn, "tasks", "due_date", "TEXT")?;
+    add_column_if_missing(conn, "tasks", "actual_minutes", "INTEGER")?;
+    add_column_if_missing(conn, "tasks", "source", "TEXT NOT NULL DEFAULT 'manual'")?;
+    add_column_if_missing(conn, "tasks", "auto_key", "TEXT")?;
+    add_column_if_missing(conn, "tasks", "review_item_id", "TEXT")?;
+    add_column_if_missing(conn, "tasks", "slot", "TEXT NOT NULL DEFAULT 'focus'")?;
+    add_column_if_missing(conn, "tasks", "user_touched", "INTEGER NOT NULL DEFAULT 0")?;
+    add_column_if_missing(conn, "tasks", "done_date", "TEXT")?;
+    add_column_if_missing(conn, "tasks", "meta_json", "TEXT NOT NULL DEFAULT '{}'")?;
+    // goals become routines with a scheduling spec
+    add_column_if_missing(conn, "goals", "spec_json", "TEXT NOT NULL DEFAULT '{}'")?;
+    // day plans remember whether the scheduler already laid them out
+    add_column_if_missing(conn, "day_plans", "auto_planned_at", "TEXT")?;
+
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS time_logs (
+            id TEXT PRIMARY KEY,
+            log_date TEXT NOT NULL,
+            goal_id TEXT,
+            section_id TEXT,
+            task_id TEXT,
+            minutes INTEGER NOT NULL,
+            note TEXT,
+            source TEXT NOT NULL DEFAULT 'manual',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            deleted_at TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS routine_weeks (
+            id TEXT PRIMARY KEY,
+            goal_id TEXT NOT NULL,
+            week_start TEXT NOT NULL,
+            base_minutes INTEGER NOT NULL,
+            carry_in_minutes INTEGER NOT NULL DEFAULT 0,
+            target_minutes INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'normal',
+            reason TEXT NOT NULL DEFAULT '',
+            decided_by TEXT NOT NULL DEFAULT 'system',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            deleted_at TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS review_items (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            content_md TEXT NOT NULL DEFAULT '',
+            hint TEXT NOT NULL DEFAULT '',
+            source_task_id TEXT,
+            goal_id TEXT,
+            section_id TEXT,
+            base_minutes INTEGER NOT NULL DEFAULT 30,
+            fixed_minutes INTEGER,
+            stage INTEGER NOT NULL DEFAULT 0,
+            ease REAL NOT NULL DEFAULT 2.0,
+            interval_days INTEGER NOT NULL DEFAULT 1,
+            next_due_date TEXT,
+            last_reviewed_date TEXT,
+            lapses INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'active',
+            created_date TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            deleted_at TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS memories (
+            id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL DEFAULT 'fact',
+            content TEXT NOT NULL,
+            importance INTEGER NOT NULL DEFAULT 3,
+            pinned INTEGER NOT NULL DEFAULT 0,
+            source TEXT NOT NULL DEFAULT 'chat',
+            use_count INTEGER NOT NULL DEFAULT 0,
+            last_used_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            deleted_at TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS stickers (
+            id TEXT PRIMARY KEY,
+            sticker_key TEXT NOT NULL,
+            emoji TEXT NOT NULL,
+            name TEXT NOT NULL,
+            rarity TEXT NOT NULL,
+            reason TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            deleted_at TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS day_briefs (
+            id TEXT PRIMARY KEY,
+            plan_date TEXT NOT NULL UNIQUE,
+            content_md TEXT NOT NULL,
+            mood TEXT NOT NULL DEFAULT 'happy',
+            source TEXT NOT NULL DEFAULT 'local',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            deleted_at TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS agent_threads (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            deleted_at TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS agent_messages (
+            id TEXT PRIMARY KEY,
+            thread_id TEXT NOT NULL,
+            run_id TEXT,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL DEFAULT '',
+            reasoning TEXT,
+            tool_calls_json TEXT NOT NULL DEFAULT '[]',
+            tool_call_id TEXT,
+            tool_name TEXT,
+            seq INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            deleted_at TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS agent_runs (
+            id TEXT PRIMARY KEY,
+            thread_id TEXT,
+            purpose TEXT NOT NULL,
+            model TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'running',
+            final_message TEXT NOT NULL DEFAULT '',
+            actions_json TEXT NOT NULL DEFAULT '[]',
+            undo_blob BLOB,
+            tokens_in INTEGER NOT NULL DEFAULT 0,
+            tokens_out INTEGER NOT NULL DEFAULT 0,
+            error TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(due_date, status, deleted_at);
+        CREATE INDEX IF NOT EXISTS idx_tasks_auto_key ON tasks(auto_key, deleted_at);
+        CREATE INDEX IF NOT EXISTS idx_tasks_goal ON tasks(goal_id, status, deleted_at);
+        CREATE INDEX IF NOT EXISTS idx_time_logs_date ON time_logs(log_date, goal_id, deleted_at);
+        CREATE INDEX IF NOT EXISTS idx_time_logs_task ON time_logs(task_id, deleted_at);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_routine_weeks_key ON routine_weeks(goal_id, week_start);
+        CREATE INDEX IF NOT EXISTS idx_review_due ON review_items(status, next_due_date, deleted_at);
+        CREATE INDEX IF NOT EXISTS idx_agent_messages_thread ON agent_messages(thread_id, seq);
+        "#,
+    )
+    .map_err(|e| format!("迁移 v3 数据表失败: {e}"))?;
+
+    // Backfill completion dates / time logs for tasks completed under v2 so that
+    // weekly budgets and history have real numbers from day one.
+    let ver: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if ver < SCHEMA_VERSION {
+        conn.execute(
+            "UPDATE tasks SET done_date = plan_date WHERE status = 'done' AND done_date IS NULL",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO time_logs(id, log_date, goal_id, section_id, task_id, minutes, note, source, created_at, updated_at)
+             SELECT lower(hex(randomblob(16))), t.plan_date, t.goal_id, t.section_id, t.id, t.est_minutes, NULL, 'complete', t.updated_at, t.updated_at
+             FROM tasks t
+             WHERE t.status = 'done' AND t.deleted_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM time_logs l WHERE l.task_id = t.id AND l.deleted_at IS NULL)",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE tasks SET actual_minutes = est_minutes WHERE status = 'done' AND actual_minutes IS NULL",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))
+            .map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -310,11 +560,11 @@ fn seed_defaults_if_empty(conn: &Connection) -> CmdResult<()> {
     if section_count == 0 {
         let ts = now_utc();
         let defaults = [
-            ("科研", "#C46849", "项", 45, 25.0, 0),
-            ("英语", "#4E7A5B", "次", 30, 20.0, 1),
-            ("日语", "#5B7B8C", "课", 25, 15.0, 2),
-            ("开发与刷题", "#8B6F4E", "题", 30, 15.0, 3),
-            ("生活与运动", "#C78A28", "次", 15, 10.0, 4),
+            ("科研", "#F0607F", "项", 45, 25.0, 0),
+            ("英语", "#3E9E6A", "次", 30, 20.0, 1),
+            ("日语", "#7A66E8", "课", 25, 15.0, 2),
+            ("开发与刷题", "#1F93CC", "题", 30, 15.0, 3),
+            ("生活与运动", "#E0A100", "次", 15, 10.0, 4),
         ];
         for (name, color, unit, est, pts, order) in defaults {
             conn.execute(

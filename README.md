@@ -1,104 +1,101 @@
-# DailyTodo (Mac, Offline)
+# DailyTodo v3 · 和团子一起推进
 
-DailyTodo is a single-user local desktop app for macOS, built with Tauri + React + TypeScript + SQLite.
+一个跑在 macOS 上的个人计划执行软件（Tauri + React + Rust + SQLite），核心是一个能直接改你计划的 AI Agent「团子」。完全本地存储，没有账号、没有云同步。
 
-## Features
+## 这一版有什么
 
-- Habits: repeat check-ins, custom points, per-habit daily point cap.
-- Daily tasks: ad-hoc tasks and preset templates, daily reset, expire-today vs keep-k-days.
-- Carry-over tasks: pending tasks from previous days show `[YYYY-MM-DD]` prefix.
-- Points mall: add/delete rewards, redeem with debt floor and optional window-limit.
-- Floating mode: always-on-top window, lock/opacity/size persistence.
-- Theme customization: presets + advanced visual controls.
-- Shortcuts: in-app and global, customizable with conflict validation.
-- Backup: export/import JSON (replace or merge).
+| 能力 | 说明 |
+| --- | --- |
+| Agent 引擎 | 跟团子说「BBC 听完了，用了 45 分钟」「这三天精读 LGM 顺便跑代码」「今天只有 3 小时」，它用工具直接改计划（24 个工具），然后告诉你改了什么。每次运行的改动都能**一键撤销**。 |
+| 模型路由 | 日常对话、打卡、晨间简报 → `deepseek-flash`；每周规划、周期复盘 → `deepseek-v4-pro`（思考模式）。Provider 抽象成 `LlmProvider` trait，换别家模型只要改设置或加一个实现。 |
+| 记忆库 | 偏好 / 事实 / 规律 / 约束 / 目标。聊天时团子会自己记；晚上盖完体感印章会自动沉淀规律；可以在「团子 → 记忆」里置顶、修改、删除。 |
+| 常规计划 | 每天 / 指定星期 / 每周预算 / 每 2–3 天一次 / 有空再做；支持按星期换内容（周一三五长难句、周二四剑雅真题）、课程推进（LC W1–W12、S13–S24、新标日第 N 课第 M 个视频）、轻量版、提示词一键复制。 |
+| 多日任务 | 任务可以有 2–3 天的时间窗口，每天自动分摊进容量，显示「第 2/3 天」。 |
+| 周预算与透支 | 多做的时间抵扣到下周，但不低于保底；欠账每周减免一半、最多加 50%；整体完成率很低的一周不追加欠账。**轻松的被动任务（比如听课）超额 1.5 倍、而整体完成率低于 60% 时，下周会暂停它，或者把时间换给更费脑的替代练习。** |
+| 复习引擎 | 带复习策略的任务完成后自动生成复习卡，按 1 / 3 / 7 / 14 / 30 / 60 / 120 天的间隔回来；按「忘了 / 模糊 / 记得 / 秒答」调整间隔；每天在复习预算内插进当天计划，附建议时长。 |
+| 排程引擎 | 每天第一次打开时自动按常规、周预算、复习、容量排好当天（离线也能用），优先级 ≥ 4 的选为主线（最多 3 件）。忙的时候先压缩到最少时长，再把周预算的场次挪到别天，最后把低优先级降为余力。累的时候自动换轻量版。 |
+| 界面 | 和菓子配色（抹茶 / 樱花 / 柚子 / 波子汽水）、原创吉祥物团子会随状态变表情；主线任务串成一串三色团子；完成时撒彩纸、飘金币，随机掉落贴纸（主线全部完成必掉）；专注计时器把真实用时记到任务上。 |
 
-## Development
+你原来的金币、习惯商城、速记与艾宾浩斯回顾、Markdown 双向同步、悬浮卡、快捷键都还在。
 
-```bash
-npm install
-npm run tauri dev
-```
+## 第一次用
 
-## Build
+1. `npm install && npm run tauri dev`
+2. 打开「设置」：
+   - **AI 模型**：填 DeepSeek API Key（接口地址默认 `https://api.deepseek.com`），点「测试连接」。
+   - **排程与团子**：点「一键载入我的备考计划」。会建好雅思 / N1 / 科研的 19 个常规计划，以及 8 条目标和约束记忆。
+   - 按实际情况改每天的专注小时数（默认周一到周五 11 小时、周六 10、周日 9）。
+3. 回到「今天」，计划已经排好。
 
-```bash
-npm run tauri build
-```
+载入可以重复执行：已有的计划会更新，课程进度（做到哪道题、哪一课）保留。
 
-## Notes
+**需要你手动校准的两处：**「偏头鱼猫 N1 单词课」和「新标日中级」默认从第 1 课开始。在「蓝图」里编辑改成你的实际进度，或者直接跟团子说「新标日我学到第 5 课了」。
 
-- Data is stored in local SQLite under Tauri app data directory.
-- No account and no cloud sync by design.
+## 日常怎么用
 
-## Tech Stack
+- **做完了**：点勾就行，默认按预计时长记录。想记实际用时，用「⋯ → 填实际用时并完成」，或者点 ▶ 开专注计时器，结束后自动记入。
+- **跟团子说**：今天页顶部的输入框适合一句话的事，「团子」页适合多聊几句。
+- **临时有变**：「调整今天」里可以选「只有 3 / 6 小时」「有点累」「按常规重新排」「今天泡汤了」。
+- **提示词**：带提示词的任务（BBC、byte size Japanese、Tiffani & Keith）右侧有复制按钮。
+- **复习**：复习任务点勾会让你选记得的程度；「复习」页可以集中刷。
+- **每周一**：配置了 API Key 时，团子会在周一第一次打开时自动看一遍上周数据和本周预算，必要时调整，结果在「团子」里的「每周规划」对话中。
+- **晚上**：盖体感印章。连续两天「勉强 / 疲惫」，或者前一天标了「疲惫」，第二天会自动减量、换轻量版。
 
-- Tauri 2 for the native macOS desktop shell.
-- React 18 and TypeScript for the user interface.
-- Vite for local development and frontend builds.
-- SQLite through the Tauri backend for local-only data persistence.
-- Day.js, Marked, Turndown, and `@uiw/react-md-editor` for dates and rich Markdown editing.
-
-## Requirements
-
-- macOS.
-- Node.js 18 or newer.
-- npm.
-- Rust stable toolchain.
-- Tauri system prerequisites for macOS development.
-
-## Getting Started
-
-```bash
-npm install
-npm run tauri dev
-```
-
-The Tauri dev command starts the Vite frontend and opens the desktop application window.
-
-## Available Scripts
-
-```bash
-npm run dev       # Start the Vite web dev server only
-npm run build     # Type-check and build the frontend
-npm run preview   # Preview the production frontend build
-npm run tauri dev # Run the full Tauri desktop app in development
-npm run tauri build # Build the macOS desktop app bundle
-npm run test      # Run the Vitest test suite
-```
-
-## Project Structure
+## 架构
 
 ```text
-.
-|-- src/                 # React app, UI components, hooks, i18n, utilities
-|-- src-tauri/           # Tauri configuration and Rust backend entry points
-|-- index.html           # Vite HTML entry
-|-- package.json         # npm scripts and frontend dependencies
-|-- package-lock.json    # Locked npm dependency graph
-|-- tsconfig*.json       # TypeScript configuration
-`-- vite.config.ts       # Vite configuration
+src-tauri/
+├── core/                      # dailytodo-core：不依赖 Tauri，可以单独测试
+│   └── src/
+│       ├── db/                # SQLite schema + 原地迁移（v2 → v3，不丢数据）
+│       ├── models.rs          # 和前端共享的数据结构
+│       ├── domain/
+│       │   ├── planning.rs    # 任务 / 多日窗口 / 完成（计时、金币、复习、课程进度）
+│       │   ├── routines.rs    # RoutineSpec、课程推进
+│       │   ├── scheduler.rs   # 确定性排程引擎
+│       │   ├── budget.rs      # 周预算账本（透支、保底、欠账减免、舒适区漂移）
+│       │   ├── reviews.rs     # 间隔复习
+│       │   ├── timelog.rs     # 实际用时
+│       │   ├── memory.rs      # 长期记忆
+│       │   ├── presets.rs     # 雅思 / N1 / 科研 计划
+│       │   └── surprise.rs    # 贴纸
+│       └── agent/
+│           ├── llm.rs         # LlmProvider trait（与厂商无关）
+│           ├── openai.rs      # OpenAI 兼容实现（DeepSeek 思考模式 + reasoning_content 回传）
+│           ├── router.rs      # 用途 → 模型档位
+│           ├── tools.rs       # 24 个工具
+│           ├── prompts.rs     # 系统提示词 + 实时上下文快照
+│           ├── engine.rs      # Agent 循环、晨间简报、晚间沉淀
+│           ├── store.rs       # 对话线程 / 消息 / 运行记录
+│           └── undo.rs        # 基于 SQLite session changeset 的撤销
+└── src/                       # Tauri 外壳：commands、窗口
+src/                           # React 前端
+├── api/mockTransport.ts       # 浏览器里跑 `npm run dev` 时的演示数据
+├── components/                # 团子、三色团子、彩纸、贴纸册、计时器
+└── features/                  # today / agent / blueprint / review / …
 ```
 
-## Data and Privacy
+### 设计取舍
 
-DailyTodo is designed as an offline-first, single-user app. User data stays on the local machine in the Tauri application data directory. The app does not require an account and does not provide cloud sync by default.
+- **确定性引擎 + Agent 判断。** 预算计算、排程、复习间隔都是确定性的 Rust 代码，离线可用、可测试。Agent 调用这些工具，在上面做判断：换替代练习、解释原因、处理临时安排。
+- **只改自己排的任务。** 引擎生成的任务带 `auto_key`；你手动改过的（`user_touched`）、做完的、手动加的，重新排程时都不会动。
+- **撤销安全。** 每个修改型工具在 SAVEPOINT 里执行并记录 changeset，撤销时逆序反向应用。你之后又改过的行会跳过，不会被覆盖。
+- **DeepSeek 思考模式。** 带工具调用时，历史里每条 assistant 消息都必须回传 `reasoning_content`，否则接口返回 400。已处理；万一历史被拒，会自动用干净上下文重试一次。
+- **数据迁移。** 继续使用原来的 `dailytodo_v2.sqlite`，启动时自动补列、建新表，并把 v2 已完成任务的用时回填成时间记录，第一周的预算就有真实数据。
 
-Use the built-in JSON export/import feature to back up or migrate data. Import supports replacing existing data or merging with existing local data.
-
-## Distribution
-
-Create a production macOS app bundle with:
+## 开发与测试
 
 ```bash
-npm run tauri build
+npm install
+npm run tauri dev          # 完整桌面应用
+npm run dev                # 只跑前端（浏览器里自动使用演示数据）
+npm test                   # 前端单元测试
+cd src-tauri && cargo test -p dailytodo-core   # 核心逻辑测试（排程、预算、复习、Agent、撤销、迁移）
+npm run tauri build        # 打包 .app
 ```
 
-The generated bundle is written under `src-tauri/target/`. Build artifacts, local dependencies, editor settings, logs, and environment files are excluded by `.gitignore`.
+Agent 的测试用脚本化的假模型，不会访问网络。
 
-## Troubleshooting
+## 数据与隐私
 
-- If `npm run tauri dev` cannot find the Rust toolchain, install Rust stable and restart the terminal.
-- If the desktop window opens but the frontend is blank, run `npm run build` to catch TypeScript or Vite errors.
-- If global shortcuts do not work, check macOS permissions and conflicts with system shortcuts or other apps.
-- If local data looks wrong after import, restore from a previous JSON export and import with the desired replace or merge mode.
+所有数据都在本机的 Tauri 应用数据目录。API Key 只存本机，导出备份时会去掉。和模型通信只发生在你配置的接口地址上，发送内容是当天计划、常规计划摘要、记忆和对话。

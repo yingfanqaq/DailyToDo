@@ -1,8 +1,8 @@
 use rusqlite::Connection;
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Position, Size};
 
-use crate::db::{get_kv, set_kv, KV_NORMAL_WINDOW_STATE, KV_OVERLAY_STATE};
-use crate::models::{CmdResult, NormalWindowState, OverlayState};
+use dailytodo_core::db::{get_kv, set_kv, KV_NORMAL_WINDOW_STATE, KV_OVERLAY_STATE};
+use dailytodo_core::models::{CmdResult, NormalWindowState, OverlayState};
 
 pub fn get_overlay_state(conn: &Connection) -> CmdResult<OverlayState> {
     Ok(get_kv::<OverlayState>(conn, KV_OVERLAY_STATE)?.unwrap_or_default())
