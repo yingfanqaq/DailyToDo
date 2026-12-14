@@ -23,7 +23,7 @@ enum Action {
     Routine { title: String, section: String },
     Log { title: String, section: String },
     Extra { title: String, section: String },
-    Finish { task: String, parts: Option<i64> },
+    Finish { task: String, parts: Option<i64>, note: Option<String>, make_review: Option<bool> },
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -124,7 +124,7 @@ fn offer(title: String, targets: &[&TaskItem], minutes: Option<i64>, replace: bo
                     title: title.clone(),
                 },
             });
-        } else if let Some(keys) = t.meta["partKeys"].as_array() {
+        } else if let Some(keys) = t.meta["partKeys"].as_array().filter(|keys| keys.len() > 1) {
             for count in 1..=keys.len() {
                 choices.push(Choice {
                     label: format!("「{}」看完 {count} 个视频", t.title),
@@ -132,6 +132,8 @@ fn offer(title: String, targets: &[&TaskItem], minutes: Option<i64>, replace: bo
                     action: Action::Finish {
                         task: t.id.clone(),
                         parts: Some(count as i64),
+                        note: None,
+                        make_review: None,
                     },
                 });
             }
@@ -142,6 +144,8 @@ fn offer(title: String, targets: &[&TaskItem], minutes: Option<i64>, replace: bo
                 action: Action::Finish {
                     task: t.id.clone(),
                     parts: None,
+                    note: None,
+                    make_review: None,
                 },
             });
         }
@@ -190,6 +194,25 @@ fn offer(title: String, targets: &[&TaskItem], minutes: Option<i64>, replace: bo
         minutes,
         choices,
     })
+}
+
+fn completion_offer(task: &TaskItem, reported: Option<i64>, args: &serde_json::Value) -> Option<Proposal> {
+    let mut proposal = offer(task.title.clone(), &[task], reported, false)?;
+    proposal.question = format!("要把「{}」标记为完成，还是只记录用时？", task.title);
+    let (note, make_review) = tools::completion_details(args);
+    for choice in &mut proposal.choices {
+        if let Action::Finish { note: saved, make_review: review, .. } = &mut choice.action {
+            *saved = note.clone();
+            *review = make_review;
+            if let Some(content) = &note {
+                choice.detail.push_str(&format!("\n收获 · {content}"));
+            }
+            if let Some(enabled) = make_review {
+                choice.detail.push_str(if enabled { "\n加入复习" } else { "\n不加入复习" });
+            }
+        }
+    }
+    Some(proposal)
 }
 
 pub(crate) fn check_in(conn: &Connection, text: &str) -> CmdResult<Option<Proposal>> {
@@ -475,9 +498,15 @@ fn batch(conn: &Connection, calls: Vec<ToolCall>, weekly: bool) -> CmdResult<Pro
 }
 
 fn clear_completion(text: &str, task: &TaskItem, tasks: &[TaskItem]) -> bool {
+    // Only mask the product name on its own task. Keep negations around it.
+    let intent = if task.title.contains("不背单词") {
+        text.replacen("不背单词", "词汇应用", 1)
+    } else {
+        text.to_owned()
+    };
     if task.status != "pending"
         || task.user_touched
-        || task.meta["partKeys"].is_array()
+        || task.meta["partKeys"].as_array().is_some_and(|keys| keys.len() > 1)
         || [
             "先问",
             "先确认",
@@ -502,7 +531,7 @@ fn clear_completion(text: &str, task: &TaskItem, tasks: &[TaskItem]) -> bool {
             "只记",
         ]
         .iter()
-        .any(|s| text.contains(s))
+        .any(|s| intent.contains(s))
         || !["完了", "完成", "做完", "读完", "听完", "看完", "学完", "打卡", "搞定"]
             .iter()
             .any(|s| text.contains(s))
@@ -597,7 +626,7 @@ pub(crate) fn intercept(
                 return Ok(None);
             }
             if t.tier != "review" {
-                return Ok(offer(text.into(), &[t], reported, false));
+                return Ok(completion_offer(t, reported, &args));
             }
         }
     }
@@ -662,12 +691,12 @@ fn perform(conn: &Connection, choice: &Choice, minutes: Option<i64>) -> CmdResul
                 ),
             )
         }
-        Action::Finish { task, parts } => {
+        Action::Finish { task, parts, note, make_review } => {
             let t = planning::get_task_by_id(conn, task)?.ok_or("原任务已不存在")?;
             if t.status != "pending" {
                 return Err("任务状态已改变".into());
             }
-            planning::complete_session(conn, task, true, None, Some(m), None, *parts)?;
+            planning::complete_session(conn, task, true, note.clone(), Some(m), *make_review, *parts)?;
             let count = parts.map(|n| format!("中的 {n} 个视频")).unwrap_or_default();
             (
                 "complete_task",

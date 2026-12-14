@@ -62,6 +62,10 @@ export function RoutineEditor({ goal, onClose, onSaved }: { goal: Goal | null; o
       pushToast({ tone: "error", message: "每周预算需要填每周分钟数" });
       return;
     }
+    if (videoCourse && (!Number.isSafeInteger(Number(est)) || Number(est) < videoCount || Number(est) % videoCount !== 0)) {
+      pushToast({ tone: "error", message: "请为每个视频填写正整数分钟数" });
+      return;
+    }
     const prevSteps = goal?.playbookSteps ?? [];
     const playbookSteps: PlaybookStep[] = steps
       .split("\n")
@@ -100,6 +104,21 @@ export function RoutineEditor({ goal, onClose, onSaved }: { goal: Goal | null; o
 
   const c = spec.cadence;
   const cur = spec.curriculum;
+  const videoCourse = cur?.mode === "counter" && cur.counterParts > 0;
+  const videoCount = Math.max(1, cur?.partsPerSession ?? 1);
+  const videoMinutes = Math.floor(Number(est) / videoCount);
+  const changeVideos = (count: number, minutes: number) => {
+    if (!cur) return;
+    const total = count * minutes;
+    setEst(total ? String(total) : "");
+    patch({
+      curriculum: { ...cur, partsPerSession: count },
+      ...(c.type === "weeklyBudget" && {
+        sessionMinMinutes: minutes || null,
+        sessionMaxMinutes: total || null
+      })
+    });
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" onClick={onClose}>
@@ -357,6 +376,27 @@ export function RoutineEditor({ goal, onClose, onSaved }: { goal: Goal | null; o
           {cur && (
             <div className="space-y-2 rounded-row bg-amberink-soft/40 p-3">
               <span className="text-sm font-semibold text-ink">课程进度</span>
+              {videoCourse && (
+                <div className="flex flex-wrap items-end gap-3">
+                  <label className={label}>
+                    每次视频数
+                    <select aria-label="每次视频数" className={field} value={videoCount}
+                      onChange={(e) => changeVideos(Number(e.target.value), videoMinutes)}>
+                      {Array.from({ length: Math.min(cur.counterParts, 20) }, (_, i) =>
+                        <option key={i + 1} value={i + 1}>{i + 1}</option>)}
+                    </select>
+                  </label>
+                  <label className={`${label} w-28`}>
+                    每个视频（分钟）
+                    <input aria-label="每个视频分钟" className={field} inputMode="numeric" value={videoMinutes || ""}
+                      onChange={(e) => changeVideos(videoCount, Number(e.target.value.replace(/[^\d]/g, "")))} />
+                  </label>
+                  <span className="pb-2 text-xs text-ink-muted">每次 {videoCount} 个视频，共 {Number(est)} 分钟</span>
+                  {c.type === "weeklyBudget" && (
+                    <p className="w-full text-xs text-ink-muted">调整视频数或时长时，单次最少和最多会同步为 1 个和 {videoCount} 个视频的时长。</p>
+                  )}
+                </div>
+              )}
               {cur.mode === "counter" ? (
                 <div className="flex flex-wrap items-center gap-2 text-sm text-ink">
                   下一次从第

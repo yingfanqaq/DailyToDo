@@ -179,6 +179,7 @@ export interface DataClient {
     makeReview?: boolean | null,
     completedParts?: number
   ) => Promise<CompleteTaskResult>;
+  completeTaskGroup: (taskIds: string[], done: boolean) => Promise<CompleteTaskResult[]>;
   startFocus(taskId: string): Promise<void>;
   saveFocus(taskId: string, minutesByDay: Record<string, number>): Promise<void>;
   logTime: (input: TimeLogInput) => Promise<TimeLog>;

@@ -110,6 +110,7 @@ export const tauriClient: DataClient = {
     invoke("apply_day_plan_cmd", { date, energy, capacityMinutes }),
   completeTaskEx: (taskId, done, note, actualMinutes, makeReview, completedParts) =>
     invoke("complete_task_ex_cmd", { taskId, done, note, actualMinutes, makeReview, completedParts }),
+  completeTaskGroup: (taskIds, done) => invoke("complete_task_group_cmd", { taskIds, done }),
   startFocus: (taskId) => invoke("start_focus_cmd", { taskId }),
   saveFocus: (taskId, minutesByDay) => invoke("save_focus_cmd", { taskId, minutesByDay }),
   logTime: (input) => invoke("log_time_cmd", { input }),

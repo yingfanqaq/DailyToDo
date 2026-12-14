@@ -119,7 +119,7 @@ const goals: Goal[] = [
   goal("g-course", "顾家北写作课 / 刘洪波阅读课", EN, 90, { cadence: { type: "weeklyBudget" }, weeklyBudgetMinutes: 210, weeklyFloorMinutes: 60, sessionMinMinutes: 60, sessionMaxMinutes: 120, effort: 1, substitutes: [{ goalId: "g-practice", title: "雅思实战练习", ratio: 0.7 }] }),
   goal("g-reading", "阅读练习", EN, 30, { cadence: { type: "weekdays", days: [1, 2, 3, 4, 5] }, effort: 3, priority: 4, review: { enabled: true, minutes: 8, hint: "" } }),
   goal("g-bsj", "byte size Japanese · 泛听 1–2 期", JP, 20, { slot: "fragment", effort: 1, priority: 2, prompts: [{ label: "日语教练拆解（防剧透）", content: "你是一位擅长提升中高级学习者……" }] }),
-  goal("g-shin", "新标日中级", JP, 60, { cadence: { type: "weeklyBudget" }, weeklyBudgetMinutes: 240, sessionMinMinutes: 30, sessionMaxMinutes: 60, curriculum: { mode: "counter", items: [], doneKeys: [], cycleUnit: "week", anchorDate: null, counterTemplate: "第{n}课 · 视频{p}/4", counterNext: 3, counterParts: 4, counterPartNext: 2, counterMax: null } }),
+  goal("g-shin", "新标日中级", JP, 60, { cadence: { type: "weeklyBudget" }, weeklyBudgetMinutes: 240, sessionMinMinutes: 30, sessionMaxMinutes: 60, curriculum: { mode: "counter", items: [], doneKeys: [], cycleUnit: "week", anchorDate: null, counterTemplate: "第{n}课 · 视频{p}/4", counterNext: 3, counterParts: 4, counterPartNext: 2, partsPerSession: 2, counterMax: null } }),
   goal("g-lc", "算法题", DEV, 50, { cadence: { type: "weeklyBudget" }, weeklyBudgetMinutes: 150, sessionMinMinutes: 45, sessionMaxMinutes: 60, effort: 3, priority: 4, review: { enabled: true, minutes: 15, hint: "不看代码重写一遍" } }),
   goal("g-practice", "雅思实战 · 机考打字写作", EN, 60, { cadence: { type: "weeklyBudget" }, weeklyBudgetMinutes: 60, effort: 3 }),
   goal("g-anki-en", "科研生词 → Anki（英语）", EN, 10, { tags: ["preset:anki_en"], slot: "fragment" }),
@@ -342,6 +342,10 @@ const impl: Partial<DataClient> = {
       sticker: done && Math.random() < 0.3 ? { id: id(), stickerKey: "fox", emoji: "🦊", name: "小狐狸", rarity: "rare", reason: "随机掉落", createdAt: now() } : null,
       allCoreDone: all
     };
+  },
+  completeTaskGroup: async (taskIds, done) => {
+    const changed = taskIds.filter((id) => tasks.some((t) => t.id === id && (t.status === "done") !== done));
+    return Promise.all(changed.map((id) => impl.completeTaskEx!(id, done)));
   },
   toggleTaskComplete: async (taskId, done) => impl.completeTaskEx!(taskId, done),
   toggleTaskStep: async (taskId, stepId, done) => {

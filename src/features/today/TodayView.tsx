@@ -411,7 +411,7 @@ export function TodayView({ mdModeToggleSignal }: TodayViewProps) {
                     <span className="truncate text-ink">{b.title}</span>
                     <span className="shrink-0 font-round text-ink-muted num">
                       {b.status === "paused" || b.status === "substituted" ? "本周暂停" : b.unitProgress
-                        ? `${b.unitProgress} · 投入 ${formatMinutes(b.actualMinutes)}`
+                        ? `${b.unitProgress} · 投入 ${formatMinutes(b.actualMinutes)} · 剩 ${formatMinutes(b.remainingMinutes)}`
                         : `${formatMinutes(b.actualMinutes)} / ${formatMinutes(b.targetMinutes)}`}
                     </span>
                   </div>
@@ -497,12 +497,14 @@ function Lane({
 }
 
 function SectionLanes({ tasks, sections, date, onChanged }: { tasks: TaskItem[]; sections: Section[]; date: string; onChanged: () => Promise<void> }) {
-  const { goals, pushToast, completeTask } = useAppStore();
+  const { goals, pushToast, completeAnki, ankiBusy } = useAppStore();
   const [adding, setAdding] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   if (tasks.length === 0) return null;
   const ankiIds = new Set(goals.filter((g) => g.spec.tags.some((tag) => tag === "preset:anki_en" || tag === "preset:anki_jp")).map((g) => g.id));
   const anki = tasks.filter((t) => t.goalId && ankiIds.has(t.goalId));
+  const ankiDone = anki.filter((t) => t.status === "done").length;
+  const ankiPartial = ankiDone > 0 && ankiDone < anki.length;
   const separate = anki.length > 1 ? tasks.filter((t) => !anki.includes(t)) : tasks;
   const groups = sections
     .map((s) => ({ section: s, items: separate.filter((t) => t.sectionId === s.id) }))
@@ -539,18 +541,16 @@ function SectionLanes({ tasks, sections, date, onChanged }: { tasks: TaskItem[];
         {anki.length > 1 && (
           <div className="paper-card flex items-start gap-2 p-3 lg:col-span-2">
             <input type="checkbox" aria-label="完成英日 Anki" className="mt-1.5 h-4 w-4 accent-sage"
-              checked={anki.every((t) => t.status === "done")}
-              onChange={async (e) => {
-                const done = e.target.checked;
-                for (const task of anki) {
-                  if ((task.status === "done") !== done && !(await completeTask(task, done))) break;
-                }
-              }} />
+              checked={ankiDone === anki.length}
+              disabled={ankiBusy}
+              ref={(el) => { if (el) el.indeterminate = ankiPartial; }}
+              aria-checked={ankiPartial ? "mixed" : ankiDone === anki.length}
+              onChange={(e) => void completeAnki(anki, e.target.checked)} />
             <details className="min-w-0 flex-1">
               <summary className="cursor-pointer text-sm font-semibold text-ink">
                 科研生词 → Anki · 英语 / 日语
                 <span className="ml-2 text-xs font-normal text-ramune">
-                  {anki.filter((t) => t.status === "done").length}/{anki.length} · 碎片 {formatMinutes(anki.reduce((s, t) => s + t.estMinutes, 0))}
+                  {ankiDone}/{anki.length} · 碎片 {formatMinutes(anki.reduce((s, t) => s + t.estMinutes, 0))}
                 </span>
               </summary>
               {anki.map((task) => <TaskRow key={task.id} task={task} sections={sections} viewDate={date} compact onChanged={onChanged} />)}

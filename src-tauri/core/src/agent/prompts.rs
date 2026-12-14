@@ -144,7 +144,7 @@ pub fn context_snapshot(conn: &Connection) -> CmdResult<String> {
                     _ => "",
                 };
                 match &b.unit_progress {
-                    Some(progress) => format!("{} {}（投入{}分）{}", b.title, progress, b.actual_minutes, st),
+                    Some(progress) => format!("{} {}（投入{}分，预算剩余{}分）{}", b.title, progress, b.actual_minutes, b.remaining_minutes, st),
                     None => format!("{} {}/{}分{}", b.title, b.actual_minutes, b.target_minutes, st),
                 }
             })

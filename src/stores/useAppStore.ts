@@ -154,6 +154,8 @@ interface AppStoreState {
     done: boolean,
     opts?: { actualMinutes?: number | null; note?: string | null; makeReview?: boolean | null; completedParts?: number; origin?: { x: number; y: number } }
   ) => Promise<CompleteTaskResult | null>;
+  ankiBusy: boolean;
+  completeAnki: (tasks: TaskItem[], done: boolean) => Promise<void>;
 
   // agent
   loadThreads: () => Promise<void>;
@@ -168,7 +170,7 @@ interface AppStoreState {
   startTimer: (task: TaskItem) => Promise<void>;
   pauseTimer: () => void;
   resumeTimer: () => void;
-  stopTimer: (save: boolean) => Promise<boolean>;
+  stopTimer: (save: boolean, silent?: boolean) => Promise<boolean>;
 
   backgroundAi: () => Promise<void>;
 }
@@ -535,6 +537,45 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
   },
 
+  ankiBusy: false,
+  completeAnki: async (tasks, done) => {
+    if (get().ankiBusy) return;
+    set({ ankiBusy: true });
+    try {
+      const ids = tasks.filter((t) => (t.status === "done") !== done).map((t) => t.id);
+      if (!ids.length) return;
+      const timer = get().timer;
+      if (done && timer && ids.includes(timer.taskId) && !(await get().stopTimer(true, true))) return;
+      const results = await dataClient.completeTaskGroup(ids, done);
+      await get().refreshDay();
+      if (!done || !results.length) return;
+      const points = results.reduce((sum, r) => sum + r.awardedPoints, 0);
+      if (points > 0) get().celebrate({ kind: "coins", amount: points, x: window.innerWidth / 2, y: window.innerHeight / 2 });
+      const rewards = points > 0 ? [`+${formatCoins(points)} 🪙`] : [];
+      for (const { sticker } of results) if (sticker) rewards.push(`${sticker.emoji} ${sticker.name}`);
+      get().pulseMood("happy");
+      const changed = results.map((r) => r.task.id);
+      get().pushToast({
+        tone: "success",
+        message: [`英日 Anki 完成 ${changed.length} 项`, ...rewards].join(" · "),
+        undoLabel: "撤销",
+        onUndo: async () => {
+          try {
+            await dataClient.completeTaskGroup(changed, false);
+            await get().refreshDay();
+          } catch (err) {
+            get().pushToast({ tone: "error", message: errMsg(err) });
+          }
+        }
+      });
+    } catch (err) {
+      get().pushToast({ tone: "error", message: errMsg(err) });
+      await get().refreshDay();
+    } finally {
+      set({ ankiBusy: false });
+    }
+  },
+
   completeTask: async (task, done, opts) => {
     try {
       if (done && get().timer?.taskId === task.id && !(await get().stopTimer(true))) return null;
@@ -775,7 +816,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     saveTimer(next);
     set({ timer: next });
   },
-  stopTimer: async (save) => {
+  stopTimer: async (save, silent = false) => {
     const t = get().timer;
     if (!t || get().timerBusy) return false;
     if (!save) {
@@ -798,6 +839,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       if (minutes > 0) await dataClient.saveFocus(t.taskId, byDay);
       saveTimer(null);
       set({ timer: null });
+      if (silent) return true;
       await get().refreshDay();
       get().pushToast(minutes > 0
         ? { tone: "success", message: `⏱️ 「${t.title}」记录了 ${minutes} 分钟` }

@@ -458,6 +458,88 @@ fn late_timer_replaces_only_the_estimate_and_review_does_not_pay_a_course_budget
 }
 
 #[test]
+fn course_budgets_combine_units_and_extra_time_without_inventing_progress() {
+    use crate::agent::tools::execute;
+    for (tag, day, unit, base) in [("leetcode", "2026-12-15", 50, 150), ("shinhyo", "2026-12-14", 30, 240)] {
+        let conn = conn_at(day);
+        import_study_plan(&conn).unwrap();
+        plan_day(&conn, day, &PlanOptions::default()).unwrap();
+        let g = goal_by_tag(&conn, tag);
+        let task = list_tasks_active_on(&conn, day).unwrap().into_iter()
+            .find(|t| t.goal_id.as_ref() == Some(&g.id)).unwrap();
+        let status = |date| week_overview(&conn, d(date)).unwrap().items.into_iter()
+            .find(|b| b.goal_id == g.id).unwrap();
+        let log = |minutes| execute(&conn, "log_time",
+            &serde_json::json!({"routine_id":g.id,"minutes":minutes}).to_string()).unwrap();
+        log(60);
+        assert_eq!(status(day).remaining_minutes, base - 60, "{tag}");
+        assert!(status(day).unit_progress.unwrap().starts_with("0/"));
+        execute(&conn, "add_task", &serde_json::json!({
+            "routine_id":g.id, "title":"额外练习", "actual_minutes":15, "done":true
+        }).to_string()).unwrap();
+        insert_log(&conn, day, Some(&g.id), Some(&g.section_id), Some(&task.id), 9, None, "timer").unwrap();
+        super::planning::complete_session(&conn, &task.id, true, None, Some(18), Some(false), Some(1)).unwrap();
+        let b = status(day);
+        assert_eq!(b.actual_minutes, 60 + 15 + 18);
+        assert_eq!(b.remaining_minutes, base - 60 - 15 - unit);
+        assert!(b.unit_progress.unwrap().starts_with("1/"));
+        log(base - 75 - unit + 30);
+        assert_eq!(status(day).remaining_minutes, 0);
+        assert_eq!(status("2026-12-21").carry_in_minutes, 30);
+    }
+}
+
+#[test]
+fn single_video_default_caps_the_session_even_with_a_larger_weekly_max() {
+    let day = "2026-12-14";
+    let conn = conn_at(day);
+    import_study_plan(&conn).unwrap();
+    let mut goal = goal_by_tag(&conn, "shinhyo");
+    goal.spec.curriculum.as_mut().unwrap().parts_per_session = 1;
+    goal.default_est_minutes = 30;
+    super::planning::upsert_goal(&conn,
+        serde_json::from_value(serde_json::to_value(&goal).unwrap()).unwrap()).unwrap();
+    plan_day(&conn, day, &PlanOptions::default()).unwrap();
+    let task = list_tasks_active_on(&conn, day).unwrap().into_iter()
+        .find(|t| t.goal_id.as_ref() == Some(&goal.id)).unwrap();
+    assert_eq!(task.est_minutes, 30);
+    assert_eq!(task.meta["partKeys"].as_array().unwrap().len(), 1);
+    complete_task_ex(&conn, &task.id, true, None, Some(23), None).unwrap();
+    let status = week_overview(&conn, d(day)).unwrap().items.into_iter().find(|b| b.goal_id == goal.id).unwrap();
+    assert_eq!(status.unit_progress.as_deref(), Some("1/8 个视频"));
+    assert_eq!(status.remaining_minutes, 210);
+}
+
+#[test]
+fn anki_group_is_atomic_and_only_undoes_tasks_changed_together() {
+    use super::planning::complete_task_group;
+    let day = "2026-12-14";
+    let mut conn = conn_at(day);
+    import_study_plan(&conn).unwrap();
+    plan_day(&conn, day, &PlanOptions::default()).unwrap();
+    let ids: Vec<_> = list_tasks_active_on(&conn, day).unwrap().into_iter()
+        .filter(|t| t.title.contains("Anki")).map(|t| t.id).collect();
+    assert_eq!(ids.len(), 2);
+    let starting_balance = super::ledger::current_balance(&conn).unwrap();
+    assert!(complete_task_group(&mut conn, &[ids[0].clone(), "missing".into()], true).is_err());
+    assert_eq!(sum_for_task(&conn, &ids[0]).unwrap(), 0);
+    assert_eq!(super::ledger::current_balance(&conn).unwrap(), starting_balance);
+    let both = complete_task_group(&mut conn, &ids, true).unwrap();
+    assert_eq!(both.len(), 2);
+    assert_eq!(both.iter().map(|r| r.awarded_points).sum::<f64>(), 10.0);
+    assert!(complete_task_group(&mut conn, &ids, true).unwrap().is_empty());
+    assert_eq!(complete_task_group(&mut conn, &ids, false).unwrap().len(), 2);
+    assert_eq!(super::ledger::current_balance(&conn).unwrap(), starting_balance);
+    complete_task_ex(&conn, &ids[0], true, None, Some(13), None).unwrap();
+    let changed = complete_task_group(&mut conn, &ids, true).unwrap();
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0].task.id, ids[1]);
+    complete_task_group(&mut conn, &[changed[0].task.id.clone()], false).unwrap();
+    assert_eq!(sum_for_task(&conn, &ids[0]).unwrap(), 13);
+    assert_eq!(sum_for_task(&conn, &ids[1]).unwrap(), 0);
+}
+
+#[test]
 fn logs_drive_achievements_and_calibration_without_double_counting() {
     let day = "2026-12-14";
     let conn = conn_at(day);

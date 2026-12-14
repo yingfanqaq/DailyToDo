@@ -719,6 +719,27 @@ pub fn complete_task_ex(
     complete_session(conn, task_id, done, note, actual_minutes, make_review, None)
 }
 
+/// Return only rows changed by this click, so undo preserves a partial check-in.
+pub fn complete_task_group(
+    conn: &mut Connection,
+    task_ids: &[String],
+    done: bool,
+) -> CmdResult<Vec<CompleteTaskResult>> {
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let mut changed = Vec::new();
+    for id in task_ids {
+        let task = get_task_by_id(&tx, id)?.ok_or("任务已不存在，请刷新计划")?;
+        if !matches!(task.status.as_str(), "pending" | "done") {
+            return Err("任务状态已变化，请刷新计划".into());
+        }
+        if (task.status == "done") != done {
+            changed.push(complete_task_ex(&tx, id, done, None, None, None)?);
+        }
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(changed)
+}
+
 pub fn complete_session(
     conn: &Connection,
     task_id: &str,

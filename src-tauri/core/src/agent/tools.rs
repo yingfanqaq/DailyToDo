@@ -484,10 +484,15 @@ fn search_memory(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     Ok(ToolOutput { summary: format!("翻了翻记忆（{} 条）", list.len()), data: json!({ "memories": list }) })
 }
 
+pub(super) fn completion_details(a: &Value) -> (Option<String>, Option<bool>) {
+    (s(a, "note"), b(a, "make_review"))
+}
+
 fn complete_task(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     let id = resolve_id(conn, "tasks", &req_s(a, "task_id")?)?;
-    let res = crate::domain::planning::complete_session(conn, &id, true, s(a, "note"),
-        i(a, "actual_minutes"), b(a, "make_review"), i(a, "completed_parts"))?;
+    let (note, make_review) = completion_details(a);
+    let res = crate::domain::planning::complete_session(conn, &id, true, note,
+        i(a, "actual_minutes"), make_review, i(a, "completed_parts"))?;
     let mut summary = format!("✅ 完成「{}」", res.task.title);
     if let Some(m) = res.task.actual_minutes {
         summary.push_str(&format!(" · {}", fmt_min(m)));

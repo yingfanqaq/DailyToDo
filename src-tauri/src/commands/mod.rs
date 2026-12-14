@@ -858,6 +858,15 @@ pub fn complete_task_ex_cmd(
 }
 
 #[tauri::command]
+pub fn complete_task_group_cmd(
+    state: State<'_, AppState>,
+    task_ids: Vec<String>,
+    done: bool,
+) -> CmdResult<Vec<CompleteTaskResult>> {
+    with_conn(&state, |c| planning::complete_task_group(c, &task_ids, done))
+}
+
+#[tauri::command]
 pub fn start_focus_cmd(state: State<'_, AppState>, task_id: String) -> CmdResult<()> {
     with_conn(&state, |c| {
         let rows = c.execute("UPDATE tasks SET user_touched=1

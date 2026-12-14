@@ -72,6 +72,7 @@ export function TaskRow({ task, sections, compact = false, viewDate, onChanged }
   const checkRef = useRef<HTMLButtonElement>(null);
 
   const isDone = task.status === "done";
+  const multipleParts = (task.meta.partKeys?.length ?? 0) > 1;
   const goal = useMemo(() => goals.find((g) => g.id === task.goalId), [goals, task.goalId]);
   const prompts = task.meta.replacementOf ? [] : goal?.spec?.prompts ?? [];
   const progress = viewDate ? dayIndex(task, viewDate) : null;
@@ -84,7 +85,7 @@ export function TaskRow({ task, sections, compact = false, viewDate, onChanged }
   };
 
   const toggle = async (actualMinutes?: number) => {
-    if (!isDone && (task.meta.partKeys?.length ?? 0) > 1 && actualMinutes === undefined) {
+    if (!isDone && multipleParts && actualMinutes === undefined) {
       setChooseParts("default");
       return;
     }
@@ -93,7 +94,7 @@ export function TaskRow({ task, sections, compact = false, viewDate, onChanged }
       return;
     }
     await completeTask(task, !isDone, { actualMinutes: actualMinutes ?? null, origin: origin(),
-      completedParts: task.meta.partKeys && !isDone ? parts : undefined });
+      completedParts: multipleParts && !isDone ? parts : undefined });
   };
 
   const rate = async (r: ReviewRating) => {
@@ -231,7 +232,7 @@ export function TaskRow({ task, sections, compact = false, viewDate, onChanged }
                 {!isDone && goal && !goal.spec.review.enabled && goal.spec.review.hint && !task.reviewItemId && (
                   <MenuItem icon={Repeat} label="完成并加入复习" onClick={() => {
                     setMenu(false);
-                    if (task.meta.partKeys) setChooseParts("review");
+                    if (multipleParts) setChooseParts("review");
                     else void completeTask(task, true, { makeReview: true, origin: origin() });
                   }} />
                 )}
@@ -254,7 +255,7 @@ export function TaskRow({ task, sections, compact = false, viewDate, onChanged }
         </div>
       </div>
 
-      {chooseParts && !isDone && (
+      {chooseParts && multipleParts && !isDone && (
         <div className="flex flex-wrap items-center gap-2 border-t border-hairline px-3 py-2 text-xs">
           看完了几个视频？
           {task.meta.partKeys?.map((key, i) => (
@@ -300,7 +301,7 @@ export function TaskRow({ task, sections, compact = false, viewDate, onChanged }
             className="w-20 rounded-lg border border-hairline bg-canvas px-2 py-1 font-round text-sm num focus:border-sage focus:outline-none"
           />
           <span className="text-xs text-ink-muted">分钟</span>
-          {task.meta.partKeys && (
+          {multipleParts && task.meta.partKeys && (
             <select aria-label="看完的视频数" value={parts} onChange={(e) => setParts(Number(e.target.value))}>
               {task.meta.partKeys.map((k, i) => <option key={k} value={i + 1}>{i + 1} 个视频</option>)}
             </select>

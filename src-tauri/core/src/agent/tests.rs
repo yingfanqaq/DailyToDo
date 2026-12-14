@@ -401,6 +401,86 @@ async fn a_model_cannot_guess_or_drop_reported_minutes_on_a_direct_checkin() {
     }
 }
 
+#[tokio::test]
+async fn vocabulary_name_is_not_a_negation_but_a_real_negation_still_blocks_completion() {
+    for (message, direct) in [
+        ("不背单词背完了，15 分钟", true),
+        ("不背单词没完成，15 分钟", false),
+        ("不要给不背单词打卡，15 分钟", false),
+    ] {
+        let (deps, script) = setup();
+        let task = find_task(&deps, "不背单词");
+        script.replies.lock().extend([
+            reply("", None, vec![("complete_task", format!(r#"{{"task_id":"{}","actual_minutes":15}}"#, task.id))]),
+            reply("打卡成功", None, vec![]),
+        ]);
+        let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None,
+            message: message.into(), max_steps: None }, &|_| {}).await.unwrap();
+        let saved = get_task_by_id(&deps.db.lock(), &task.id).unwrap().unwrap();
+        assert_eq!(run.status, if direct { "done" } else { "pending" }, "{message}");
+        assert_eq!(saved.actual_minutes, direct.then_some(15));
+    }
+}
+
+#[tokio::test]
+async fn confirmed_checkin_preserves_the_note_and_explicit_review_choice() {
+    for review in [true, false] {
+        let (deps, script) = setup();
+        let task = find_task(&deps, "BBC");
+        let message = "BBC 听完了，用了 45 分钟，学到 not bad，今天没听太懂";
+        let args = serde_json::json!({"task_id":task.id,"actual_minutes":45,"note":"not bad","make_review":review});
+        script.replies.lock().push_back(reply("", None, vec![("complete_task", args.to_string())]));
+        let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None,
+            message: message.into(), max_steps: None }, &|_| {}).await.unwrap();
+        let db = deps.db.lock();
+        let card = super::confirmation::list(&db).unwrap().remove(0);
+        assert!(!card.question.contains(message));
+        assert!(card.question.contains(&task.title));
+        assert!(card.choices[0].detail.contains("not bad"));
+        assert!(card.choices[0].detail.contains(if review { "加入复习" } else { "不加入复习" }));
+        assert_eq!(get_task_by_id(&db, &task.id).unwrap().unwrap().note, task.note);
+        super::confirmation::decide(&db, &run.id, Some(0), Some(42)).unwrap();
+        let done = get_task_by_id(&db, &task.id).unwrap().unwrap();
+        assert_eq!(done.note.as_deref(), Some("not bad"));
+        assert_eq!(done.actual_minutes, Some(42));
+        let reviews = crate::domain::reviews::list_all(&db, false).unwrap();
+        assert_eq!(reviews.iter().any(|r| r.source_task_id.as_ref() == Some(&task.id)), review);
+        undo_run(&db, &run.id).unwrap();
+        assert_eq!(get_task_by_id(&db, &task.id).unwrap().unwrap().note, task.note);
+    }
+}
+
+#[tokio::test]
+async fn a_shortened_video_session_needs_no_count_prompt() {
+    let (deps, script) = setup();
+    let id = find_task(&deps, "新标日").goal_id.unwrap();
+    {
+        let db = deps.db.lock();
+        let mut spec = crate::domain::planning::get_goal_by_id(&db, &id).unwrap().unwrap().spec;
+        spec.session_max_minutes = Some(30);
+        crate::domain::planning::save_goal_spec(&db, &id, &spec).unwrap();
+        plan_day(&db, "2026-12-14", &PlanOptions::default()).unwrap();
+    }
+    let task = find_task(&deps, "新标日");
+    assert_eq!(task.meta["partKeys"].as_array().unwrap().len(), 1);
+    let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None,
+        message: "日语学了30分钟".into(), max_steps: None }, &|_| {}).await.unwrap();
+    {
+        let db = deps.db.lock();
+        let card = super::confirmation::list(&db).unwrap().remove(0);
+        assert!(card.choices.iter().any(|c| c.label == format!("完成「{}」", task.title)));
+        super::confirmation::decide(&db, &run.id, None, None).unwrap();
+    }
+    script.replies.lock().extend([
+        reply("", None, vec![("complete_task", format!(r#"{{"task_id":"{}","actual_minutes":30}}"#, task.id))]),
+        reply("完成", None, vec![]),
+    ]);
+    let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None,
+        message: "新标日中级看完了，30分钟".into(), max_steps: None }, &|_| {}).await.unwrap();
+    assert_eq!(run.status, "done");
+    assert_eq!(get_task_by_id(&deps.db.lock(), &task.id).unwrap().unwrap().meta["completedParts"], 1);
+}
+
 #[test]
 fn deepseek_body_encodes_thinking_tools_and_reasoning() {
     let p = OpenAiCompatProvider::new("https://api.deepseek.com", "sk-test").unwrap();

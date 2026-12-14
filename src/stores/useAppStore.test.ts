@@ -9,6 +9,7 @@ vi.mock("../api/tauriTransport", () => ({
     agentConfirmations: vi.fn().mockResolvedValue([]),
     saveFocus: vi.fn(),
     completeTaskEx: vi.fn(),
+    completeTaskGroup: vi.fn(),
     getDayPlan: vi.fn(),
     listGoals: vi.fn(),
     listSections: vi.fn()
@@ -20,7 +21,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("window", { setTimeout });
   vi.setSystemTime(new Date("2026-12-14T15:50:00Z"));
-  useAppStore.setState({ timer: null });
+  useAppStore.setState({ timer: null, toasts: [], celebrations: [] });
   vi.mocked(dataClient.completeTaskEx).mockResolvedValue({ task, awardedPoints: 0, coinBalance: 0 } as import("../types").CompleteTaskResult);
   vi.mocked(dataClient.getDayPlan).mockResolvedValue({ planDate: "2026-12-15", todayDate: "2026-12-15" } as import("../types").DayPlanBundle);
 });
@@ -66,4 +67,29 @@ it("leaves a timed task alone when a replacement is selected", async () => {
   }, 0, 20);
   expect(dataClient.agentDecide).not.toHaveBeenCalled();
   expect(useAppStore.getState().timer?.taskId).toBe(task.id);
+});
+
+it("celebrates the Anki group once and only undoes this click's changes", async () => {
+  const store = useAppStore.getState();
+  const tasks = [task, { ...task, id: "jp" }];
+  const saved = tasks.map((t) => ({ task: t, awardedPoints: 5, coinBalance: 10 } as import("../types").CompleteTaskResult));
+  saved[0].sticker = { emoji: "🦊", name: "小狐狸" } as import("../types").Sticker;
+  vi.mocked(dataClient.completeTaskGroup).mockResolvedValueOnce(saved).mockResolvedValueOnce([]);
+  await store.startTimer(task);
+  vi.advanceTimersByTime(5 * 60000);
+  await store.completeAnki(tasks, true);
+  const { toasts, celebrations, timer } = useAppStore.getState();
+  expect(timer).toBeNull();
+  expect(dataClient.saveFocus).toHaveBeenCalledOnce();
+  expect(toasts).toHaveLength(1);
+  expect(toasts[0].message).toContain("小狐狸");
+  expect(celebrations).toMatchObject([{ kind: "coins", amount: 10 }]);
+  await toasts[0].onUndo!();
+  expect(dataClient.completeTaskGroup).toHaveBeenLastCalledWith(["abc", "jp"], false);
+
+  vi.mocked(dataClient.completeTaskGroup).mockResolvedValueOnce([saved[1]]).mockResolvedValueOnce([]);
+  await store.completeAnki([{ ...task, status: "done" }, tasks[1]], true);
+  const partial = useAppStore.getState().toasts;
+  await partial[partial.length - 1].onUndo!();
+  expect(dataClient.completeTaskGroup).toHaveBeenLastCalledWith(["jp"], false);
 });

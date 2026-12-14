@@ -239,8 +239,10 @@ pub fn build_draft(conn: &Connection, date: &str, opts: &PlanOptions) -> CmdResu
             if week_days.is_empty() {
                 week_days = (0..7).map(|i| ws + Duration::days(i)).collect();
             }
-            let smin = spec.session_min_minutes.unwrap_or(30).min(remaining);
-            let smax = spec.session_max_minutes.unwrap_or(120).max(smin);
+            let videos = spec.curriculum.as_ref().is_some_and(|c| c.mode == "counter" && c.parts_per_session > 0);
+            let limit = if videos { g.default_est_minutes.max(1) } else { i64::MAX };
+            let smin = spec.session_min_minutes.unwrap_or(30).min(remaining).min(limit);
+            let smax = spec.session_max_minutes.unwrap_or(120).min(limit).max(smin);
             let l = week_days.len();
             let n_week = ((row.target_minutes as f64 / smax as f64).ceil() as usize).clamp(1, l);
             let mut chosen: Vec<NaiveDate> = (0..n_week)
@@ -265,7 +267,7 @@ pub fn build_draft(conn: &Connection, date: &str, opts: &PlanOptions) -> CmdResu
             let sessions_left = chosen.iter().filter(|x| **x > d).count() + 1;
             let n = sessions_left as i64;
             est = round5(remaining as f64 / n as f64).clamp(smin, smax);
-            if spec.curriculum.as_ref().is_some_and(|c| c.parts_per_session > 1) {
+            if videos {
                 est = smax.min(remaining).max(smin);
             }
             min_m = Some(smin);
@@ -370,7 +372,7 @@ pub fn build_draft(conn: &Connection, date: &str, opts: &PlanOptions) -> CmdResu
                 if pick.overdue {
                     meta["overdue"] = json!(true);
                 }
-                if c.mode == "counter" && c.parts_per_session > 1 {
+                if c.mode == "counter" && c.parts_per_session > 0 {
                     let unit = (g.default_est_minutes / c.parts_per_session).max(1);
                     let mut keys = vec![pick.key.clone()];
                     let mut labels = vec![pick.title];

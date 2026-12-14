@@ -118,22 +118,46 @@ pub fn sum_for_goal(conn: &Connection, goal_id: &str, start: &str, end: &str) ->
     .map_err(|e| e.to_string())
 }
 
-/// A fast video or problem still completes a whole unit. Keep actual time in the ledger.
-pub fn budget_credit(conn: &Connection, goal: &crate::models::Goal, start: &str, end: &str) -> CmdResult<i64> {
+pub(super) struct CourseCredit {
+    pub completed: i64,
+    pub unit_minutes: i64,
+    pub total: i64,
+}
+
+/// Credit curriculum tasks by completed units, and other work by logged time.
+/// A unit's timer and completion top-up never count a second time, even across weeks.
+pub(super) fn course_credit(
+    conn: &Connection, goal: &crate::models::Goal, start: &str, end: &str,
+) -> CmdResult<Option<CourseCredit>> {
     let units = goal.spec.curriculum.as_ref().map_or(0, |c| {
         if c.mode == "dated" { 1 } else { c.parts_per_session }
     });
     if units <= 0 {
-        return sum_for_goal(conn, &goal.id, start, end);
+        return Ok(None);
     }
-    let count: i64 = conn.query_row(
+    let completed: i64 = conn.query_row(
         "SELECT COALESCE(SUM(COALESCE(json_extract(meta_json, '$.completedParts'), 1)), 0)
          FROM tasks WHERE goal_id=?1 AND done_date BETWEEN ?2 AND ?3
-           AND status='done' AND deleted_at IS NULL AND tier!='review'
+           AND status='done' AND deleted_at IS NULL AND tier!='review' AND review_item_id IS NULL
            AND json_extract(meta_json, '$.curriculumKey') IS NOT NULL",
         params![goal.id, start, end], |r| r.get(0),
     ).map_err(|e| e.to_string())?;
-    Ok(count * (goal.default_est_minutes / units).max(1))
+    let extra: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(l.minutes), 0) FROM time_logs l LEFT JOIN tasks t ON t.id=l.task_id
+         WHERE l.goal_id=?1 AND l.log_date BETWEEN ?2 AND ?3 AND l.deleted_at IS NULL
+           AND (l.task_id IS NULL OR (t.deleted_at IS NULL AND t.tier!='review'
+                AND t.review_item_id IS NULL AND json_extract(t.meta_json, '$.curriculumKey') IS NULL))",
+        params![goal.id, start, end], |r| r.get(0),
+    ).map_err(|e| e.to_string())?;
+    let unit_minutes = (goal.default_est_minutes / units).max(1);
+    Ok(Some(CourseCredit { completed, unit_minutes, total: completed * unit_minutes + extra }))
+}
+
+pub fn budget_credit(conn: &Connection, goal: &crate::models::Goal, start: &str, end: &str) -> CmdResult<i64> {
+    match course_credit(conn, goal, start, end)? {
+        Some(credit) => Ok(credit.total),
+        None => sum_for_goal(conn, &goal.id, start, end),
+    }
 }
 
 pub fn list_logs(conn: &Connection, start: &str, end: &str, goal_id: Option<&str>) -> CmdResult<Vec<TimeLog>> {

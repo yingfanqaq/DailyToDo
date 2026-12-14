@@ -331,11 +331,11 @@ pub fn week_overview(conn: &Connection, date: NaiveDate) -> CmdResult<WeekBudget
         let actual = sum_for_goal(conn, &goal.id, &start, &end)?;
         let mut credit = actual;
         let mut unit_progress = None;
-        if let Some(cur) = goal.spec.curriculum.as_ref().filter(|c| c.mode == "dated" || c.parts_per_session > 1) {
-            credit = super::timelog::budget_credit(conn, &goal, &start, &end)?;
-            let minutes = (goal.default_est_minutes / cur.parts_per_session.max(1)).max(1);
-            let unit = if cur.mode == "dated" { "题" } else { "个视频" };
-            unit_progress = Some(format!("{}/{} {unit}", credit / minutes, (row.target_minutes + minutes - 1) / minutes));
+        if let Some(course) = super::timelog::course_credit(conn, &goal, &start, &end)? {
+            credit = course.total;
+            let minutes = course.unit_minutes;
+            let unit = if goal.spec.curriculum.as_ref().is_some_and(|c| c.mode == "dated") { "题" } else { "个视频" };
+            unit_progress = Some(format!("{}/{} {unit}", course.completed, (row.target_minutes + minutes - 1) / minutes));
         }
         if matches!(row.status.as_str(), "paused" | "substituted") {
             notes.push(format!("「{}」{}", goal.title, row.reason));

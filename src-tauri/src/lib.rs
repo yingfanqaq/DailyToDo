@@ -128,6 +128,7 @@ pub fn run() {
             commands::preview_day_plan_cmd,
             commands::apply_day_plan_cmd,
             commands::complete_task_ex_cmd,
+            commands::complete_task_group_cmd,
             commands::start_focus_cmd,
             commands::save_focus_cmd,
             commands::log_time_cmd,

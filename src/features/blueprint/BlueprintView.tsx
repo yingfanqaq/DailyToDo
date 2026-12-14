@@ -236,7 +236,7 @@ function WeekBudgetPanel({
                   <div className="flex items-center gap-2 text-xs">
                     <span className={`rounded-full px-2 py-px ${st.tone}`}>{st.label}</span>
                     <span className="font-round text-ink-muted num">
-                      {b.unitProgress ? `${b.unitProgress} · 投入 ${formatMinutes(b.actualMinutes)}`
+                      {b.unitProgress ? `${b.unitProgress} · 投入 ${formatMinutes(b.actualMinutes)} · 预算剩余 ${formatMinutes(b.remainingMinutes)}`
                         : `${formatMinutes(b.actualMinutes)} / ${formatMinutes(b.targetMinutes)}`}
                     </span>
                     <button
