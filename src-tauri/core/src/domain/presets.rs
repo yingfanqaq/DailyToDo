@@ -371,53 +371,32 @@ fn routines() -> Vec<PresetRoutine> {
 
     // ───────────── 日语 ─────────────
     v.push(PresetRoutine {
-        key: "bsj_extensive",
-        section: "日语",
-        title: "byte size Japanese · 泛听 1–2 期",
-        est: 20,
-        points: 8.0,
-        steps: vec![
-            step("前 2 分钟判断：懂 65% 以上直接盲听完；低于 50% 只扫一眼 AI 的听前关键词再继续", None),
-            step("听完花 1 分钟看 AI 的 3 句梗概补齐断片", None),
-        ],
-        notes: "跟住主线、抓出主播态度即可，漏掉 30% 细节直接翻篇。不先看字幕或梗概再盲听。",
-        spec: RoutineSpec {
-            cadence: Cadence::Daily,
-            effort: 1,
-            priority: 2,
-            slot: "fragment".into(),
-            prompts: vec![prompt("日语教练拆解（防剧透）", JP_PROMPT)],
-            ..Default::default()
-        },
-    });
-    v.push(PresetRoutine {
         key: "bsj_intensive",
         section: "日语",
-        title: "byte size Japanese · 精听 + 口语 1 期",
-        est: 20,
-        points: 15.0,
+        title: "byte size Japanese · 1–3 期（泛听 + 精听口语）",
+        est: 35,
+        points: 18.0,
         steps: vec![
-            step("盲听：不暂停听完，心里记下听糊的段落", Some(4)),
-            step("排雷：开日文字幕只查卡壳处，缩略/连读倒回重听 3–5 遍", Some(5)),
-            step("跟读：挑最自然的 1–2 分钟，2 遍看稿 + 3–5 遍脱稿盲跟", Some(6)),
-            step("复述：关屏用日语说满 1 分钟，塞进 2–3 个刚记的表达", Some(3)),
+            step("纯音频泛听 1–2 期（碎片锁屏盲听）：前 2 分钟判断，懂 65%+ 直接盲听完；<50% 扫一眼 AI 听前关键词再听；听完 1 分钟看 3 句梗概补齐断片", Some(15)),
+            step("精听 + 口语 1 期（集中 15–20 分钟，只截 3–5 分钟片段）：盲听 → 开日文字幕排雷缩略/连读 → 2 遍看稿 + 3–5 遍脱稿盲跟 → 关屏日语复述 1 分钟", Some(18)),
+            step("隔天固化：顺带纯音频重听昨天精听的那一期，理解度拉到 90%", None),
         ],
-        notes: "只截 3–5 分钟片段。达标：闭眼能听清刚才卡壳的连读，且脱稿说满 1 分钟。",
+        notes: "不先看字幕或梗概再盲听；泛听漏掉 30% 细节直接翻篇；精听达标：闭眼听清缩略连读且脱稿说满 1 分钟。",
         spec: RoutineSpec {
             cadence: Cadence::Daily,
-            min_minutes: Some(15),
-            max_minutes: Some(25),
-            effort: 3,
+            min_minutes: Some(20),
+            max_minutes: Some(45),
+            effort: 2,
             priority: 4,
             prompts: vec![prompt("日语教练拆解（防剧透）", JP_PROMPT)],
             lite: Some(LiteVariant {
-                title: "日语保底 · 纯音频盲听 1 期 + 大声跟读 2 句".into(),
+                title: "byte size Japanese · 日语保底（盲听 1 期 + 跟读 2 句）".into(),
                 est_minutes: 10,
-                steps: vec!["纯音频盲听 1 期".into(), "顺嘴大声跟读 2 句".into()],
+                steps: vec!["纯音频盲听 1 期（不先看字幕或梗概）".into(), "顺嘴大声跟读 2 句".into()],
             }),
             // 隔天固化 = the first review of this card (next day, on the commute)
             review: review(6, "隔天固化：通勤时纯音频重听这一期，理解度拉到 90%"),
-            detail: "没精力时降级：只保底盲听 1 期 + 跟读 2 句 —— 不断档比完美执行更重要。".into(),
+            detail: "每天 1–3 期拆成「纯音频泛听」和「精听 + 口语」两条线；没精力时降级只保底盲听 1 期 + 跟读 2 句，不断档比完美执行更重要。".into(),
             ..Default::default()
         },
     });
@@ -645,6 +624,16 @@ pub fn import_study_plan(conn: &Connection) -> CmdResult<PresetImportResult> {
             res.created_routines += 1;
         }
         ids.insert(tag, goal.id.clone());
+    }
+
+    // Archive legacy split `preset:bsj_extensive` if it exists from an older import
+    let legacy_bsj = preset_tag("bsj_extensive");
+    for old in existing.iter().filter(|g| !g.is_archived && g.spec.tags.contains(&legacy_bsj)) {
+        conn.execute(
+            "UPDATE goals SET is_archived = 1, updated_at = ?2 WHERE id = ?1",
+            rusqlite::params![old.id, crate::db::now_utc()],
+        )
+        .map_err(|e| e.to_string())?;
     }
 
     // Patch substitute references (preset:key → real goal id).

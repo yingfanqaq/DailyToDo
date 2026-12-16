@@ -213,7 +213,7 @@ fn defs() -> Vec<Def> {
         // ── Main-only orchestration tools ──
         Def {
             name: "ask_checkin",
-            desc: "仅在真正存在多个候选任务或需要用户决定「替换原任务 vs 另记计划外」时展示选择卡。只传今日待办 ID，title 填实际做的内容，replace 表示可能改做了另一项。明确无歧义时直接调用对应写工具，不要滥用此卡。",
+            desc: "仅在真正存在多个候选任务，或用户把某项固定素材换成另一项不同素材（如把 BBC 换成另一档播客）需要决定「替换原任务 vs 另记计划外」时展示选择卡。通用任务槽位（如「论文精读（含代码）」填具体论文名 Mid-NeRF）不要用 replace=true，直接用 update_task/complete_task 处理即可。",
             schema: obj(json!({
                 "title": { "type": "string" },
                 "task_ids": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
@@ -249,12 +249,12 @@ fn defs() -> Vec<Def> {
         Def { name: "search_memory", desc: "检索长期记忆（含别名、经验、偏好、约束、目标、规律、事实等）。", schema: obj(json!({ "query": { "type": "string" } }), &[]), mutating: false, main_only: false, writer_write: false, reflection: true },
 
         // ── Write tools ──
-        Def { name: "complete_task", desc: "把任务标记为完成。实际用时填 actual_minutes（只填用户说过的）。多视频任务用 completed_parts 记录看完的视频数。", schema: obj(json!({ "task_id": id("任务 id"), "actual_minutes": { "type": "integer" }, "completed_parts": { "type": "integer", "minimum": 1 }, "note": { "type": "string", "description": "收获/备注，会出现在复习卡上" }, "make_review": { "type": "boolean", "description": "用户选择加入复习时设为 true" } }), &["task_id"]), mutating: true, main_only: false, writer_write: false, reflection: false },
+        Def { name: "complete_task", desc: "把今日任务标记为完成（页面自动打勾、计入用时并推进课程进度）。多视频/多集任务即使只看完其中一部分（如 2 集里看完 1 集）也直接调本工具并传 completed_parts=N；若任务已完成但用户后续补报了实际用时，再次调用本工具传 actual_minutes 可无重复地修正用时。actual_minutes 只填用户说过的时长。", schema: obj(json!({ "task_id": id("任务 id"), "actual_minutes": { "type": "integer" }, "completed_parts": { "type": "integer", "minimum": 1 }, "note": { "type": "string", "description": "收获/备注，会出现在复习卡上" }, "make_review": { "type": "boolean", "description": "用户选择加入复习时设为 true" } }), &["task_id"]), mutating: true, main_only: false, writer_write: false, reflection: false },
         Def { name: "uncomplete_task", desc: "撤回任务的完成状态（会同步回滚对应课程进度与计时记录）。", schema: obj(json!({ "task_id": id("任务 id") }), &["task_id"]), mutating: true, main_only: false, writer_write: false, reflection: false },
-        Def { name: "log_time", desc: "给某个常规计划记一笔实际投入（不对应具体任务时用，例如「听了半小时顾家北写作课」）。会计入周预算和透支结转。", schema: obj(json!({ "routine_id": id("常规 id"), "minutes": { "type": "integer" }, "date": date("默认今天"), "note": { "type": "string" } }), &["routine_id", "minutes"]), mutating: true, main_only: false, writer_write: false, reflection: false },
+        Def { name: "log_time", desc: "仅在今天没有对应待办任务（或任务已完成后的额外加练）时给常规记一笔投入。如果今天已有对应待办任务（如新标日中级、论文精读等），优先用 complete_task 完成或修正该任务的用时，不要只调 log_time 让页面任务保持未勾选。", schema: obj(json!({ "routine_id": id("常规 id"), "minutes": { "type": "integer" }, "date": date("默认今天"), "note": { "type": "string" } }), &["routine_id", "minutes"]), mutating: true, main_only: false, writer_write: false, reflection: false },
         Def { name: "delete_time_log", desc: "删除一笔误记或重复的时间流水（先用 list_time_logs 拿到 8 位 log_id）。", schema: obj(json!({ "log_id": id("时间流水 id") }), &["log_id"]), mutating: true, main_only: false, writer_write: false, reflection: false },
         Def { name: "add_task", desc: "新增任务。跨 2–3 天的任务设置 due_date（多日窗口）。计划外已经做完的事设 done=true 并给 actual_minutes。tier: core=主线 / routine=常规 / bonus=余力。slot: focus=整块时间, fragment=碎片时间。", schema: obj(json!({ "title": { "type": "string" }, "date": date("开始日期，默认今天"), "due_date": date("多日任务的最后一天"), "section": { "type": "string", "description": "板块名（如 英语/日语/科研）或 id" }, "routine_id": id("关联的常规 id（可选）"), "tier": { "type": "string", "enum": ["core", "routine", "bonus"] }, "est_minutes": { "type": "integer" }, "slot": { "type": "string", "enum": ["focus", "fragment"] }, "steps": { "type": "array", "items": { "type": "string" } }, "note": { "type": "string" }, "done": { "type": "boolean" }, "actual_minutes": { "type": "integer" } }), &["title"]), mutating: true, main_only: false, writer_write: false, reflection: false },
-        Def { name: "update_task", desc: "修改任务（标题、日期、多日窗口、时长、层级、备注、时段、completed_parts）。", schema: obj(json!({ "task_id": id("任务 id"), "title": { "type": "string" }, "date": date("开始日期"), "due_date": date("多日窗口最后一天；传 none 取消"), "est_minutes": { "type": "integer" }, "tier": { "type": "string", "enum": ["core", "routine", "bonus"] }, "slot": { "type": "string", "enum": ["focus", "fragment"] }, "note": { "type": "string" }, "completed_parts": { "type": "integer", "minimum": 1, "description": "修正多集任务已完成的视频数" } }), &["task_id"]), mutating: true, main_only: false, writer_write: false, reflection: false },
+        Def { name: "update_task", desc: "修改任务属性（标题、日期、多日窗口、预计时长、层级、备注、时段）；仅对已完成任务可修正 actual_minutes 或 completed_parts。要完成待办任务（含只看完多集任务中的 1 集）必须用 complete_task，不要用本工具。", schema: obj(json!({ "task_id": id("任务 id"), "title": { "type": "string" }, "date": date("开始日期"), "due_date": date("多日窗口最后一天；传 none 取消"), "est_minutes": { "type": "integer" }, "actual_minutes": { "type": "integer", "description": "仅对已完成任务：修正其实际用时（自动替换旧估算/完成流水，不重复计）" }, "tier": { "type": "string", "enum": ["core", "routine", "bonus"] }, "slot": { "type": "string", "enum": ["focus", "fragment"] }, "note": { "type": "string" }, "completed_parts": { "type": "integer", "minimum": 1, "description": "仅对已完成任务修正已看集数" } }), &["task_id"]), mutating: true, main_only: false, writer_write: false, reflection: false },
         Def { name: "delete_task", desc: "删除一条误建或重复的任务（会清理关联记录）。", schema: obj(json!({ "task_id": id("任务 id") }), &["task_id"]), mutating: true, main_only: false, writer_write: false, reflection: false },
         Def { name: "move_or_drop_task", desc: "把任务挪到另一天，或放弃（drop）。", schema: obj(json!({ "task_id": id("任务 id"), "action": { "type": "string", "enum": ["move", "drop"] }, "to_date": date("move 的目标日期"), "reason": { "type": "string" } }), &["task_id", "action"]), mutating: true, main_only: false, writer_write: false, reflection: false },
         Def { name: "apply_day_plan", desc: "用排程引擎重排某天并写入（只会改动引擎生成且未被用户改过的任务）。用户说「今天只有 3 小时」「今天好累」时配合 capacity_minutes / energy 使用。", schema: obj(json!({ "date": date("默认今天"), "energy": { "type": "string", "enum": ["low", "normal", "high"] }, "capacity_minutes": { "type": "integer" } }), &[]), mutating: true, main_only: false, writer_write: false, reflection: false },
@@ -273,7 +273,8 @@ fn defs() -> Vec<Def> {
             "notes": { "type": "string" },
             "detail": { "type": "string" },
             "start_date": date("开始"), "end_date": date("结束（临时计划）"),
-            "review_enabled": { "type": "boolean" }, "review_hint": { "type": "string" }, "review_minutes": { "type": "integer" }
+            "review_enabled": { "type": "boolean" }, "review_hint": { "type": "string" }, "review_minutes": { "type": "integer" },
+            "archived": { "type": "boolean", "description": "设为 true 可归档/停用重复或不再需要的常规" }
         }), &["title"]), mutating: true, main_only: false, writer_write: false, reflection: false },
         Def { name: "pause_routine", desc: "暂停常规计划到某天（含当天）；until_date 不填表示恢复。", schema: obj(json!({ "routine_id": id("常规 id"), "until_date": date("暂停到"), "reason": { "type": "string" } }), &["routine_id"]), mutating: true, main_only: false, writer_write: false, reflection: false },
         Def { name: "set_week_target", desc: "手动设定某个预算型常规在某周的目标分钟（覆盖自动结转），必须给理由。0 表示本周暂停。", schema: obj(json!({ "routine_id": id("常规 id"), "target_minutes": { "type": "integer" }, "reason": { "type": "string" }, "date": date("该周任意一天，默认本周") }), &["routine_id", "target_minutes", "reason"]), mutating: true, main_only: false, writer_write: false, reflection: false },
@@ -950,15 +951,59 @@ pub(super) fn completion_details(a: &Value) -> (Option<String>, Option<bool>) {
     (s(a, "note"), b(a, "make_review"))
 }
 
+fn set_completed_task_minutes(conn: &Connection, task: &crate::models::TaskItem, actual: i64) -> CmdResult<()> {
+    let target = actual.clamp(1, 24 * 60);
+    timelog::remove_completion_logs(conn, &task.id)?;
+    let remaining_timer = timelog::sum_for_task(conn, &task.id)?;
+    let log_date = task.done_date.as_deref().unwrap_or(&task.plan_date);
+    if target > remaining_timer {
+        timelog::insert_log(
+            conn,
+            log_date,
+            task.goal_id.as_deref(),
+            Some(&task.section_id),
+            Some(&task.id),
+            target - remaining_timer,
+            None,
+            "complete",
+        )?;
+    }
+    timelog::refresh_task_actual(conn, &task.id)?;
+    Ok(())
+}
+
 fn complete_task(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     let id = resolve_id(conn, "tasks", &req_s(a, "task_id")?)?;
     let (note, make_review) = completion_details(a);
+    let actual_in = i(a, "actual_minutes");
+    let existing = get_task_by_id(conn, &id)?.ok_or_else(|| "任务不存在".to_string())?;
+    if existing.status == "done" {
+        if let Some(m) = actual_in.filter(|m| *m > 0) {
+            set_completed_task_minutes(conn, &existing, m)?;
+        }
+        if let Some(n) = note.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            conn.execute(
+                "UPDATE tasks SET note = ?2, updated_at = ?3 WHERE id = ?1",
+                params![id, n, crate::db::now_utc()],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        let fresh = get_task_by_id(conn, &id)?.ok_or_else(|| "任务不存在".to_string())?;
+        let mut summary = format!("✅ 更新已完成任务「{}」", fresh.title);
+        if let Some(m) = fresh.actual_minutes {
+            summary.push_str(&format!(" · {}", fmt_min(m)));
+        }
+        return Ok(ToolOutput {
+            summary,
+            data: json!({ "ok": true, "alreadyDone": true, "task": task_json(conn, &fresh) }),
+        });
+    }
     let res = crate::domain::planning::complete_session(
         conn,
         &id,
         true,
         note,
-        i(a, "actual_minutes"),
+        actual_in,
         make_review,
         i(a, "completed_parts"),
     )?;
@@ -1125,6 +1170,9 @@ fn update_task(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     };
     let mut next_meta = t.meta.clone();
     let meta_changed = if let Some(cp) = i(a, "completed_parts") {
+        if t.status != "done" {
+            return Err("任务尚未完成，不能用 update_task 记 completed_parts；请直接调用 complete_task(task_id, completed_parts=N, actual_minutes=...) 让任务正式打勾并推进课程进度。".into());
+        }
         if let Some(obj) = next_meta.as_object_mut() {
             obj.insert("completedParts".into(), json!(cp.max(1)));
         } else {
@@ -1134,7 +1182,11 @@ fn update_task(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     } else {
         false
     };
-    let updated = upsert_task(
+    let actual_in = i(a, "actual_minutes").filter(|m| *m > 0);
+    if actual_in.is_some() && t.status != "done" {
+        return Err("任务尚未完成，请直接调用 complete_task(task_id, actual_minutes=...) 完成并记录实际用时。".into());
+    }
+    let mut updated = upsert_task(
         conn,
         TaskInput {
             id: Some(id.clone()),
@@ -1154,6 +1206,10 @@ fn update_task(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
             meta: meta_changed.then_some(next_meta),
         },
     )?;
+    if let Some(m) = actual_in {
+        set_completed_task_minutes(conn, &updated, m)?;
+        updated = get_task_by_id(conn, &id)?.unwrap_or(updated);
+    }
     Ok(ToolOutput {
         summary: format!("✏️ 修改了「{}」", updated.title),
         data: json!({ "ok": true, "task": task_json(conn, &updated) }),
@@ -1333,7 +1389,7 @@ fn upsert_routine(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
             notes: s(a, "notes")
                 .or_else(|| existing.as_ref().map(|g| g.notes.clone()))
                 .unwrap_or_default(),
-            is_archived: Some(false),
+            is_archived: Some(b(a, "archived").unwrap_or(existing.as_ref().map(|g| g.is_archived).unwrap_or(false))),
             sort_order: None,
             spec: Some(sanitize_spec(spec)),
         },
@@ -1341,7 +1397,13 @@ fn upsert_routine(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     Ok(ToolOutput {
         summary: format!(
             "{} 常规「{}」· {}",
-            if existing.is_some() { "🛠️ 更新" } else { "🌱 新建" },
+            if goal.is_archived {
+                "🗄️ 归档"
+            } else if existing.is_some() {
+                "🛠️ 更新"
+            } else {
+                "🌱 新建"
+            },
             goal.title,
             cadence_label(&goal.spec)
         ),

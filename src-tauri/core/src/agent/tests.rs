@@ -996,3 +996,119 @@ async fn reflect_day_receives_today_chats_journal_and_updates_state() {
     assert!(get_agent_state(&db).unwrap().working_notes.contains("昨天下午才起步"));
     assert!(crate::domain::memory::list_memories(&db).unwrap().iter().any(|m| m.content.contains("下午才开始")));
 }
+
+#[tokio::test]
+async fn unrelated_task_checkin_does_not_stale_pending_confirmation() {
+    let (deps, script) = setup();
+    let bbc = find_task(&deps, "BBC");
+    let other = find_task(&deps, "不背单词");
+    script.replies.lock().push_back(reply(
+        "",
+        None,
+        vec![(
+            "ask_checkin",
+            serde_json::json!({"title":"Science Friday","task_ids":[short(&bbc.id)],"replace":true}).to_string(),
+        )],
+    ));
+    let run = run_agent(
+        &deps,
+        RunRequest { purpose: Purpose::Chat, thread_id: None, message: "今天听了 Science Friday".into(), max_steps: None },
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(run.status, "pending");
+
+    let db = deps.db.lock();
+    // Checking off an unrelated task on Today page must NOT invalidate the pending confirmation for BBC
+    crate::domain::planning::complete_task_ex(&db, &other.id, true, None, Some(15), None).unwrap();
+    let card = super::confirmation::list(&db).unwrap().remove(0);
+    assert!(!card.stale, "checking off an unrelated task must not stale the card");
+    let applied = super::confirmation::decide(&db, &run.id, Some(0), Some(22)).unwrap();
+    assert_eq!(applied.status, "done");
+    let done_bbc = get_task_by_id(&db, &bbc.id).unwrap().unwrap();
+    assert_eq!(done_bbc.status, "done");
+    assert_eq!(done_bbc.title, "Science Friday");
+    assert_eq!(done_bbc.actual_minutes, Some(22));
+}
+
+#[tokio::test]
+async fn multipart_completion_checks_off_task_and_followup_minutes_updates_without_double_count() {
+    let (deps, script) = setup();
+    let shin = find_task(&deps, "新标日");
+    let shin_goal_id = shin.goal_id.clone().unwrap();
+
+    // Turn 1: model first mistakenly tries update_task(completed_parts=1) on pending task -> rejected -> recovers with complete_task
+    script.replies.lock().extend([
+        reply("", None, vec![("update_task", format!(r#"{{"task_id":"{}","completed_parts":1}}"#, short(&shin.id)))]),
+        reply("", None, vec![("complete_task", format!(r#"{{"task_id":"{}","completed_parts":1}}"#, short(&shin.id)))]),
+        reply("已勾选完成第 1 节，你看了多久？", None, vec![]),
+    ]);
+    let r1 = run_agent(
+        &deps,
+        RunRequest { purpose: Purpose::Chat, thread_id: None, message: "我把新标日第 1 课 1/4 学完了".into(), max_steps: None },
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(r1.status, "done");
+    {
+        let db = deps.db.lock();
+        let after = get_task_by_id(&db, &shin.id).unwrap().unwrap();
+        assert_eq!(after.status, "done");
+        assert_eq!(after.meta["completedParts"], 1);
+        assert_eq!(after.actual_minutes, Some(30));
+        let cur = get_goal_by_id(&db, &shin_goal_id).unwrap().unwrap().spec.curriculum.unwrap();
+        assert_eq!((cur.counter_next, cur.counter_part_next), (1, 2));
+    }
+
+    // Turn 2: user replies with actual duration -> complete_task updates actual_minutes from 30 to 90 without double-counting
+    script.replies.lock().extend([
+        reply("", None, vec![("complete_task", format!(r#"{{"task_id":"{}","actual_minutes":90}}"#, short(&shin.id)))]),
+        reply("已把用时更新成 90 分钟。", None, vec![]),
+    ]);
+    let r2 = run_agent(
+        &deps,
+        RunRequest { purpose: Purpose::Chat, thread_id: r1.thread_id.clone(), message: "1 个半小时左右吧".into(), max_steps: None },
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(r2.status, "done");
+    assert!(r2.undoable);
+    {
+        let db = deps.db.lock();
+        let after = get_task_by_id(&db, &shin.id).unwrap().unwrap();
+        assert_eq!(after.status, "done");
+        assert_eq!(after.actual_minutes, Some(90));
+        assert_eq!(crate::domain::timelog::sum_for_task(&db, &shin.id).unwrap(), 90);
+        // Undoing turn 2 cleanly restores 30 minutes
+        assert_eq!(undo_run(&db, &r2.id).unwrap().skipped_conflicts, 0);
+        assert_eq!(get_task_by_id(&db, &shin.id).unwrap().unwrap().actual_minutes, Some(30));
+    }
+}
+
+#[tokio::test]
+async fn upsert_routine_can_archive_duplicate_routine_and_undo() {
+    let (deps, script) = setup();
+    let bbc_goal_id = find_task(&deps, "BBC").goal_id.unwrap();
+    script.replies.lock().extend([
+        reply("", None, vec![(
+            "upsert_routine",
+            format!(r#"{{"routine_id":"{}","title":"BBC 六分钟英语 · 精听 1 篇","archived":true}}"#, short(&bbc_goal_id)),
+        )]),
+        reply("已归档。", None, vec![]),
+    ]);
+    let run = run_agent(
+        &deps,
+        RunRequest { purpose: Purpose::Chat, thread_id: None, message: "把重复常规归档".into(), max_steps: None },
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(run.status, "done");
+    let db = deps.db.lock();
+    assert!(get_goal_by_id(&db, &bbc_goal_id).unwrap().unwrap().is_archived);
+    assert_eq!(undo_run(&db, &run.id).unwrap().skipped_conflicts, 0);
+    assert!(!get_goal_by_id(&db, &bbc_goal_id).unwrap().unwrap().is_archived);
+}

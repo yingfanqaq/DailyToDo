@@ -201,7 +201,7 @@ pub(crate) fn save(
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     tx.execute(
         "INSERT INTO agent_confirmations(run_id, plan_date, payload, fingerprint) VALUES(?1,?2,?3,?4)",
-        params![run_id, date, raw, fingerprint(&tx, &date)?],
+        params![run_id, date, raw, fingerprint_for_proposal(&tx, &date, &proposal)?],
     )
     .map_err(|e| e.to_string())?;
     store::append_message(
@@ -261,6 +261,31 @@ fn fingerprint(conn: &Connection, day: &str) -> CmdResult<String> {
     Ok(hex::encode(Sha256::digest(bytes)))
 }
 
+// Whole-plan batch proposals hash the entire day; targeted check-in cards only hash the
+// referenced task(s) + calendar day so checking off unrelated tasks does not invalidate them.
+fn fingerprint_for_proposal(conn: &Connection, day: &str, p: &Proposal) -> CmdResult<String> {
+    use sha2::{Digest, Sha256};
+    if p.choices.iter().any(|c| matches!(c.action, Action::Batch { .. })) {
+        return fingerprint(conn, day);
+    }
+    let mut ids: Vec<&str> = p
+        .choices
+        .iter()
+        .filter_map(|c| match &c.action {
+            Action::Finish { task, .. } | Action::Replace { task, .. } => Some(task.as_str()),
+            _ => None,
+        })
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut targets = Vec::with_capacity(ids.len());
+    for id in ids {
+        targets.push(planning::get_task_by_id(conn, id)?);
+    }
+    let bytes = serde_json::to_vec(&(day, targets)).map_err(|e| e.to_string())?;
+    Ok(hex::encode(Sha256::digest(bytes)))
+}
+
 pub fn list(conn: &Connection) -> CmdResult<Vec<Confirmation>> {
     let mut stmt = conn
         .prepare(
@@ -273,13 +298,13 @@ pub fn list(conn: &Connection) -> CmdResult<Vec<Confirmation>> {
     let mut rows = stmt.query([]).map_err(|e| e.to_string())?;
     let today = ymd(today_date_by_settings(conn)?);
     let mut result = Vec::new();
-    let mut current = None;
     while let Some(row) = rows.next().map_err(|e| e.to_string())? {
         let field = |i: usize| row.get::<_, String>(i).map_err(|e| e.to_string());
+        let plan_date = field(2)?;
+        let stored_fp = field(4)?;
         let p: Proposal = serde_json::from_str(&field(3)?).map_err(|e| e.to_string())?;
-        if current.is_none() {
-            current = Some(fingerprint(conn, &today)?);
-        }
+        let current_fp = fingerprint_for_proposal(conn, &today, &p)?;
+        let stale = plan_date != today || current_fp != stored_fp;
         result.push(Confirmation {
             run_id: field(0)?,
             thread_id: field(1)?,
@@ -298,7 +323,7 @@ pub fn list(conn: &Connection) -> CmdResult<Vec<Confirmation>> {
                     },
                 })
                 .collect(),
-            stale: field(2)? != today || current.as_ref() != Some(&field(4)?),
+            stale,
         });
     }
     Ok(result)
@@ -583,8 +608,10 @@ pub fn decide(
     let prior_actions = run.actions.clone();
     let prior_blob = store::get_undo_blob(&tx, run_id)?.unwrap_or_default();
     let (status, answer, actions, blob) = if let Some(i) = index {
-        if day != ymd(today_date_by_settings(&tx)?) || expected != fingerprint(&tx, &day)? {
-            return Err("计划或日期已经变化，请取消这条建议后重新发送。".into());
+        if day != ymd(today_date_by_settings(&tx)?)
+            || expected != fingerprint_for_proposal(&tx, &day, &p)?
+        {
+            return Err("目标任务或日期已经变化，请取消这条建议后重新发送。".into());
         }
         let choice = p.choices.get(i).ok_or("无效选项")?;
         let (new_actions, cs) = undo::capture(&tx, |c| perform(c, choice, minutes.or(p.minutes)))?;

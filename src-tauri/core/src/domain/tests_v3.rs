@@ -42,11 +42,11 @@ fn backdate_goals(conn: &Connection, created: &str) {
 fn preset_import_is_idempotent_and_links_substitutes() {
     let conn = conn_at("2026-12-13");
     let r1 = import_study_plan(&conn).unwrap();
-    assert_eq!(r1.created_routines, 19);
+    assert_eq!(r1.created_routines, 18);
     assert!(r1.memories_added >= 8);
     let r2 = import_study_plan(&conn).unwrap();
     assert_eq!(r2.created_routines, 0);
-    assert_eq!(r2.updated_routines, 19);
+    assert_eq!(r2.updated_routines, 18);
     assert_eq!(r2.memories_added, 0, "memories must not duplicate");
     let course = goal_by_tag(&conn, "course");
     let practice = goal_by_tag(&conn, "ielts_practice");
@@ -319,6 +319,11 @@ fn low_energy_uses_lite_versions() {
     import_study_plan(&conn).unwrap();
     let draft = build_draft(&conn, "2026-12-14", &PlanOptions { energy: Some("low".into()), capacity_override: None }).unwrap();
     assert!(draft.items.iter().any(|i| i.title.contains("日语保底")));
+    assert_eq!(
+        draft.items.iter().filter(|i| i.title.contains("byte size")).count(),
+        1,
+        "byte size Japanese should appear once, not split into extensive + lite"
+    );
     assert!(draft.items.iter().any(|i| i.title.contains("BBC 轻量版")));
 }
 

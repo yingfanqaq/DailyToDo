@@ -31,7 +31,7 @@ function ConfirmationCard({ card }: { card: AgentConfirmation }) {
       </div>
       {showQuestion && <p className="mt-2 text-sm leading-6 text-ink">{card.question}</p>}
       {card.stale ? (
-        <p className="mt-2 text-sm text-amberink">日期或计划已变化。请取消这条建议，重新告诉团子你想做什么。</p>
+        <p className="mt-2 text-sm text-amberink">目标任务已变动或已跨天，请点右上角「取消，不修改」后重新告诉团子。</p>
       ) : (
         <fieldset disabled={busy} className="mt-3 min-w-0 space-y-2 disabled:opacity-60">
           {card.askMinutes && (
