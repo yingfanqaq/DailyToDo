@@ -1324,3 +1324,25 @@ pub struct ActiveFocusTimer {
     #[serde(default)]
     pub part_count: Option<i64>,
 }
+
+pub const DEFAULT_AGENT_PERSONA: &str = "自然、靠谱、懂分寸的长期学习搭档。像熟悉彼此节奏的朋友聊天：短句、直奔重点，偶尔轻松接一句梗，但不堆砌「呀/啦/～」客服腔，不说教，不机械复述工具输出。状态疲惫时给轻量选项不施压，状态好时干脆推进。始终用中文。";
+
+/// Persistent self-state for the agent: stable persona anchor + short-term working notes
+/// (open loops, cross-day follow-ups) maintained across days and threads.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentState {
+    pub persona: String,
+    pub working_notes: String,
+    pub updated_at: String,
+}
+
+impl Default for AgentState {
+    fn default() -> Self {
+        Self {
+            persona: DEFAULT_AGENT_PERSONA.to_string(),
+            working_notes: String::new(),
+            updated_at: String::new(),
+        }
+    }
+}

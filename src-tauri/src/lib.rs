@@ -152,6 +152,8 @@ pub fn run() {
             commands::upsert_memory_cmd,
             commands::delete_memory_cmd,
             commands::list_stickers_cmd,
+            commands::get_agent_state_cmd,
+            commands::save_agent_state_cmd,
             commands::agent_send_cmd,
             commands::agent_confirmations_cmd,
             commands::agent_decide_cmd,

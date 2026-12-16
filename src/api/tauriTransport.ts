@@ -138,6 +138,8 @@ export const tauriClient: DataClient = {
   upsertMemory: (input) => invoke("upsert_memory_cmd", { input }),
   deleteMemory: (id) => invoke("delete_memory_cmd", { id }),
   listStickers: () => invoke("list_stickers_cmd"),
+  getAgentState: () => invoke("get_agent_state_cmd"),
+  saveAgentState: (input) => invoke("save_agent_state_cmd", { input }),
 
   agentSend: (threadId, message, purpose) => invoke("agent_send_cmd", { threadId, message, purpose }),
   agentConfirmations: () => invoke("agent_confirmations_cmd"),

@@ -4,7 +4,7 @@ use serde::{de::DeserializeOwned, Serialize};
 use uuid::Uuid;
 
 use crate::models::{
-    AiConfig, AppSettings, CmdResult, NormalWindowState, OverlayState, ShortcutBinding,
+    AgentState, AiConfig, AppSettings, CmdResult, NormalWindowState, OverlayState, ShortcutBinding,
 };
 
 pub const KV_APP_SETTINGS: &str = "app_settings";
@@ -14,6 +14,7 @@ pub const KV_OVERLAY_STATE: &str = "overlay_state";
 pub const KV_NORMAL_WINDOW_STATE: &str = "normal_window_state";
 pub const KV_SHORTCUTS: &str = "shortcuts";
 pub const KV_ACTIVE_TIMER: &str = "active_focus_timer";
+pub const KV_AGENT_STATE: &str = "agent_state";
 
 pub fn now_utc() -> String {
     Utc::now().to_rfc3339()
@@ -74,6 +75,28 @@ pub fn local_time_hhmm(conn: &Connection) -> String {
         Ok(tz) => Utc::now().with_timezone(&tz).format("%H:%M").to_string(),
         Err(_) => chrono::Local::now().format("%H:%M").to_string(),
     }
+}
+
+/// Converts a stored RFC3339 UTC timestamp to the user's configured local date.
+pub fn utc_iso_to_local_date(conn: &Connection, iso: &str) -> Option<NaiveDate> {
+    let dt = chrono::DateTime::parse_from_rfc3339(iso).ok()?.with_timezone(&Utc);
+    let tz_str = get_app_settings(conn).map(|s| s.timezone).unwrap_or_default();
+    match tz_str.trim().parse::<chrono_tz::Tz>() {
+        Ok(tz) => Some(dt.with_timezone(&tz).date_naive()),
+        Err(_) => Some(dt.with_timezone(&chrono::Local).date_naive()),
+    }
+}
+
+/// Converts a stored RFC3339 UTC timestamp to "YYYY-MM-DD HH:MM" in the configured timezone.
+pub fn utc_iso_to_local_hm(conn: &Connection, iso: &str) -> String {
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(iso) {
+        let tz_str = get_app_settings(conn).map(|s| s.timezone).unwrap_or_default();
+        if let Ok(tz) = tz_str.trim().parse::<chrono_tz::Tz>() {
+            return dt.with_timezone(&tz).format("%Y-%m-%d %H:%M").to_string();
+        }
+        return dt.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string();
+    }
+    iso.chars().take(16).collect()
 }
 
 pub fn ymd(d: NaiveDate) -> String {
@@ -707,4 +730,24 @@ pub fn get_ai_config(conn: &Connection) -> CmdResult<AiConfig> {
 
 pub fn get_user_context_profile(conn: &Connection) -> CmdResult<String> {
     Ok(get_kv::<String>(conn, KV_USER_CONTEXT_PROFILE)?.unwrap_or_default())
+}
+
+pub fn get_agent_state(conn: &Connection) -> CmdResult<AgentState> {
+    let mut state = get_kv::<AgentState>(conn, KV_AGENT_STATE)?.unwrap_or_default();
+    if state.persona.trim().is_empty() {
+        state.persona = crate::models::DEFAULT_AGENT_PERSONA.to_string();
+    }
+    Ok(state)
+}
+
+pub fn save_agent_state(conn: &Connection, mut state: AgentState) -> CmdResult<AgentState> {
+    if state.persona.trim().is_empty() {
+        state.persona = crate::models::DEFAULT_AGENT_PERSONA.to_string();
+    } else {
+        state.persona = state.persona.trim().chars().take(600).collect();
+    }
+    state.working_notes = state.working_notes.trim().chars().take(1200).collect();
+    state.updated_at = now_utc();
+    set_kv(conn, KV_AGENT_STATE, &state, "synced")?;
+    Ok(state)
 }

@@ -37,6 +37,7 @@ import type {
   AgentConfirmation,
   AgentMessageRecord,
   AgentRunRecord,
+  AgentState,
   AgentThread,
   ApplyDraftResult,
   DayBrief,
@@ -206,6 +207,8 @@ export interface DataClient {
   upsertMemory: (input: MemoryInput) => Promise<Memory>;
   deleteMemory: (id: string) => Promise<void>;
   listStickers: () => Promise<Sticker[]>;
+  getAgentState: () => Promise<AgentState>;
+  saveAgentState: (input: AgentState) => Promise<AgentState>;
 
   agentSend: (threadId: string | null, message: string, purpose?: string) => Promise<AgentRunRecord>;
   agentConfirmations: () => Promise<AgentConfirmation[]>;

@@ -12,9 +12,10 @@ use dailytodo_core::agent::router::{normalize_config, DefaultProviderFactory, Pu
 use dailytodo_core::agent::store as agent_store;
 use dailytodo_core::ai::{self, PlanPromptContext};
 use dailytodo_core::db::{
-    default_shortcuts, get_ai_config, get_app_settings, get_kv, get_user_context_profile,
-    parse_date, set_kv, today_date_by_settings, week_start_of, ymd, KV_ACTIVE_TIMER, KV_AI_CONFIG,
-    KV_APP_SETTINGS, KV_SHORTCUTS, KV_USER_CONTEXT_PROFILE,
+    default_shortcuts, get_agent_state, get_ai_config, get_app_settings, get_kv,
+    get_user_context_profile, parse_date, save_agent_state, set_kv, today_date_by_settings,
+    week_start_of, ymd, KV_ACTIVE_TIMER, KV_AI_CONFIG, KV_APP_SETTINGS, KV_SHORTCUTS,
+    KV_USER_CONTEXT_PROFILE,
 };
 use dailytodo_core::domain::scheduler::{self, PlanOptions};
 use dailytodo_core::domain::{
@@ -22,8 +23,8 @@ use dailytodo_core::domain::{
     reviews, surprise, timelog,
 };
 use dailytodo_core::models::{
-    ActiveFocusTimer, AgentEvent, AgentMessageRecord, AgentRunRecord, AgentThread, AiConfig,
-    AiHabitBatchResponse, AiPlanResponse, AiReviewRecord, AppSettings, ApplyDraftResult,
+    ActiveFocusTimer, AgentEvent, AgentMessageRecord, AgentRunRecord, AgentState, AgentThread,
+    AiConfig, AiHabitBatchResponse, AiPlanResponse, AiReviewRecord, AppSettings, ApplyDraftResult,
     AttachmentInfo, CmdResult, CoinLedgerEntry, CompleteTaskResult, DailyJournal, DayBrief,
     DayPlan, DayPlanBundle, DayPlanDraft, EbbinghausItem, Goal, GoalInput, HabitBundle,
     HabitBundleItem, HabitCheckinResult, HabitGroup, HabitGroupInput, HabitLog, InsightsOverview,
@@ -1107,6 +1108,16 @@ pub fn delete_memory_cmd(state: State<'_, AppState>, id: String) -> CmdResult<()
 #[tauri::command]
 pub fn list_stickers_cmd(state: State<'_, AppState>) -> CmdResult<Vec<Sticker>> {
     with_conn(&state, |c| surprise::list(c))
+}
+
+#[tauri::command]
+pub fn get_agent_state_cmd(state: State<'_, AppState>) -> CmdResult<AgentState> {
+    with_conn(&state, |c| get_agent_state(c))
+}
+
+#[tauri::command]
+pub fn save_agent_state_cmd(state: State<'_, AppState>, input: AgentState) -> CmdResult<AgentState> {
+    with_conn(&state, |c| save_agent_state(c, input))
 }
 
 // ── Agent ──

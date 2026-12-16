@@ -22,6 +22,8 @@ pub const TRACKED_TABLES: &[&str] = &[
     "routine_weeks",
     "review_items",
     "memories",
+    "quick_notes",
+    "kv_settings",
     "coin_ledger",
     "stickers",
     "day_briefs",

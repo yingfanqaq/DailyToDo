@@ -1,23 +1,33 @@
-//! Tool registry: the agent's hands on the planning domain.
+//! Tool registry: the agent's eyes and hands on the planning domain.
 //!
 //! IDs are shown to the model as 8-char prefixes and resolved back here, which
 //! keeps prompts small and stops the model from inventing UUIDs.
+
+use std::collections::HashSet;
 
 use chrono::{Datelike, Duration};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
 use super::llm::ToolSpec;
-use crate::db::{parse_date, today_date_by_settings, week_start_of, ymd};
+use crate::db::{
+    get_agent_state, parse_date, save_agent_state, today_date_by_settings, week_start_of, ymd,
+};
 use crate::domain::planning::{
-    complete_task_ex, defer_or_drop_task, find_or_create_section_by_name, get_goal_by_id, get_section_by_id,
-    get_task_by_id, list_sections, list_tasks_active_on, query_tasks, save_goal_spec, set_day_feeling, upsert_goal,
+    complete_task_ex, defer_or_drop_task, delete_task as delete_task_domain,
+    find_or_create_section_by_name, get_goal_by_id, get_section_by_id, get_task_by_id,
+    list_sections, list_tasks_active_on, query_tasks, save_goal_spec, set_day_feeling, upsert_goal,
     upsert_task,
 };
-use crate::domain::routines::{cadence_label, curriculum_progress, effort_of, list_routines, priority_of, sanitize_spec};
+use crate::domain::routines::{
+    cadence_label, curriculum_progress, effort_of, list_routines, pick_curriculum, priority_of,
+    sanitize_spec,
+};
 use crate::domain::scheduler::{build_draft, plan_day, PlanOptions};
-use crate::domain::{budget, memory, reviews, timelog};
-use crate::models::{Cadence, CmdResult, GoalInput, MemoryInput, PlaybookStep, ReviewPolicy, TaskInput};
+use crate::domain::{budget, habits, memory, notes, reviews, timelog};
+use crate::models::{
+    Cadence, CmdResult, GoalInput, MemoryInput, PlaybookStep, ReviewPolicy, TaskInput,
+};
 
 #[derive(Debug, Clone)]
 pub struct ToolOutput {
@@ -29,9 +39,14 @@ pub struct ToolOutput {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolSet {
+    /// Main chat / planning agent (full capabilities + parallel subagent delegation).
     All,
+    /// Subagent researcher: all read tools (no writes, no recursive subagents).
     ReadOnly,
-    MemoryOnly,
+    /// Subagent writer: all read tools + content/memory creation (no plan mutations, no recursive subagents).
+    Writer,
+    /// Evening reflection: memory + self-state + context read tools.
+    Reflection,
     None,
 }
 
@@ -50,10 +65,22 @@ fn s(a: &Value, k: &str) -> Option<String> {
         _ => None,
     }
 }
+fn s_allow_empty(a: &Value, k: &str) -> Option<String> {
+    match a.get(k) {
+        Some(Value::String(v)) => Some(v.trim().to_string()),
+        _ => None,
+    }
+}
 fn i(a: &Value, k: &str) -> Option<i64> {
     match a.get(k) {
         Some(Value::Number(n)) => n.as_i64().or_else(|| n.as_f64().map(|f| f.round() as i64)),
-        Some(Value::String(v)) => v.trim().trim_end_matches("分钟").trim_end_matches('m').trim().parse().ok(),
+        Some(Value::String(v)) => v
+            .trim()
+            .trim_end_matches("分钟")
+            .trim_end_matches('m')
+            .trim()
+            .parse()
+            .ok(),
         _ => None,
     }
 }
@@ -71,11 +98,24 @@ fn b(a: &Value, k: &str) -> Option<bool> {
 fn strs(a: &Value, k: &str) -> Vec<String> {
     a.get(k)
         .and_then(|v| v.as_array())
-        .map(|arr| arr.iter().filter_map(|x| x.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str().map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
         .unwrap_or_default()
 }
 fn req_s(a: &Value, k: &str) -> CmdResult<String> {
     s(a, k).ok_or_else(|| format!("缺少参数 {k}"))
+}
+
+fn clip(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        s.to_string()
+    } else {
+        format!("{}…", s.chars().take(max_chars).collect::<String>())
+    }
 }
 
 /// Accepts a full UUID or a unique 4+ char prefix.
@@ -85,7 +125,9 @@ pub fn resolve_id(conn: &Connection, table: &str, raw: &str) -> CmdResult<String
         return Err(format!("id「{raw}」太短"));
     }
     let mut stmt = conn
-        .prepare(&format!("SELECT id FROM {table} WHERE id LIKE ?1 || '%' AND deleted_at IS NULL LIMIT 3"))
+        .prepare(&format!(
+            "SELECT id FROM {table} WHERE id LIKE ?1 || '%' AND deleted_at IS NULL LIMIT 3"
+        ))
         .map_err(|e| e.to_string())?;
     let ids: Vec<String> = stmt
         .query_map(params![raw], |r| r.get(0))
@@ -117,7 +159,9 @@ fn date_arg(conn: &Connection, a: &Value, k: &str) -> CmdResult<String> {
 }
 
 fn section_arg(conn: &Connection, a: &Value) -> CmdResult<Option<String>> {
-    let Some(raw) = s(a, "section") else { return Ok(None) };
+    let Some(raw) = s(a, "section") else {
+        return Ok(None);
+    };
     if raw.len() >= 8 {
         if let Ok(id) = resolve_id(conn, "sections", &raw) {
             return Ok(Some(id));
@@ -127,7 +171,11 @@ fn section_arg(conn: &Connection, a: &Value) -> CmdResult<Option<String>> {
 }
 
 fn section_name(conn: &Connection, id: &str) -> String {
-    get_section_by_id(conn, id).ok().flatten().map(|s| s.name).unwrap_or_else(|| "未分类".into())
+    get_section_by_id(conn, id)
+        .ok()
+        .flatten()
+        .map(|s| s.name)
+        .unwrap_or_else(|| "未分类".into())
 }
 
 fn fmt_min(m: i64) -> String {
@@ -151,40 +199,66 @@ struct Def {
     desc: &'static str,
     schema: Value,
     mutating: bool,
-    memory: bool,
+    main_only: bool,
+    writer_write: bool,
+    reflection: bool,
 }
 
 fn defs() -> Vec<Def> {
     let id = |d: &str| json!({ "type": "string", "description": d });
-    let date = |d: &str| json!({ "type": "string", "description": format!("{d}（YYYY-MM-DD，或 today/tomorrow）") });
+    let date = |d: &str| {
+        json!({ "type": "string", "description": format!("{d}（YYYY-MM-DD，或 today/tomorrow/yesterday）") })
+    };
     vec![
+        // ── Main-only orchestration tools ──
         Def {
             name: "ask_checkin",
-            desc: "有多个可能目标或本次内容可能替代原任务时，展示选择卡。只传今日待办 ID，title 填实际做的内容，replace 表示可能改做了另一项。单独调用，等待用户点选。",
+            desc: "仅在真正存在多个候选任务或需要用户决定「替换原任务 vs 另记计划外」时展示选择卡。只传今日待办 ID，title 填实际做的内容，replace 表示可能改做了另一项。明确无歧义时直接调用对应写工具，不要滥用此卡。",
             schema: obj(json!({
                 "title": { "type": "string" },
                 "task_ids": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
                 "replace": { "type": "boolean" }
             }), &["title", "task_ids", "replace"]),
-            mutating: false, memory: false,
+            mutating: false, main_only: true, writer_write: false, reflection: false,
         },
-        Def { name: "get_day", desc: "查看某天的全部任务（含跨天任务）、容量、已排时长、复习积压。用户提到「今天/明天的计划」时先调用。", schema: obj(json!({ "date": date("日期，默认今天") }), &[]), mutating: false, memory: false },
-        Def { name: "list_routines", desc: "列出所有常规计划（routine）：节奏、时长范围、本周预算执行情况、课程进度、替代项。修改或记时间前用它拿 routine id。", schema: obj(json!({}), &[]), mutating: false, memory: false },
-        Def { name: "get_week_budget", desc: "查看某周每个预算型常规的目标/已完成/剩余、结转余额、暂停或替代原因，以及上周整体完成率。", schema: obj(json!({ "date": date("该周内任意一天，默认今天") }), &[]), mutating: false, memory: false },
-        Def { name: "get_history", desc: "最近 N 天的执行情况：每天计划/完成数量与分钟、体感；各常规近 7/28 天投入。用于判断节奏与偏好。", schema: obj(json!({ "days": { "type": "integer", "description": "回看天数，默认 7，最多 28" } }), &[]), mutating: false, memory: false },
-        Def { name: "search_tasks", desc: "按标题模糊搜索任务（前后若干天）。用户说完成了某事但今天列表里没有时用。", schema: obj(json!({ "query": { "type": "string" }, "days_back": { "type": "integer" }, "days_forward": { "type": "integer" } }), &["query"]), mutating: false, memory: false },
-        Def { name: "list_reviews", desc: "查看某天到期的复习卡片和未来 7 天的复习。", schema: obj(json!({ "date": date("默认今天") }), &[]), mutating: false, memory: false },
-        Def { name: "preview_day_plan", desc: "用排程引擎预演某天的计划（不写入），返回条目、理由、被跳过的项和容量。可指定精力或可用分钟数。", schema: obj(json!({ "date": date("默认今天"), "energy": { "type": "string", "enum": ["low", "normal", "high"] }, "capacity_minutes": { "type": "integer", "description": "当天可用专注分钟数（覆盖设置）" } }), &[]), mutating: false, memory: false },
-        Def { name: "search_memory", desc: "检索长期记忆（偏好、约束、目标、规律）。", schema: obj(json!({ "query": { "type": "string" } }), &[]), mutating: false, memory: true },
+        Def {
+            name: "run_subagent",
+            desc: "把复杂调研、跨多周对比分析、或专项内容加工（如按常规提示词模板整理速记/复习卡）下发给独立上下文的子代理执行；同一轮可并行调用多次。简单查询与直接打卡不要用它。role='researcher' 为只读深查，role='writer' 可读写速记/复习卡/记忆（不改日计划）。",
+            schema: obj(json!({
+                "goal": { "type": "string", "description": "交给子代理的清晰目标与期望输出格式" },
+                "role": { "type": "string", "enum": ["researcher", "writer"], "description": "默认 researcher" },
+                "context": { "type": "string", "description": "可选：需要转交的原文材料或背景提示" },
+                "model": { "type": "string", "enum": ["flash", "pro"], "description": "默认 flash；复杂深度分析可用 pro" }
+            }), &["goal"]),
+            mutating: false, main_only: true, writer_write: false, reflection: false,
+        },
 
-        Def { name: "complete_task", desc: "把任务标记为完成。实际用时填 actual_minutes。新标日只看一部分时用 completed_parts 记录看完的视频数，不从时长推断。", schema: obj(json!({ "task_id": id("任务 id"), "actual_minutes": { "type": "integer" }, "completed_parts": { "type": "integer", "minimum": 1 }, "note": { "type": "string", "description": "收获/备注，会出现在复习卡上" }, "make_review": { "type": "boolean", "description": "用户选择加入复习时设为 true" } }), &["task_id"]), mutating: true, memory: false },
-        Def { name: "uncomplete_task", desc: "撤回任务的完成状态。", schema: obj(json!({ "task_id": id("任务 id") }), &["task_id"]), mutating: true, memory: false },
-        Def { name: "log_time", desc: "给某个常规计划记一笔实际投入（不对应具体任务时用，例如「今天额外听了 2 小时王陆」）。会计入周预算和透支结转。", schema: obj(json!({ "routine_id": id("常规 id"), "minutes": { "type": "integer" }, "date": date("默认今天"), "note": { "type": "string" } }), &["routine_id", "minutes"]), mutating: true, memory: false },
-        Def { name: "add_task", desc: "新增任务。跨 2–3 天的任务设置 due_date（多日窗口）。计划外已经做完的事设 done=true 并给 actual_minutes。tier: core=主线(每天≤3) / routine=常规 / bonus=余力。slot: focus=需要整块时间, fragment=碎片时间。", schema: obj(json!({ "title": { "type": "string" }, "date": date("开始日期，默认今天"), "due_date": date("多日任务的最后一天"), "section": { "type": "string", "description": "板块名（如 英语/日语/科研）或 id" }, "routine_id": id("关联的常规 id（可选）"), "tier": { "type": "string", "enum": ["core", "routine", "bonus"] }, "est_minutes": { "type": "integer" }, "slot": { "type": "string", "enum": ["focus", "fragment"] }, "steps": { "type": "array", "items": { "type": "string" } }, "note": { "type": "string" }, "done": { "type": "boolean" }, "actual_minutes": { "type": "integer" } }), &["title"]), mutating: true, memory: false },
-        Def { name: "update_task", desc: "修改任务（标题、日期、多日窗口、时长、层级、备注、时段）。", schema: obj(json!({ "task_id": id("任务 id"), "title": { "type": "string" }, "date": date("开始日期"), "due_date": date("多日窗口最后一天；传 none 取消"), "est_minutes": { "type": "integer" }, "tier": { "type": "string", "enum": ["core", "routine", "bonus"] }, "slot": { "type": "string", "enum": ["focus", "fragment"] }, "note": { "type": "string" } }), &["task_id"]), mutating: true, memory: false },
-        Def { name: "move_or_drop_task", desc: "把任务挪到另一天，或放弃（drop）。", schema: obj(json!({ "task_id": id("任务 id"), "action": { "type": "string", "enum": ["move", "drop"] }, "to_date": date("move 的目标日期"), "reason": { "type": "string" } }), &["task_id", "action"]), mutating: true, memory: false },
-        Def { name: "apply_day_plan", desc: "用排程引擎重排某天并写入（只会改动引擎生成且未被用户改过的任务）。用户说「今天只有 3 小时」「今天好累」时配合 capacity_minutes / energy 使用。", schema: obj(json!({ "date": date("默认今天"), "energy": { "type": "string", "enum": ["low", "normal", "high"] }, "capacity_minutes": { "type": "integer" } }), &[]), mutating: true, memory: false },
-        Def { name: "upsert_routine", desc: "新建或修改常规计划（用户「临时制定 xxx 计划」时用）。cadence.type: daily / weekdays(days:1-7) / weeklyBudget(配 weekly_budget_minutes) / everyNDays(min,max) / flexible。可设起止日期做临时计划。effort: 1=被动轻松(听课) 2=普通 3=费脑(做题)。", schema: obj(json!({
+        // ── Read tools (available to main + researcher + writer; selected ones in reflection) ──
+        Def { name: "get_day", desc: "查看某天的全部任务（含备注、步骤、跨天任务）、容量、已排时长、复习积压、体感。", schema: obj(json!({ "date": date("日期，默认今天") }), &[]), mutating: false, main_only: false, writer_write: false, reflection: false },
+        Def { name: "list_routines", desc: "列出所有常规计划（routine）概览：节奏、时长、本周预算、课程进度、简短备注。需要详细细则/步骤/完整课表时再调 get_routine_detail。", schema: obj(json!({}), &[]), mutating: false, main_only: false, writer_write: false, reflection: false },
+        Def { name: "get_routine_detail", desc: "查看某个常规计划的完整详情：完整备注 notes、细则 detail、执行步骤 steps、完整课程表与 doneKeys（已完成项）、接下来的待学项、附带的 AI 提示词模板、以及本周时间流水明细。", schema: obj(json!({ "routine_id": id("常规 id") }), &["routine_id"]), mutating: false, main_only: false, writer_write: false, reflection: true },
+        Def { name: "get_week_budget", desc: "查看某周每个预算型常规的目标/实际投入/计件折算/剩余、结转余额、暂停或替代原因，以及上周整体完成率。", schema: obj(json!({ "date": date("该周内任意一天，默认今天") }), &[]), mutating: false, main_only: false, writer_write: false, reflection: false },
+        Def { name: "get_history", desc: "最近 N 天（含今天）的执行情况：每天计划/完成数量与分钟、体感；各常规近 7/28 天投入。", schema: obj(json!({ "days": { "type": "integer", "description": "回看天数，默认 7，最多 28" } }), &[]), mutating: false, main_only: false, writer_write: false, reflection: true },
+        Def { name: "list_time_logs", desc: "查看最近 N 天具体每一笔时间投入流水（id、日期、所属常规、分钟数、来源、备注）。排查或删除误记的时间流水前先调用。", schema: obj(json!({ "days": { "type": "integer", "description": "回看天数，默认 7，最多 30" }, "routine_id": id("可选：按常规筛选") }), &[]), mutating: false, main_only: false, writer_write: false, reflection: true },
+        Def { name: "search_tasks", desc: "按标题或备注模糊搜索任务（前后若干天）。", schema: obj(json!({ "query": { "type": "string" }, "days_back": { "type": "integer" }, "days_forward": { "type": "integer" } }), &["query"]), mutating: false, main_only: false, writer_write: false, reflection: false },
+        Def { name: "list_reviews", desc: "查看某天到期的复习卡片和未来 7 天的复习。", schema: obj(json!({ "date": date("默认今天") }), &[]), mutating: false, main_only: false, writer_write: false, reflection: false },
+        Def { name: "list_habits", desc: "查看所有习惯项、分值与某天打卡次数。", schema: obj(json!({ "date": date("默认今天") }), &[]), mutating: false, main_only: false, writer_write: false, reflection: false },
+        Def { name: "get_recent_notes_and_journals", desc: "查看最近的每日小结（daily_journals）和速记卡片（quick_notes），可按关键词搜索。", schema: obj(json!({ "days": { "type": "integer", "description": "回看天数，默认 7，最多 30" }, "query": { "type": "string", "description": "可选：关键词筛选" } }), &[]), mutating: false, main_only: false, writer_write: false, reflection: true },
+        Def { name: "get_recent_chats", desc: "跨对话回看最近几天用户和你的聊天记录（不含工具原始日志），用于找回昨天或之前聊过的约定、背景和原因。", schema: obj(json!({ "days": { "type": "integer", "description": "回看天数，默认 5，最多 14" }, "query": { "type": "string", "description": "可选：关键词筛选" } }), &[]), mutating: false, main_only: false, writer_write: false, reflection: true },
+        Def { name: "preview_day_plan", desc: "用排程引擎预演某天的计划（不写入），返回条目、理由、被跳过的项和容量。可指定精力或可用分钟数。", schema: obj(json!({ "date": date("默认今天"), "energy": { "type": "string", "enum": ["low", "normal", "high"] }, "capacity_minutes": { "type": "integer", "description": "当天可用专注分钟数（覆盖设置）" } }), &[]), mutating: false, main_only: false, writer_write: false, reflection: false },
+        Def { name: "search_memory", desc: "检索长期记忆（含别名、经验、偏好、约束、目标、规律、事实等）。", schema: obj(json!({ "query": { "type": "string" } }), &[]), mutating: false, main_only: false, writer_write: false, reflection: true },
+
+        // ── Write tools ──
+        Def { name: "complete_task", desc: "把任务标记为完成。实际用时填 actual_minutes（只填用户说过的）。多视频任务用 completed_parts 记录看完的视频数。", schema: obj(json!({ "task_id": id("任务 id"), "actual_minutes": { "type": "integer" }, "completed_parts": { "type": "integer", "minimum": 1 }, "note": { "type": "string", "description": "收获/备注，会出现在复习卡上" }, "make_review": { "type": "boolean", "description": "用户选择加入复习时设为 true" } }), &["task_id"]), mutating: true, main_only: false, writer_write: false, reflection: false },
+        Def { name: "uncomplete_task", desc: "撤回任务的完成状态（会同步回滚对应课程进度与计时记录）。", schema: obj(json!({ "task_id": id("任务 id") }), &["task_id"]), mutating: true, main_only: false, writer_write: false, reflection: false },
+        Def { name: "log_time", desc: "给某个常规计划记一笔实际投入（不对应具体任务时用，例如「听了半小时顾家北写作课」）。会计入周预算和透支结转。", schema: obj(json!({ "routine_id": id("常规 id"), "minutes": { "type": "integer" }, "date": date("默认今天"), "note": { "type": "string" } }), &["routine_id", "minutes"]), mutating: true, main_only: false, writer_write: false, reflection: false },
+        Def { name: "delete_time_log", desc: "删除一笔误记或重复的时间流水（先用 list_time_logs 拿到 8 位 log_id）。", schema: obj(json!({ "log_id": id("时间流水 id") }), &["log_id"]), mutating: true, main_only: false, writer_write: false, reflection: false },
+        Def { name: "add_task", desc: "新增任务。跨 2–3 天的任务设置 due_date（多日窗口）。计划外已经做完的事设 done=true 并给 actual_minutes。tier: core=主线 / routine=常规 / bonus=余力。slot: focus=整块时间, fragment=碎片时间。", schema: obj(json!({ "title": { "type": "string" }, "date": date("开始日期，默认今天"), "due_date": date("多日任务的最后一天"), "section": { "type": "string", "description": "板块名（如 英语/日语/科研）或 id" }, "routine_id": id("关联的常规 id（可选）"), "tier": { "type": "string", "enum": ["core", "routine", "bonus"] }, "est_minutes": { "type": "integer" }, "slot": { "type": "string", "enum": ["focus", "fragment"] }, "steps": { "type": "array", "items": { "type": "string" } }, "note": { "type": "string" }, "done": { "type": "boolean" }, "actual_minutes": { "type": "integer" } }), &["title"]), mutating: true, main_only: false, writer_write: false, reflection: false },
+        Def { name: "update_task", desc: "修改任务（标题、日期、多日窗口、时长、层级、备注、时段、completed_parts）。", schema: obj(json!({ "task_id": id("任务 id"), "title": { "type": "string" }, "date": date("开始日期"), "due_date": date("多日窗口最后一天；传 none 取消"), "est_minutes": { "type": "integer" }, "tier": { "type": "string", "enum": ["core", "routine", "bonus"] }, "slot": { "type": "string", "enum": ["focus", "fragment"] }, "note": { "type": "string" }, "completed_parts": { "type": "integer", "minimum": 1, "description": "修正多集任务已完成的视频数" } }), &["task_id"]), mutating: true, main_only: false, writer_write: false, reflection: false },
+        Def { name: "delete_task", desc: "删除一条误建或重复的任务（会清理关联记录）。", schema: obj(json!({ "task_id": id("任务 id") }), &["task_id"]), mutating: true, main_only: false, writer_write: false, reflection: false },
+        Def { name: "move_or_drop_task", desc: "把任务挪到另一天，或放弃（drop）。", schema: obj(json!({ "task_id": id("任务 id"), "action": { "type": "string", "enum": ["move", "drop"] }, "to_date": date("move 的目标日期"), "reason": { "type": "string" } }), &["task_id", "action"]), mutating: true, main_only: false, writer_write: false, reflection: false },
+        Def { name: "apply_day_plan", desc: "用排程引擎重排某天并写入（只会改动引擎生成且未被用户改过的任务）。用户说「今天只有 3 小时」「今天好累」时配合 capacity_minutes / energy 使用。", schema: obj(json!({ "date": date("默认今天"), "energy": { "type": "string", "enum": ["low", "normal", "high"] }, "capacity_minutes": { "type": "integer" } }), &[]), mutating: true, main_only: false, writer_write: false, reflection: false },
+        Def { name: "upsert_routine", desc: "新建或修改常规计划（包含 notes 备注、detail 细则、steps 步骤、节奏与预算）。cadence.type: daily / weekdays(days:1-7) / weeklyBudget / everyNDays(min,max) / flexible。effort: 1=被动轻松 2=普通 3=费脑。", schema: obj(json!({
             "routine_id": id("修改时填"),
             "title": { "type": "string" },
             "section": { "type": "string" },
@@ -197,17 +271,20 @@ fn defs() -> Vec<Def> {
             "slot": { "type": "string", "enum": ["focus", "fragment"] },
             "steps": { "type": "array", "items": { "type": "string" } },
             "notes": { "type": "string" },
+            "detail": { "type": "string" },
             "start_date": date("开始"), "end_date": date("结束（临时计划）"),
             "review_enabled": { "type": "boolean" }, "review_hint": { "type": "string" }, "review_minutes": { "type": "integer" }
-        }), &["title"]), mutating: true, memory: false },
-        Def { name: "pause_routine", desc: "暂停常规计划到某天（含当天）；until_date 不填表示恢复。", schema: obj(json!({ "routine_id": id("常规 id"), "until_date": date("暂停到"), "reason": { "type": "string" } }), &["routine_id"]), mutating: true, memory: false },
-        Def { name: "set_week_target", desc: "手动设定某个预算型常规在某周的目标分钟（覆盖自动结转），必须给理由。0 表示本周暂停。", schema: obj(json!({ "routine_id": id("常规 id"), "target_minutes": { "type": "integer" }, "reason": { "type": "string" }, "date": date("该周任意一天，默认本周") }), &["routine_id", "target_minutes", "reason"]), mutating: true, memory: false },
-        Def { name: "set_curriculum_position", desc: "调整课程进度：计数型课程设置下一课 counter_next（及视频 part_next）；列表型课程把某些条目标为已完成/未完成。", schema: obj(json!({ "routine_id": id("常规 id"), "counter_next": { "type": "integer" }, "part_next": { "type": "integer" }, "mark_done": { "type": "array", "items": { "type": "string" } }, "mark_undone": { "type": "array", "items": { "type": "string" } } }), &["routine_id"]), mutating: true, memory: false },
-        Def { name: "add_review", desc: "手动加一张复习卡（可关联任务）。", schema: obj(json!({ "title": { "type": "string" }, "content": { "type": "string" }, "minutes": { "type": "integer" }, "first_due": date("第一次复习日期，默认明天"), "task_id": id("关联任务") }), &["title"]), mutating: true, memory: false },
-        Def { name: "rate_review", desc: "记录一次复习的效果并重新排期：again=忘了 hard=模糊 good=记得 easy=秒答。", schema: obj(json!({ "review_id": id("复习卡 id"), "rating": { "type": "string", "enum": ["again", "hard", "good", "easy"] } }), &["review_id", "rating"]), mutating: true, memory: false },
-        Def { name: "set_day_feeling", desc: "记录当天体感：easy 轻松 / steady 刚好 / strained 勉强 / fatigued 疲惫。", schema: obj(json!({ "feeling": { "type": "string", "enum": ["easy", "steady", "strained", "fatigued"] }, "date": date("默认今天") }), &["feeling"]), mutating: true, memory: false },
-        Def { name: "remember", desc: "写入一条长期记忆（偏好 / 事实 / 规律 / 约束 / 目标），一句话、可复用；相近内容会自动合并。", schema: obj(json!({ "kind": { "type": "string", "enum": ["preference", "fact", "pattern", "constraint", "goal"] }, "content": { "type": "string" }, "importance": { "type": "integer", "description": "1-5" }, "pinned": { "type": "boolean" } }), &["kind", "content"]), mutating: true, memory: true },
-        Def { name: "forget", desc: "删除一条过时或错误的长期记忆。", schema: obj(json!({ "memory_id": id("记忆 id") }), &["memory_id"]), mutating: true, memory: true },
+        }), &["title"]), mutating: true, main_only: false, writer_write: false, reflection: false },
+        Def { name: "pause_routine", desc: "暂停常规计划到某天（含当天）；until_date 不填表示恢复。", schema: obj(json!({ "routine_id": id("常规 id"), "until_date": date("暂停到"), "reason": { "type": "string" } }), &["routine_id"]), mutating: true, main_only: false, writer_write: false, reflection: false },
+        Def { name: "set_week_target", desc: "手动设定某个预算型常规在某周的目标分钟（覆盖自动结转），必须给理由。0 表示本周暂停。", schema: obj(json!({ "routine_id": id("常规 id"), "target_minutes": { "type": "integer" }, "reason": { "type": "string" }, "date": date("该周任意一天，默认本周") }), &["routine_id", "target_minutes", "reason"]), mutating: true, main_only: false, writer_write: false, reflection: false },
+        Def { name: "set_curriculum_position", desc: "调整或纠偏课程进度：计数型课程可设 counter_next / part_next，也支持直接用 mark_done / mark_undone 增删任意集数 key（如 'n3p1','n3p2','n4p1','n4p2'，或列表型课程的 item key/标题）；传 reset_done_keys=true 可先清空旧的误记 doneKeys 再写入新进度。", schema: obj(json!({ "routine_id": id("常规 id"), "counter_next": { "type": "integer" }, "part_next": { "type": "integer" }, "reset_done_keys": { "type": "boolean", "description": "清理脏 doneKeys 时设为 true" }, "mark_done": { "type": "array", "items": { "type": "string" } }, "mark_undone": { "type": "array", "items": { "type": "string" } } }), &["routine_id"]), mutating: true, main_only: false, writer_write: false, reflection: false },
+        Def { name: "add_review", desc: "手动加一张复习卡（可关联任务）。", schema: obj(json!({ "title": { "type": "string" }, "content": { "type": "string" }, "minutes": { "type": "integer" }, "first_due": date("第一次复习日期，默认明天"), "task_id": id("关联任务") }), &["title"]), mutating: true, main_only: false, writer_write: true, reflection: false },
+        Def { name: "rate_review", desc: "记录一次复习的效果并重新排期：again=忘了 hard=模糊 good=记得 easy=秒答。", schema: obj(json!({ "review_id": id("复习卡 id"), "rating": { "type": "string", "enum": ["again", "hard", "good", "easy"] } }), &["review_id", "rating"]), mutating: true, main_only: false, writer_write: false, reflection: false },
+        Def { name: "create_quick_note", desc: "往用户的速记流写入一条 Markdown 笔记（会自动进入艾宾浩斯回顾）。适合保存提炼好的表达、播客拆解或论文要点。", schema: obj(json!({ "content_md": { "type": "string" }, "section": { "type": "string", "description": "可选：板块名或 id" } }), &["content_md"]), mutating: true, main_only: false, writer_write: true, reflection: false },
+        Def { name: "set_day_feeling", desc: "记录当天体感：easy 轻松 / steady 刚好 / strained 勉强 / fatigued 疲惫。", schema: obj(json!({ "feeling": { "type": "string", "enum": ["easy", "steady", "strained", "fatigued"] }, "date": date("默认今天") }), &["feeling"]), mutating: true, main_only: false, writer_write: false, reflection: false },
+        Def { name: "update_agent_state", desc: "更新你自己的持久化状态：working_notes 存跨天待跟进事项/短期备忘（传入完整新文本，空字符串表示清空）；仅当用户明确要求改变你的性格或语气时才修改 persona。", schema: obj(json!({ "working_notes": { "type": "string", "description": "精简的跨天工作备忘（≤600字）" }, "persona": { "type": "string", "description": "可选：仅当用户明确要求调整性格时才传" } }), &[]), mutating: true, main_only: false, writer_write: false, reflection: true },
+        Def { name: "remember", desc: "写入或原地修订一条长期记忆。你自主判断值得长期复用的内容与类型（如 alias 别名 / skill 经验方法论 / preference 偏好 / pattern 规律 / constraint 约束 / goal 目标 / fact 事实，或自拟简短英文标签）；传 memory_id 可直接修订进化旧记忆。", schema: obj(json!({ "memory_id": id("可选：修订已有记忆时填 8 位 id"), "kind": { "type": "string", "description": "建议：alias / skill / preference / pattern / constraint / goal / fact，也可自拟简短标签" }, "content": { "type": "string" }, "importance": { "type": "integer", "description": "1-5" }, "pinned": { "type": "boolean" } }), &["kind", "content"]), mutating: true, main_only: false, writer_write: true, reflection: true },
+        Def { name: "forget", desc: "删除一条过时或错误的长期记忆。", schema: obj(json!({ "memory_id": id("记忆 id") }), &["memory_id"]), mutating: true, main_only: false, writer_write: true, reflection: true },
     ]
 }
 
@@ -216,11 +293,16 @@ pub fn specs(set: ToolSet) -> Vec<ToolSpec> {
         .into_iter()
         .filter(|d| match set {
             ToolSet::All => true,
-            ToolSet::ReadOnly => !d.mutating,
-            ToolSet::MemoryOnly => d.memory,
+            ToolSet::ReadOnly => !d.mutating && !d.main_only,
+            ToolSet::Writer => (!d.mutating && !d.main_only) || d.writer_write,
+            ToolSet::Reflection => d.reflection,
             ToolSet::None => false,
         })
-        .map(|d| ToolSpec { name: d.name.to_string(), description: d.desc.to_string(), parameters: d.schema })
+        .map(|d| ToolSpec {
+            name: d.name.to_string(),
+            description: d.desc.to_string(),
+            parameters: d.schema,
+        })
         .collect()
 }
 
@@ -243,17 +325,24 @@ pub fn execute(conn: &Connection, name: &str, raw_args: &str) -> CmdResult<ToolO
     match name {
         "get_day" => get_day(conn, &a),
         "list_routines" => list_routines_tool(conn),
+        "get_routine_detail" => get_routine_detail(conn, &a),
         "get_week_budget" => get_week_budget(conn, &a),
         "get_history" => get_history(conn, &a),
+        "list_time_logs" => list_time_logs(conn, &a),
         "search_tasks" => search_tasks(conn, &a),
         "list_reviews" => list_reviews(conn, &a),
+        "list_habits" => list_habits(conn, &a),
+        "get_recent_notes_and_journals" => get_recent_notes_and_journals(conn, &a),
+        "get_recent_chats" => get_recent_chats(conn, &a),
         "preview_day_plan" => preview_day_plan(conn, &a),
         "search_memory" => search_memory(conn, &a),
         "complete_task" => complete_task(conn, &a),
         "uncomplete_task" => uncomplete_task(conn, &a),
         "log_time" => log_time(conn, &a),
+        "delete_time_log" => delete_time_log(conn, &a),
         "add_task" => add_task(conn, &a),
         "update_task" => update_task(conn, &a),
+        "delete_task" => delete_task(conn, &a),
         "move_or_drop_task" => move_or_drop(conn, &a),
         "apply_day_plan" => apply_day_plan(conn, &a),
         "upsert_routine" => upsert_routine(conn, &a),
@@ -262,7 +351,9 @@ pub fn execute(conn: &Connection, name: &str, raw_args: &str) -> CmdResult<ToolO
         "set_curriculum_position" => set_curriculum_position(conn, &a),
         "add_review" => add_review(conn, &a),
         "rate_review" => rate_review(conn, &a),
+        "create_quick_note" => create_quick_note(conn, &a),
         "set_day_feeling" => set_feeling(conn, &a),
+        "update_agent_state" => update_agent_state(conn, &a),
         "remember" => remember(conn, &a),
         "forget" => forget(conn, &a),
         other => Err(format!("未知工具：{other}")),
@@ -292,8 +383,24 @@ pub fn task_json(conn: &Connection, t: &crate::models::TaskItem) -> Value {
     } else {
         v["date"] = json!(t.plan_date);
     }
+    if let Some(note) = t.note.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        v["note"] = json!(note);
+    }
+    if !t.steps.is_empty() {
+        v["steps"] = json!(t
+            .steps
+            .iter()
+            .map(|s| json!({ "title": s.title, "done": s.done }))
+            .collect::<Vec<_>>());
+    }
     if let Some(k) = t.meta.get("curriculumKey") {
         v["curriculum"] = k.clone();
+    }
+    if let Some(labels) = t.meta.get("partLabels") {
+        v["partLabels"] = labels.clone();
+    }
+    if let Some(cp) = t.meta.get("completedParts") {
+        v["completedParts"] = cp.clone();
     }
     if t.source == "auto" {
         v["auto"] = json!(true);
@@ -307,12 +414,22 @@ fn get_day(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     let tasks = list_tasks_active_on(conn, &date)?;
     let settings = crate::db::get_app_settings(conn)?;
     let plan = crate::domain::planning::get_day_plan_optional(conn, &date)?;
-    let cap = plan.as_ref().and_then(|p| p.capacity_minutes)
+    let cap = plan
+        .as_ref()
+        .and_then(|p| p.capacity_minutes)
         .unwrap_or_else(|| settings.capacity_for_weekday(d.weekday().number_from_monday()));
     let effort = timelog::daily_effort(conn, &date)?;
-    let focus = effort.focus + tasks.iter().filter(|t| t.status == "pending" && t.slot != "fragment" && t.tier != "bonus")
-        .map(|t| crate::domain::scheduler::day_share(t, d)).sum::<i64>();
-    let list: Vec<Value> = tasks.iter().filter(|t| t.status == "pending" || t.status == "done").map(|t| task_json(conn, t)).collect();
+    let focus = effort.focus
+        + tasks
+            .iter()
+            .filter(|t| t.status == "pending" && t.slot != "fragment" && t.tier != "bonus")
+            .map(|t| crate::domain::scheduler::day_share(t, d))
+            .sum::<i64>();
+    let list: Vec<Value> = tasks
+        .iter()
+        .filter(|t| t.status == "pending" || t.status == "done")
+        .map(|t| task_json(conn, t))
+        .collect();
     let done = tasks.iter().filter(|t| t.status == "done").count();
     Ok(ToolOutput {
         summary: format!("查看 {date} 的计划（{}/{} 完成）", done, list.len()),
@@ -344,6 +461,9 @@ fn list_routines_tool(conn: &Connection) -> CmdResult<ToolOutput> {
             "effort": effort_of(&g.spec),
             "priority": priority_of(&g.spec),
         });
+        if !g.notes.trim().is_empty() {
+            v["notes"] = json!(clip(g.notes.trim(), 90));
+        }
         if let (Some(lo), Some(hi)) = (g.spec.min_minutes, g.spec.max_minutes) {
             v["range"] = json!(format!("{lo}-{hi}"));
         }
@@ -351,13 +471,27 @@ fn list_routines_tool(conn: &Connection) -> CmdResult<ToolOutput> {
             v["slot"] = json!("fragment");
         }
         if let Some(b) = ov.items.iter().find(|b| b.goal_id == g.id) {
-            v["thisWeek"] = json!({ "target": b.target_minutes, "actual": b.actual_minutes, "remaining": b.remaining_minutes, "status": b.status, "reason": b.reason });
+            let credited = (b.target_minutes - b.remaining_minutes).max(0);
+            v["thisWeek"] = json!({
+                "target": b.target_minutes,
+                "actual": b.actual_minutes,
+                "creditMinutes": credited,
+                "units": b.unit_progress,
+                "remaining": b.remaining_minutes,
+                "status": b.status,
+                "reason": b.reason
+            });
         }
         if let Some(c) = &g.spec.curriculum {
             v["curriculum"] = json!(curriculum_progress(c));
         }
         if !g.spec.substitutes.is_empty() {
-            v["substitutes"] = json!(g.spec.substitutes.iter().map(|s| s.title.clone()).collect::<Vec<_>>());
+            v["substitutes"] = json!(g
+                .spec
+                .substitutes
+                .iter()
+                .map(|s| s.title.clone())
+                .collect::<Vec<_>>());
         }
         if g.spec.lite.is_some() {
             v["hasLite"] = json!(true);
@@ -370,7 +504,102 @@ fn list_routines_tool(conn: &Connection) -> CmdResult<ToolOutput> {
         }
         out.push(v);
     }
-    Ok(ToolOutput { summary: format!("查看了 {} 个常规计划", out.len()), data: json!({ "routines": out }) })
+    Ok(ToolOutput {
+        summary: format!("查看了 {} 个常规计划", out.len()),
+        data: json!({ "routines": out }),
+    })
+}
+
+fn get_routine_detail(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
+    let gid = resolve_id(conn, "goals", &req_s(a, "routine_id")?)?;
+    let g = get_goal_by_id(conn, &gid)?.ok_or_else(|| "常规不存在".to_string())?;
+    let today = today_date_by_settings(conn)?;
+    let ws = ymd(week_start_of(today));
+    let we = ymd(week_start_of(today) + Duration::days(6));
+    let logs = timelog::list_logs(conn, &ws, &we, Some(&gid))?;
+    let week_logs: Vec<Value> = logs
+        .iter()
+        .map(|l| {
+            json!({
+                "id": short(&l.id),
+                "date": l.log_date,
+                "minutes": l.minutes,
+                "source": l.source,
+                "note": l.note,
+            })
+        })
+        .collect();
+
+    let curriculum_val = g.spec.curriculum.as_ref().map(|c| {
+        let mut taken = HashSet::new();
+        let mut next_up = Vec::new();
+        for _ in 0..4 {
+            if let Some(p) = pick_curriculum(c, today, &taken) {
+                taken.insert(p.key.clone());
+                next_up.push(json!({ "key": p.key, "title": p.title, "detail": p.detail }));
+            } else {
+                break;
+            }
+        }
+        let items: Vec<Value> = c
+            .items
+            .iter()
+            .take(40)
+            .map(|it| {
+                json!({
+                    "key": it.key,
+                    "title": it.title,
+                    "detail": it.detail,
+                    "startDate": it.start_date,
+                    "endDate": it.end_date,
+                    "done": c.done_keys.contains(&it.key),
+                })
+            })
+            .collect();
+        json!({
+            "mode": c.mode,
+            "progress": curriculum_progress(c),
+            "doneKeys": c.done_keys,
+            "counterTemplate": c.counter_template,
+            "counterNext": c.counter_next,
+            "counterParts": c.counter_parts,
+            "counterPartNext": c.counter_part_next,
+            "partsPerSession": c.parts_per_session,
+            "nextUp": next_up,
+            "items": items,
+        })
+    });
+
+    let data = json!({
+        "id": short(&g.id),
+        "title": g.title,
+        "section": section_name(conn, &g.section_id),
+        "cadence": cadence_label(&g.spec),
+        "estMinutes": g.default_est_minutes,
+        "minMinutes": g.spec.min_minutes,
+        "maxMinutes": g.spec.max_minutes,
+        "weeklyBudgetMinutes": g.spec.weekly_budget_minutes,
+        "weeklyFloorMinutes": g.spec.weekly_floor_minutes,
+        "effort": effort_of(&g.spec),
+        "priority": priority_of(&g.spec),
+        "slot": g.spec.slot,
+        "notes": g.notes,
+        "detail": g.spec.detail,
+        "steps": g.playbook_steps.iter().map(|s| json!({ "title": s.title, "estMinutes": s.est_minutes })).collect::<Vec<_>>(),
+        "lite": g.spec.lite,
+        "variants": g.spec.variants,
+        "substitutes": g.spec.substitutes,
+        "prompts": g.spec.prompts,
+        "pausedUntil": g.spec.paused_until,
+        "startDate": g.spec.start_date,
+        "endDate": g.spec.end_date,
+        "curriculum": curriculum_val,
+        "weekTimeLogs": week_logs,
+    });
+    Ok(ToolOutput {
+        summary: format!("查阅「{}」的详细规则与课表", g.title),
+        data,
+    })
 }
 
 fn get_week_budget(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
@@ -379,15 +608,34 @@ fn get_week_budget(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     let items: Vec<Value> = ov
         .items
         .iter()
-        .map(|b| json!({
-            "routineId": short(&b.goal_id), "title": b.title, "base": b.base_minutes, "floor": b.floor_minutes,
-            "carryIn": b.carry_in_minutes, "target": b.target_minutes, "actual": b.actual_minutes, "units": b.unit_progress,
-            "remaining": b.remaining_minutes, "status": b.status, "reason": b.reason, "decidedBy": b.decided_by, "effort": b.effort
-        }))
+        .map(|b| {
+            let credit = (b.target_minutes - b.remaining_minutes).max(0);
+            json!({
+                "routineId": short(&b.goal_id),
+                "title": b.title,
+                "base": b.base_minutes,
+                "floor": b.floor_minutes,
+                "carryIn": b.carry_in_minutes,
+                "target": b.target_minutes,
+                "actual": b.actual_minutes,
+                "creditMinutes": credit,
+                "units": b.unit_progress,
+                "remaining": b.remaining_minutes,
+                "status": b.status,
+                "reason": b.reason,
+                "decidedBy": b.decided_by,
+                "effort": b.effort
+            })
+        })
         .collect();
     Ok(ToolOutput {
         summary: format!("查看 {} 这周的预算", ov.week_start),
-        data: json!({ "weekStart": ov.week_start, "items": items, "prevWeekCompletion": ov.prev_week_completion, "notes": ov.notes }),
+        data: json!({
+            "weekStart": ov.week_start,
+            "items": items,
+            "prevWeekCompletion": ov.prev_week_completion,
+            "notes": ov.notes
+        }),
     })
 }
 
@@ -395,7 +643,7 @@ fn get_history(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     let days = i(a, "days").unwrap_or(7).clamp(1, 28);
     let today = today_date_by_settings(conn)?;
     let mut rows = Vec::new();
-    for k in (1..=days).rev() {
+    for k in (0..=days).rev() {
         let d = ymd(today - Duration::days(k));
         let (planned, done, pmin, dmin): (i64, i64, i64, i64) = conn
             .query_row(
@@ -420,7 +668,47 @@ fn get_history(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
             per_routine.push(json!({ "routineId": short(&g.id), "title": g.title, "last7": w, "last28": m }));
         }
     }
-    Ok(ToolOutput { summary: format!("回看了最近 {days} 天"), data: json!({ "days": rows, "routines": per_routine }) })
+    Ok(ToolOutput {
+        summary: format!("回看了最近 {days} 天"),
+        data: json!({ "days": rows, "routines": per_routine }),
+    })
+}
+
+fn list_time_logs(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
+    let days = i(a, "days").unwrap_or(7).clamp(1, 30);
+    let today = today_date_by_settings(conn)?;
+    let start = ymd(today - Duration::days(days - 1));
+    let end = ymd(today);
+    let gid = match s(a, "routine_id") {
+        Some(r) => Some(resolve_id(conn, "goals", &r)?),
+        None => None,
+    };
+    let logs = timelog::list_logs(conn, &start, &end, gid.as_deref())?;
+    let items: Vec<Value> = logs
+        .iter()
+        .take(50)
+        .map(|l| {
+            let r_title = l
+                .goal_id
+                .as_deref()
+                .and_then(|id| get_goal_by_id(conn, id).ok().flatten())
+                .map(|g| g.title);
+            json!({
+                "id": short(&l.id),
+                "date": l.log_date,
+                "routineId": l.goal_id.as_deref().map(short),
+                "routine": r_title,
+                "taskId": l.task_id.as_deref().map(short),
+                "minutes": l.minutes,
+                "source": l.source,
+                "note": l.note,
+            })
+        })
+        .collect();
+    Ok(ToolOutput {
+        summary: format!("查到最近 {days} 天共 {} 笔时间记录", items.len()),
+        data: json!({ "start": start, "end": end, "logs": items }),
+    })
 }
 
 fn search_tasks(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
@@ -433,27 +721,177 @@ fn search_tasks(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     let mut hits: Vec<_> = all
         .iter()
         .filter(|t| {
-            let title = t.title.to_lowercase();
-            title.contains(&q) || (!words.is_empty() && words.iter().all(|w| title.contains(w)))
+            let hay = format!(
+                "{} {}",
+                t.title.to_lowercase(),
+                t.note.as_deref().unwrap_or("").to_lowercase()
+            );
+            hay.contains(&q) || (!words.is_empty() && words.iter().all(|w| hay.contains(w)))
         })
         .collect();
     hits.sort_by(|x, y| y.plan_date.cmp(&x.plan_date));
     let list: Vec<Value> = hits.iter().take(15).map(|t| task_json(conn, t)).collect();
-    Ok(ToolOutput { summary: format!("搜索「{q}」找到 {} 条", list.len()), data: json!({ "tasks": list }) })
+    Ok(ToolOutput {
+        summary: format!("搜索「{q}」找到 {} 条", list.len()),
+        data: json!({ "tasks": list }),
+    })
 }
 
 fn list_reviews(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     let date = date_arg(conn, a, "date")?;
     let q = reviews::list_queue(conn, &date)?;
-    let f = |r: &crate::models::ReviewItem| json!({ "id": short(&r.id), "title": r.title, "due": r.next_due_date, "stage": r.stage, "minutes": r.suggested_minutes, "lapses": r.lapses });
+    let f = |r: &crate::models::ReviewItem| {
+        json!({
+            "id": short(&r.id),
+            "title": r.title,
+            "due": r.next_due_date,
+            "stage": r.stage,
+            "minutes": r.suggested_minutes,
+            "lapses": r.lapses,
+            "content": clip(&r.content_md, 160),
+        })
+    };
     Ok(ToolOutput {
         summary: format!("{} 条复习到期", q.due.len()),
-        data: json!({ "due": q.due.iter().map(f).collect::<Vec<_>>(), "upcoming": q.upcoming.iter().take(10).map(f).collect::<Vec<_>>(), "totalActive": q.total_active }),
+        data: json!({
+            "due": q.due.iter().map(f).collect::<Vec<_>>(),
+            "upcoming": q.upcoming.iter().take(10).map(f).collect::<Vec<_>>(),
+            "totalActive": q.total_active
+        }),
+    })
+}
+
+fn list_habits(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
+    let date = date_arg(conn, a, "date")?;
+    let groups = habits::list_habit_groups(conn, Some(&date), false)?;
+    let items: Vec<Value> = groups
+        .iter()
+        .map(|g| {
+            json!({
+                "id": short(&g.id),
+                "name": g.name,
+                "mode": g.mode,
+                "options": g.options.iter().map(|o| json!({
+                    "label": o.label,
+                    "points": o.points,
+                    "todayCount": o.today_count,
+                    "dailyLimit": o.daily_limit,
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    Ok(ToolOutput {
+        summary: format!("查看了 {date} 的 {} 个习惯", items.len()),
+        data: json!({ "date": date, "habits": items }),
+    })
+}
+
+fn get_recent_notes_and_journals(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
+    let days = i(a, "days").unwrap_or(7).clamp(1, 30);
+    let q = s(a, "query");
+    let q_low = q.as_deref().map(str::to_lowercase);
+    let today = today_date_by_settings(conn)?;
+    let cutoff = ymd(today - Duration::days(days - 1));
+
+    let journals: Vec<Value> = notes::list_daily_journals(conn, 40)?
+        .into_iter()
+        .filter(|j| j.entry_date >= cutoff && !j.content_md.trim().is_empty())
+        .filter(|j| {
+            q_low
+                .as_deref()
+                .map(|needle| j.content_md.to_lowercase().contains(needle))
+                .unwrap_or(true)
+        })
+        .take(15)
+        .map(|j| json!({ "date": j.entry_date, "content": clip(&j.content_md, 400) }))
+        .collect();
+
+    let quick_notes: Vec<Value> = notes::list_quick_notes(conn, q.as_deref(), None, 40)?
+        .into_iter()
+        .filter(|n| {
+            q.is_some()
+                || crate::db::utc_iso_to_local_date(conn, &n.created_at)
+                    .map(|d| d >= today - Duration::days(days - 1))
+                    .unwrap_or_else(|| n.created_at.as_str() >= cutoff.as_str())
+        })
+        .take(20)
+        .map(|n| {
+            json!({
+                "id": short(&n.id),
+                "createdAt": crate::db::utc_iso_to_local_hm(conn, &n.created_at),
+                "section": n.section_id.as_deref().map(|sid| section_name(conn, sid)),
+                "content": clip(&n.content_md, 300),
+            })
+        })
+        .collect();
+
+    Ok(ToolOutput {
+        summary: format!("翻看最近 {days} 天小结 {} 篇、速记 {} 条", journals.len(), quick_notes.len()),
+        data: json!({ "journals": journals, "quickNotes": quick_notes }),
+    })
+}
+
+fn get_recent_chats(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
+    let days = i(a, "days").unwrap_or(5).clamp(1, 14);
+    let q_low = s(a, "query").map(|q| q.to_lowercase());
+    let today = today_date_by_settings(conn)?;
+    let cutoff_date = today - Duration::days(days - 1);
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT t.title, m.role, m.content, m.created_at
+             FROM agent_messages m
+             JOIN agent_threads t ON t.id = m.thread_id
+             WHERE m.deleted_at IS NULL AND t.deleted_at IS NULL
+               AND m.role IN ('user', 'assistant')
+               AND length(trim(m.content)) > 0
+             ORDER BY m.created_at DESC
+             LIMIT 120",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows: Vec<(String, String, String, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+
+    let mut msgs: Vec<Value> = rows
+        .into_iter()
+        .filter(|(_, _, _, created_at)| {
+            crate::db::utc_iso_to_local_date(conn, created_at)
+                .map(|d| d >= cutoff_date)
+                .unwrap_or(true)
+        })
+        .filter(|(title, _, content, _)| {
+            q_low
+                .as_deref()
+                .map(|needle| {
+                    content.to_lowercase().contains(needle) || title.to_lowercase().contains(needle)
+                })
+                .unwrap_or(true)
+        })
+        .take(30)
+        .map(|(title, role, content, created_at)| {
+            json!({
+                "time": crate::db::utc_iso_to_local_hm(conn, &created_at),
+                "thread": clip(&title, 24),
+                "role": role,
+                "content": clip(&content, 240),
+            })
+        })
+        .collect();
+    msgs.reverse();
+    Ok(ToolOutput {
+        summary: format!("翻看了最近 {days} 天 {} 条聊天记录", msgs.len()),
+        data: json!({ "messages": msgs }),
     })
 }
 
 fn plan_opts(a: &Value) -> PlanOptions {
-    PlanOptions { energy: s(a, "energy"), capacity_override: i(a, "capacity_minutes").map(|m| m.clamp(0, 24 * 60)) }
+    PlanOptions {
+        energy: s(a, "energy"),
+        capacity_override: i(a, "capacity_minutes").map(|m| m.clamp(0, 24 * 60)),
+    }
 }
 
 fn draft_json(d: &crate::models::DayPlanDraft) -> Value {
@@ -464,7 +902,14 @@ fn draft_json(d: &crate::models::DayPlanDraft) -> Value {
         "fragmentMinutes": d.fragment_minutes,
         "fixedFocusMinutes": d.fixed_focus_minutes,
         "energy": d.energy,
-        "items": d.items.iter().map(|it| json!({ "title": it.title, "est": it.est_minutes, "tier": it.tier, "slot": it.slot, "reason": it.reason, "window": it.due_date })).collect::<Vec<_>>(),
+        "items": d.items.iter().map(|it| json!({
+            "title": it.title,
+            "est": it.est_minutes,
+            "tier": it.tier,
+            "slot": it.slot,
+            "reason": it.reason,
+            "window": it.due_date
+        })).collect::<Vec<_>>(),
         "skipped": d.skipped,
         "notes": d.notes,
         "reviewBacklog": d.review_backlog,
@@ -474,14 +919,31 @@ fn draft_json(d: &crate::models::DayPlanDraft) -> Value {
 fn preview_day_plan(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     let date = date_arg(conn, a, "date")?;
     let d = build_draft(conn, &date, &plan_opts(a))?;
-    Ok(ToolOutput { summary: format!("预演 {date}：{} 项，专注 {}", d.items.len(), fmt_min(d.focus_minutes)), data: draft_json(&d) })
+    Ok(ToolOutput {
+        summary: format!("预演 {date}：{} 项，专注 {}", d.items.len(), fmt_min(d.focus_minutes)),
+        data: draft_json(&d),
+    })
 }
 
 fn search_memory(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     let q = s(a, "query").unwrap_or_default();
-    let mems = memory::context_memories(conn, &q, 2400)?;
-    let list: Vec<Value> = mems.iter().map(|m| json!({ "id": short(&m.id), "kind": m.kind, "content": m.content, "pinned": m.pinned })).collect();
-    Ok(ToolOutput { summary: format!("翻了翻记忆（{} 条）", list.len()), data: json!({ "memories": list }) })
+    let mems = memory::context_memories(conn, &q, 4000)?;
+    let list: Vec<Value> = mems
+        .iter()
+        .map(|m| {
+            json!({
+                "id": short(&m.id),
+                "kind": m.kind,
+                "content": m.content,
+                "importance": m.importance,
+                "pinned": m.pinned
+            })
+        })
+        .collect();
+    Ok(ToolOutput {
+        summary: format!("翻了翻记忆（{} 条）", list.len()),
+        data: json!({ "memories": list }),
+    })
 }
 
 pub(super) fn completion_details(a: &Value) -> (Option<String>, Option<bool>) {
@@ -491,8 +953,15 @@ pub(super) fn completion_details(a: &Value) -> (Option<String>, Option<bool>) {
 fn complete_task(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     let id = resolve_id(conn, "tasks", &req_s(a, "task_id")?)?;
     let (note, make_review) = completion_details(a);
-    let res = crate::domain::planning::complete_session(conn, &id, true, note,
-        i(a, "actual_minutes"), make_review, i(a, "completed_parts"))?;
+    let res = crate::domain::planning::complete_session(
+        conn,
+        &id,
+        true,
+        note,
+        i(a, "actual_minutes"),
+        make_review,
+        i(a, "completed_parts"),
+    )?;
     let mut summary = format!("✅ 完成「{}」", res.task.title);
     if let Some(m) = res.task.actual_minutes {
         summary.push_str(&format!(" · {}", fmt_min(m)));
@@ -506,8 +975,12 @@ fn complete_task(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     Ok(ToolOutput {
         summary,
         data: json!({
-            "ok": true, "task": task_json(conn, &res.task), "coins": res.awarded_points, "coinBalance": res.coin_balance,
-            "allCoreDone": res.all_core_done, "reviewCard": res.review_item.map(|r| json!({ "id": short(&r.id), "firstDue": r.next_due_date })),
+            "ok": true,
+            "task": task_json(conn, &res.task),
+            "coins": res.awarded_points,
+            "coinBalance": res.coin_balance,
+            "allCoreDone": res.all_core_done,
+            "reviewCard": res.review_item.map(|r| json!({ "id": short(&r.id), "firstDue": r.next_due_date })),
             "sticker": res.sticker.map(|s| format!("{} {}", s.emoji, s.name)),
         }),
     })
@@ -516,7 +989,10 @@ fn complete_task(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
 fn uncomplete_task(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     let id = resolve_id(conn, "tasks", &req_s(a, "task_id")?)?;
     let res = complete_task_ex(conn, &id, false, None, None, None)?;
-    Ok(ToolOutput { summary: format!("↩️ 撤回「{}」的完成", res.task.title), data: json!({ "ok": true, "task": task_json(conn, &res.task) }) })
+    Ok(ToolOutput {
+        summary: format!("↩️ 撤回「{}」的完成", res.task.title),
+        data: json!({ "ok": true, "task": task_json(conn, &res.task) }),
+    })
 }
 
 fn log_time(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
@@ -524,14 +1000,37 @@ fn log_time(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     let goal = get_goal_by_id(conn, &gid)?.ok_or_else(|| "常规不存在".to_string())?;
     let minutes = i(a, "minutes").ok_or_else(|| "缺少 minutes".to_string())?;
     let date = date_arg(conn, a, "date")?;
-    timelog::insert_log(conn, &date, Some(&gid), Some(&goal.section_id), None, minutes, s(a, "note").as_deref(), "agent")?;
+    timelog::insert_log(
+        conn,
+        &date,
+        Some(&gid),
+        Some(&goal.section_id),
+        None,
+        minutes,
+        s(a, "note").as_deref(),
+        "agent",
+    )?;
     let ov = budget::week_overview(conn, parse_date(&date)?)?;
     let week = ov.items.iter().find(|b| b.goal_id == gid).map(|b| {
-        json!({ "target": b.target_minutes, "actual": b.actual_minutes, "remaining": b.remaining_minutes, "overBy": (b.actual_minutes - b.target_minutes).max(0) })
+        json!({
+            "target": b.target_minutes,
+            "actual": b.actual_minutes,
+            "remaining": b.remaining_minutes,
+            "overBy": (b.actual_minutes - b.target_minutes).max(0)
+        })
     });
     Ok(ToolOutput {
         summary: format!("⏱️ 给「{}」记了 {}", goal.title, fmt_min(minutes)),
         data: json!({ "ok": true, "routine": goal.title, "date": date, "minutes": minutes, "thisWeek": week }),
+    })
+}
+
+fn delete_time_log(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
+    let id = resolve_id(conn, "time_logs", &req_s(a, "log_id")?)?;
+    timelog::delete_log(conn, &id)?;
+    Ok(ToolOutput {
+        summary: format!("🗑️ 删除时间流水 [{}]", short(&id)),
+        data: json!({ "ok": true, "deletedId": short(&id) }),
     })
 }
 
@@ -550,7 +1049,10 @@ fn add_task(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
         Some(sid) => sid,
         None => match &routine {
             Some(g) => g.section_id.clone(),
-            None => list_sections(conn, false)?.first().map(|s| s.id.clone()).ok_or_else(|| "还没有任何板块".to_string())?,
+            None => list_sections(conn, false)?
+                .first()
+                .map(|s| s.id.clone())
+                .ok_or_else(|| "还没有任何板块".to_string())?,
         },
     };
     let sec = get_section_by_id(conn, &section_id)?;
@@ -558,10 +1060,19 @@ fn add_task(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
         .or_else(|| routine.as_ref().map(|g| g.default_est_minutes))
         .or_else(|| sec.as_ref().map(|s| s.default_est_minutes))
         .unwrap_or(30);
-    let points = routine.as_ref().map(|g| g.default_points).or_else(|| sec.as_ref().map(|s| s.default_points)).unwrap_or(10.0);
+    let points = routine
+        .as_ref()
+        .map(|g| g.default_points)
+        .or_else(|| sec.as_ref().map(|s| s.default_points))
+        .unwrap_or(10.0);
     let steps: Vec<PlaybookStep> = strs(a, "steps")
         .into_iter()
-        .map(|t| PlaybookStep { id: String::new(), title: t, est_minutes: None, done: false })
+        .map(|t| PlaybookStep {
+            id: String::new(),
+            title: t,
+            est_minutes: None,
+            done: false,
+        })
         .collect();
     let t = upsert_task(
         conn,
@@ -593,17 +1104,35 @@ fn add_task(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
         task = res.task;
         summary = format!("✅ 记录计划外完成「{title}」");
     }
-    Ok(ToolOutput { summary, data: json!({ "ok": true, "task": task_json(conn, &task) }) })
+    Ok(ToolOutput {
+        summary,
+        data: json!({ "ok": true, "task": task_json(conn, &task) }),
+    })
 }
 
 fn update_task(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     let id = resolve_id(conn, "tasks", &req_s(a, "task_id")?)?;
     let t = get_task_by_id(conn, &id)?.ok_or_else(|| "任务不存在".to_string())?;
-    let plan_date = if s(a, "date").is_some() { date_arg(conn, a, "date")? } else { t.plan_date.clone() };
+    let plan_date = if s(a, "date").is_some() {
+        date_arg(conn, a, "date")?
+    } else {
+        t.plan_date.clone()
+    };
     let due = match s(a, "due_date").as_deref() {
         Some("none") | Some("null") => None,
         Some(_) => Some(date_arg(conn, a, "due_date")?),
         None => t.due_date.clone(),
+    };
+    let mut next_meta = t.meta.clone();
+    let meta_changed = if let Some(cp) = i(a, "completed_parts") {
+        if let Some(obj) = next_meta.as_object_mut() {
+            obj.insert("completedParts".into(), json!(cp.max(1)));
+        } else {
+            next_meta = json!({ "completedParts": cp.max(1) });
+        }
+        true
+    } else {
+        false
     };
     let updated = upsert_task(
         conn,
@@ -622,10 +1151,25 @@ fn update_task(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
             due_date: due,
             slot: Some(s(a, "slot").unwrap_or(t.slot.clone())),
             source: None,
-            meta: None,
+            meta: meta_changed.then_some(next_meta),
         },
     )?;
-    Ok(ToolOutput { summary: format!("✏️ 修改了「{}」", updated.title), data: json!({ "ok": true, "task": task_json(conn, &updated) }) })
+    Ok(ToolOutput {
+        summary: format!("✏️ 修改了「{}」", updated.title),
+        data: json!({ "ok": true, "task": task_json(conn, &updated) }),
+    })
+}
+
+fn delete_task(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
+    let id = resolve_id(conn, "tasks", &req_s(a, "task_id")?)?;
+    let title = get_task_by_id(conn, &id)?
+        .map(|t| t.title)
+        .unwrap_or_else(|| short(&id));
+    delete_task_domain(conn, &id)?;
+    Ok(ToolOutput {
+        summary: format!("🗑️ 删除任务「{title}」"),
+        data: json!({ "ok": true, "deleted": title }),
+    })
 }
 
 fn move_or_drop(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
@@ -636,13 +1180,19 @@ fn move_or_drop(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
         "move" => {
             let to = date_arg(conn, a, "to_date")?;
             defer_or_drop_task(conn, &id, "move_to_date", Some(&to), reason.as_deref())?;
-            // moving pins scheduler tasks so they don't vanish on re-plan
-            conn.execute("UPDATE tasks SET user_touched = 1 WHERE id = ?1", params![id]).map_err(|e| e.to_string())?;
-            Ok(ToolOutput { summary: format!("📦 「{}」挪到 {to}", t.title), data: json!({ "ok": true, "movedTo": to }) })
+            conn.execute("UPDATE tasks SET user_touched = 1 WHERE id = ?1", params![id])
+                .map_err(|e| e.to_string())?;
+            Ok(ToolOutput {
+                summary: format!("📦 「{}」挪到 {to}", t.title),
+                data: json!({ "ok": true, "movedTo": to }),
+            })
         }
         _ => {
             defer_or_drop_task(conn, &id, "drop", None, reason.as_deref())?;
-            Ok(ToolOutput { summary: format!("🗑️ 放下了「{}」", t.title), data: json!({ "ok": true, "dropped": t.title }) })
+            Ok(ToolOutput {
+                summary: format!("🗑️ 放下了「{}」", t.title),
+                data: json!({ "ok": true, "dropped": t.title }),
+            })
         }
     }
 }
@@ -651,22 +1201,40 @@ fn apply_day_plan(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     let date = date_arg(conn, a, "date")?;
     let res = plan_day(conn, &date, &plan_opts(a))?;
     Ok(ToolOutput {
-        summary: format!("🧩 重排 {date}：新增 {} · 更新 {} · 移除 {}", res.created, res.updated, res.removed),
-        data: json!({ "ok": true, "created": res.created, "updated": res.updated, "removed": res.removed, "kept": res.kept, "plan": draft_json(&res.draft) }),
+        summary: format!(
+            "🧩 重排 {date}：新增 {} · 更新 {} · 移除 {}",
+            res.created, res.updated, res.removed
+        ),
+        data: json!({
+            "ok": true,
+            "created": res.created,
+            "updated": res.updated,
+            "removed": res.removed,
+            "kept": res.kept,
+            "plan": draft_json(&res.draft)
+        }),
     })
 }
 
 fn upsert_routine(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     let existing = match s(a, "routine_id") {
-        Some(r) => Some(get_goal_by_id(conn, &resolve_id(conn, "goals", &r)?)?.ok_or_else(|| "常规不存在".to_string())?),
+        Some(r) => Some(
+            get_goal_by_id(conn, &resolve_id(conn, "goals", &r)?)?
+                .ok_or_else(|| "常规不存在".to_string())?,
+        ),
         None => None,
     };
-    let title = s(a, "title").or_else(|| existing.as_ref().map(|g| g.title.clone())).ok_or_else(|| "缺少 title".to_string())?;
+    let title = s(a, "title")
+        .or_else(|| existing.as_ref().map(|g| g.title.clone()))
+        .ok_or_else(|| "缺少 title".to_string())?;
     let section_id = match section_arg(conn, a)? {
         Some(sid) => sid,
         None => match &existing {
             Some(g) => g.section_id.clone(),
-            None => list_sections(conn, false)?.first().map(|s| s.id.clone()).ok_or_else(|| "还没有任何板块".to_string())?,
+            None => list_sections(conn, false)?
+                .first()
+                .map(|s| s.id.clone())
+                .ok_or_else(|| "还没有任何板块".to_string())?,
         },
     };
     let mut spec = existing.as_ref().map(|g| g.spec.clone()).unwrap_or_default();
@@ -674,7 +1242,11 @@ fn upsert_routine(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
         spec.cadence = match c.get("type").and_then(|v| v.as_str()).unwrap_or("flexible") {
             "daily" => Cadence::Daily,
             "weekdays" => Cadence::Weekdays {
-                days: c.get("days").and_then(|v| v.as_array()).map(|arr| arr.iter().filter_map(|x| x.as_u64().map(|n| n as u8)).collect()).unwrap_or_default(),
+                days: c
+                    .get("days")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| arr.iter().filter_map(|x| x.as_u64().map(|n| n as u8)).collect())
+                    .unwrap_or_default(),
             },
             "weeklyBudget" => Cadence::WeeklyBudget,
             "everyNDays" => Cadence::EveryNDays {
@@ -706,6 +1278,9 @@ fn upsert_routine(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     if let Some(v) = s(a, "slot") {
         spec.slot = v;
     }
+    if let Some(v) = s(a, "detail") {
+        spec.detail = v;
+    }
     if s(a, "start_date").is_some() {
         spec.start_date = Some(date_arg(conn, a, "start_date")?);
     }
@@ -713,7 +1288,11 @@ fn upsert_routine(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
         spec.end_date = Some(date_arg(conn, a, "end_date")?);
     }
     if let Some(en) = b(a, "review_enabled") {
-        spec.review = ReviewPolicy { enabled: en, minutes: i(a, "review_minutes").or(spec.review.minutes), hint: s(a, "review_hint").unwrap_or(spec.review.hint.clone()) };
+        spec.review = ReviewPolicy {
+            enabled: en,
+            minutes: i(a, "review_minutes").or(spec.review.minutes),
+            hint: s(a, "review_hint").unwrap_or(spec.review.hint.clone()),
+        };
     }
     if matches!(spec.cadence, Cadence::WeeklyBudget) && spec.weekly_budget_minutes.is_none() {
         return Err("weeklyBudget 节奏需要 weekly_budget_minutes".to_string());
@@ -722,9 +1301,19 @@ fn upsert_routine(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     let steps: Vec<PlaybookStep> = if steps_in.is_empty() {
         existing.as_ref().map(|g| g.playbook_steps.clone()).unwrap_or_default()
     } else {
-        steps_in.into_iter().map(|t| PlaybookStep { id: String::new(), title: t, est_minutes: None, done: false }).collect()
+        steps_in
+            .into_iter()
+            .map(|t| PlaybookStep {
+                id: String::new(),
+                title: t,
+                est_minutes: None,
+                done: false,
+            })
+            .collect()
     };
-    let est = i(a, "est_minutes").or_else(|| existing.as_ref().map(|g| g.default_est_minutes)).unwrap_or(30);
+    let est = i(a, "est_minutes")
+        .or_else(|| existing.as_ref().map(|g| g.default_est_minutes))
+        .unwrap_or(30);
     let sec = get_section_by_id(conn, &section_id)?;
     let goal = upsert_goal(
         conn,
@@ -735,17 +1324,34 @@ fn upsert_routine(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
             section_id,
             deadline_date: existing.as_ref().and_then(|g| g.deadline_date.clone()),
             default_est_minutes: est,
-            default_points: existing.as_ref().map(|g| g.default_points).or_else(|| sec.map(|s| s.default_points)).unwrap_or(15.0),
+            default_points: existing
+                .as_ref()
+                .map(|g| g.default_points)
+                .or_else(|| sec.map(|s| s.default_points))
+                .unwrap_or(15.0),
             playbook_steps: steps,
-            notes: s(a, "notes").or_else(|| existing.as_ref().map(|g| g.notes.clone())).unwrap_or_default(),
+            notes: s(a, "notes")
+                .or_else(|| existing.as_ref().map(|g| g.notes.clone()))
+                .unwrap_or_default(),
             is_archived: Some(false),
             sort_order: None,
             spec: Some(sanitize_spec(spec)),
         },
     )?;
     Ok(ToolOutput {
-        summary: format!("{} 常规「{}」· {}", if existing.is_some() { "🛠️ 更新" } else { "🌱 新建" }, goal.title, cadence_label(&goal.spec)),
-        data: json!({ "ok": true, "routineId": short(&goal.id), "title": goal.title, "cadence": cadence_label(&goal.spec), "hint": "如果要立刻出现在今天的计划里，可以再调用 apply_day_plan" }),
+        summary: format!(
+            "{} 常规「{}」· {}",
+            if existing.is_some() { "🛠️ 更新" } else { "🌱 新建" },
+            goal.title,
+            cadence_label(&goal.spec)
+        ),
+        data: json!({
+            "ok": true,
+            "routineId": short(&goal.id),
+            "title": goal.title,
+            "cadence": cadence_label(&goal.spec),
+            "hint": "如果要立刻出现在今天的计划里，可以再调用 apply_day_plan"
+        }),
     })
 }
 
@@ -762,7 +1368,10 @@ fn pause_routine(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
         Some(u) => format!("⏸️ 「{}」暂停到 {u}", g.title),
         None => format!("▶️ 恢复「{}」", g.title),
     };
-    Ok(ToolOutput { summary, data: json!({ "ok": true, "pausedUntil": spec.paused_until }) })
+    Ok(ToolOutput {
+        summary,
+        data: json!({ "ok": true, "pausedUntil": spec.paused_until }),
+    })
 }
 
 fn set_week_target(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
@@ -782,7 +1391,13 @@ fn set_curriculum_position(conn: &Connection, a: &Value) -> CmdResult<ToolOutput
     let gid = resolve_id(conn, "goals", &req_s(a, "routine_id")?)?;
     let g = get_goal_by_id(conn, &gid)?.ok_or_else(|| "常规不存在".to_string())?;
     let mut spec = g.spec.clone();
-    let c = spec.curriculum.as_mut().ok_or_else(|| "这个常规没有课程进度".to_string())?;
+    let c = spec
+        .curriculum
+        .as_mut()
+        .ok_or_else(|| "这个常规没有课程进度".to_string())?;
+    if b(a, "reset_done_keys").unwrap_or(false) {
+        c.done_keys.clear();
+    }
     if let Some(n) = i(a, "counter_next") {
         c.counter_next = n.max(1);
     }
@@ -790,18 +1405,32 @@ fn set_curriculum_position(conn: &Connection, a: &Value) -> CmdResult<ToolOutput
         c.counter_part_next = p.max(1);
     }
     for k in strs(a, "mark_done") {
-        let key = c.items.iter().find(|it| it.key == k || it.title.contains(&k)).map(|it| it.key.clone()).unwrap_or(k);
+        let key = c
+            .items
+            .iter()
+            .find(|it| it.key == k || it.title.contains(&k))
+            .map(|it| it.key.clone())
+            .unwrap_or(k);
         if !c.done_keys.contains(&key) {
             c.done_keys.push(key);
         }
     }
     for k in strs(a, "mark_undone") {
-        let key = c.items.iter().find(|it| it.key == k || it.title.contains(&k)).map(|it| it.key.clone()).unwrap_or(k);
+        let key = c
+            .items
+            .iter()
+            .find(|it| it.key == k || it.title.contains(&k))
+            .map(|it| it.key.clone())
+            .unwrap_or(k);
         c.done_keys.retain(|x| x != &key);
     }
     let progress = curriculum_progress(c);
+    let done_keys = c.done_keys.clone();
     save_goal_spec(conn, &gid, &spec)?;
-    Ok(ToolOutput { summary: format!("📚 「{}」进度 → {progress}", g.title), data: json!({ "ok": true, "progress": progress }) })
+    Ok(ToolOutput {
+        summary: format!("📚 「{}」进度 → {progress}", g.title),
+        data: json!({ "ok": true, "progress": progress, "doneKeys": done_keys }),
+    })
 }
 
 fn add_review(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
@@ -828,7 +1457,10 @@ fn add_review(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
         &ymd(today),
         &first,
     )?;
-    Ok(ToolOutput { summary: format!("🔁 新复习卡「{}」（{first} 起）", item.title), data: json!({ "ok": true, "id": short(&item.id), "firstDue": first }) })
+    Ok(ToolOutput {
+        summary: format!("🔁 新复习卡「{}」（{first} 起）", item.title),
+        data: json!({ "ok": true, "id": short(&item.id), "firstDue": first }),
+    })
 }
 
 fn rate_review(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
@@ -836,14 +1468,31 @@ fn rate_review(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     let rating = req_s(a, "rating")?;
     let today = ymd(today_date_by_settings(conn)?);
     let item = reviews::rate_item(conn, &id, &rating, &today)?;
-    // tick off today's review task for this card, if any
-    let pending = query_tasks(conn, "review_item_id = ?1 AND status = 'pending' AND plan_date <= ?2", &[&id, &today])?;
+    let pending = query_tasks(
+        conn,
+        "review_item_id = ?1 AND status = 'pending' AND plan_date <= ?2",
+        &[&id, &today],
+    )?;
     for t in pending {
         complete_task_ex(conn, &t.id, true, None, None, Some(false))?;
     }
     Ok(ToolOutput {
-        summary: format!("🔁 「{}」→ 下次 {}", item.title, item.next_due_date.clone().unwrap_or_else(|| "已掌握 🎓".into())),
+        summary: format!(
+            "🔁 「{}」→ 下次 {}",
+            item.title,
+            item.next_due_date.clone().unwrap_or_else(|| "已掌握 🎓".into())
+        ),
         data: json!({ "ok": true, "nextDue": item.next_due_date, "stage": item.stage }),
+    })
+}
+
+fn create_quick_note(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
+    let content_md = req_s(a, "content_md")?;
+    let section_id = section_arg(conn, a)?;
+    let note = notes::create_quick_note(conn, &content_md, vec![], section_id)?;
+    Ok(ToolOutput {
+        summary: format!("📝 写入速记「{}」", clip(&content_md, 32)),
+        data: json!({ "ok": true, "id": short(&note.id) }),
     })
 }
 
@@ -851,23 +1500,73 @@ fn set_feeling(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     let date = date_arg(conn, a, "date")?;
     let f = req_s(a, "feeling")?;
     set_day_feeling(conn, &date, Some(f.clone()), false)?;
-    Ok(ToolOutput { summary: format!("🌡️ {date} 体感：{f}"), data: json!({ "ok": true }) })
+    Ok(ToolOutput {
+        summary: format!("🌡️ {date} 体感：{f}"),
+        data: json!({ "ok": true }),
+    })
+}
+
+fn update_agent_state(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
+    let mut state = get_agent_state(conn)?;
+    let mut changed = Vec::new();
+    if let Some(notes_txt) = s_allow_empty(a, "working_notes") {
+        state.working_notes = notes_txt;
+        changed.push(if state.working_notes.is_empty() {
+            "清空工作备忘"
+        } else {
+            "更新工作备忘"
+        });
+    }
+    if let Some(p) = s(a, "persona") {
+        state.persona = p;
+        changed.push("更新人格设定");
+    }
+    if changed.is_empty() {
+        return Err("请提供 working_notes 或 persona".into());
+    }
+    let saved = save_agent_state(conn, state)?;
+    Ok(ToolOutput {
+        summary: format!("🗒️ {}", changed.join(" & ")),
+        data: json!({ "ok": true, "workingNotes": saved.working_notes, "persona": saved.persona }),
+    })
 }
 
 fn remember(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
+    let resolved_id = match s(a, "memory_id") {
+        Some(raw) => Some(resolve_id(conn, "memories", &raw)?),
+        None => None,
+    };
+    let is_update = resolved_id.is_some();
     let m = memory::upsert_memory(
         conn,
-        MemoryInput { id: None, kind: req_s(a, "kind")?, content: req_s(a, "content")?, importance: i(a, "importance"), pinned: b(a, "pinned") },
+        MemoryInput {
+            id: resolved_id,
+            kind: req_s(a, "kind")?,
+            content: req_s(a, "content")?,
+            importance: i(a, "importance"),
+            pinned: b(a, "pinned"),
+        },
         "chat",
     )?;
-    Ok(ToolOutput { summary: format!("🧠 记住了：{}", m.content), data: json!({ "ok": true, "id": short(&m.id) }) })
+    Ok(ToolOutput {
+        summary: format!(
+            "{}（{}）：{}",
+            if is_update { "🧠 更新记忆" } else { "🧠 记住" },
+            m.kind,
+            clip(&m.content, 60)
+        ),
+        data: json!({ "ok": true, "id": short(&m.id), "kind": m.kind }),
+    })
 }
 
 fn forget(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     let id = resolve_id(conn, "memories", &req_s(a, "memory_id")?)?;
     let m = memory::get_memory(conn, &id)?.ok_or_else(|| "记忆不存在".to_string())?;
     memory::delete_memory(conn, &id)?;
-    Ok(ToolOutput { summary: format!("🧹 忘掉了：{}", m.content), data: json!({ "ok": true }) })
+    Ok(ToolOutput {
+        summary: format!("🧹 忘掉了：{}", clip(&m.content, 50)),
+        data: json!({ "ok": true }),
+    })
 }
 
 /// Week label helper shared with prompts.

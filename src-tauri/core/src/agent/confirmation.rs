@@ -10,8 +10,7 @@ use super::{
     store, tools, undo,
 };
 use crate::db::{today_date_by_settings, ymd};
-use crate::domain::planning;
-use crate::domain::planning::{get_section_by_id, list_tasks_active_on};
+use crate::domain::planning::{self, list_tasks_active_on};
 use crate::models::AgentActionSummary;
 use crate::models::{AgentRunRecord, CmdResult, TaskItem};
 use serde_json::json;
@@ -62,40 +61,12 @@ fn minutes(text: &str) -> Option<i64> {
     (1..=1440).contains(&total).then_some(total)
 }
 
-fn named_podcast(text: &str) -> Option<String> {
-    static PODCAST: Lazy<Regex> = Lazy::new(|| {
-        Regex::new(r"(?i)(?:改听了?|听完了?|听了|听的是|换成了?)\s*[《「‘“]?([^，,。！!？?、；;\n]{1,56}?)[》」’”]?\s*(?:播客|博客|podcast)").unwrap()
-    });
-    let name = PODCAST
-        .captures(text)?
-        .get(1)?
-        .as_str()
-        .trim()
-        .trim_end_matches('的')
-        .trim();
-    if name.is_empty()
-        || ["一个", "一期", "个", "一点", "会儿", "一些"].contains(&name)
-        || name.contains("分钟")
-        || name.contains("小时")
-    {
-        return None;
-    }
-    Some(format!("{name} 播客"))
-}
-
 fn compact(s: &str) -> String {
     s.to_lowercase()
         .replace("博客", "播客")
         .chars()
         .filter(|c| c.is_alphanumeric())
         .collect()
-}
-
-fn listening(t: &TaskItem) -> bool {
-    let title = compact(&t.title);
-    ["播客", "podcast", "bbc", "精听", "泛听"]
-        .iter()
-        .any(|s| title.contains(s))
 }
 
 fn offer(title: String, targets: &[&TaskItem], minutes: Option<i64>, replace: bool) -> Option<Proposal> {
@@ -215,96 +186,13 @@ fn completion_offer(task: &TaskItem, reported: Option<i64>, args: &serde_json::V
     Some(proposal)
 }
 
-pub(crate) fn check_in(conn: &Connection, text: &str) -> CmdResult<Option<Proposal>> {
-    if [
-        "?",
-        "？",
-        "如果",
-        "打算",
-        "没听",
-        "明天",
-        "昨天",
-        "计划外",
-        "额外",
-        "另外",
-        "能不能",
-        "帮我加",
-    ]
-    .iter()
-    .any(|s| text.contains(s))
-    {
-        return Ok(None);
-    }
-    let tasks = list_tasks_active_on(conn, &ymd(today_date_by_settings(conn)?))?;
-    let pending: Vec<_> = tasks
-        .iter()
-        .filter(|t| t.status == "pending" && t.tier != "review")
-        .collect();
-    if let Some(title) = named_podcast(text) {
-        let name = compact(title.trim_end_matches(" 播客"));
-        if name.is_empty()
-            || tasks.iter().any(|t| {
-                let task = compact(&t.title);
-                task.contains(&format!("{name}播客")) || (name.chars().count() >= 2 && task.contains(&name))
-            })
-        {
-            return Ok(None);
-        }
-        let mut candidates: Vec<_> = pending.into_iter().filter(|t| listening(t)).collect();
-        candidates.sort_by_key(|t| {
-            let title = compact(&t.title);
-            if title.contains("播客") || title.contains("podcast") {
-                0
-            } else if title.contains("bbc") {
-                1
-            } else {
-                2
-            }
-        });
-        if candidates.iter().any(|t| compact(&t.title).contains("播客")) {
-            candidates.retain(|t| compact(&t.title).contains("播客"));
-        }
-        return Ok(offer(title, &candidates, minutes(text), true));
-    }
-    if !["看完", "读完", "做完", "学了", "学完", "完成", "听完", "听了", "练了"]
-        .iter()
-        .any(|s| text.contains(s))
-    {
-        return Ok(None);
-    }
-    for topic in ["日语", "英语", "论文", "播客", "算法题", "阅读", "精听"] {
-        if !text.contains(topic) {
-            continue;
-        }
-        let matching: Vec<_> = pending
-            .iter()
-            .copied()
-            .filter(|t| {
-                t.title.contains(topic)
-                    || (topic == "播客" && listening(t))
-                    || get_section_by_id(conn, &t.section_id)
-                        .ok()
-                        .flatten()
-                        .is_some_and(|s| s.name == topic)
-            })
-            .collect();
-        if matching.len() > 1
-            && !matching.iter().any(|t| {
-                let prefix = t.title.split('·').next().unwrap_or("").trim();
-                prefix != topic && !prefix.is_empty() && text.contains(prefix)
-            })
-        {
-            return Ok(offer(topic.into(), &matching, minutes(text), false));
-        }
-    }
-    Ok(None)
-}
-
 pub(crate) fn save(
     conn: &Connection,
     run_id: &str,
     thread: &str,
     proposal: Proposal,
+    prior_actions: &[AgentActionSummary],
+    prior_undo: Option<&[u8]>,
     tin: i64,
     tout: i64,
 ) -> CmdResult<AgentRunRecord> {
@@ -323,7 +211,17 @@ pub(crate) fn save(
         &ChatMessage::assistant(&proposal.question),
         None,
     )?;
-    let run = store::finish_run(&tx, run_id, "pending", &proposal.question, &[], None, tin, tout, None)?;
+    let run = store::finish_run(
+        &tx,
+        run_id,
+        "pending",
+        &proposal.question,
+        prior_actions,
+        prior_undo.filter(|b| !b.is_empty()),
+        tin,
+        tout,
+        None,
+    )?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(run)
 }
@@ -497,75 +395,47 @@ fn batch(conn: &Connection, calls: Vec<ToolCall>, weekly: bool) -> CmdResult<Pro
     })
 }
 
-fn clear_completion(text: &str, task: &TaskItem, tasks: &[TaskItem]) -> bool {
-    // Only mask the product name on its own task. Keep negations around it.
+fn has_explicit_negation(text: &str, task: &TaskItem) -> bool {
     let intent = if task.title.contains("不背单词") {
         text.replacen("不背单词", "词汇应用", 1)
     } else {
         text.to_owned()
     };
-    if task.status != "pending"
-        || task.user_touched
-        || task.meta["partKeys"].as_array().is_some_and(|keys| keys.len() > 1)
-        || [
-            "先问",
-            "先确认",
-            "别",
-            "不",
-            "没",
-            "如果",
-            "想",
-            "计划",
-            "应该",
-            "？",
-            "?",
-            "吗",
-            "改成",
-            "替换",
-            "换了",
-            "改听",
-            "昨天",
-            "明天",
-            "前天",
-            "上周",
-            "只记",
-        ]
+    ["没完成", "没做完", "没听完", "没看", "别打卡", "不要打卡", "不要给", "别完成", "先别", "没做"]
         .iter()
         .any(|s| intent.contains(s))
-        || !["完了", "完成", "做完", "读完", "听完", "看完", "学完", "打卡", "搞定"]
-            .iter()
-            .any(|s| text.contains(s))
-    {
-        return false;
+}
+
+pub(crate) fn build_ask_checkin(
+    conn: &Connection,
+    text: &str,
+    ask: &ToolCall,
+) -> CmdResult<Proposal> {
+    let today = ymd(today_date_by_settings(conn)?);
+    let tasks = list_tasks_active_on(conn, &today)?;
+    let args: serde_json::Value = serde_json::from_str(&ask.arguments).unwrap_or_default();
+    let ids = args["task_ids"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|id| id.as_str())
+        .filter_map(|id| tools::resolve_id(conn, "tasks", id).ok())
+        .collect::<Vec<_>>();
+    let targets: Vec<_> = tasks
+        .iter()
+        .filter(|t| ids.contains(&t.id) && t.status == "pending" && t.tier != "review")
+        .collect();
+    let title = args["title"].as_str().unwrap_or("").trim();
+    if targets.is_empty() || title.is_empty() {
+        return Err("没有找到对应的今日任务，请补充任务名。".into());
     }
-    let input = compact(text);
-    let title = compact(&task.title);
-    // A distinctive name must point at exactly one pending task.
-    let mut names = vec![title.clone(), compact(task.title.split('·').next().unwrap_or(""))];
-    for keyword in [
-        "bbc",
-        "论文",
-        "新标日",
-        "王陆",
-        "不背单词",
-        "偏头鱼猫",
-        "leetcode",
-        "算法题",
-        "3dgs",
-    ] {
-        if title.contains(keyword) {
-            names.push(keyword.into());
-        }
-    }
-    names.iter().any(|name| {
-        name.chars().count() >= 2
-            && input.contains(name)
-            && tasks
-                .iter()
-                .filter(|t| t.status == "pending" && compact(&t.title).contains(name))
-                .count()
-                == 1
-    })
+    offer(
+        title.chars().take(120).collect(),
+        &targets,
+        minutes(text),
+        args["replace"].as_bool().unwrap_or(false),
+    )
+    .ok_or_else(|| "无法生成候选卡片".into())
 }
 
 pub(crate) fn intercept(
@@ -577,60 +447,32 @@ pub(crate) fn intercept(
     if !matches!(purpose, Purpose::Chat | Purpose::Planning) {
         return Ok(None);
     }
-    let today = ymd(today_date_by_settings(conn)?);
-    let tasks = list_tasks_active_on(conn, &today)?;
-    if let Some(ask) = calls.iter().find(|call| call.name == "ask_checkin") {
-        let args: serde_json::Value = serde_json::from_str(&ask.arguments).unwrap_or_default();
-        let ids = args["task_ids"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|id| id.as_str())
-            .filter_map(|id| tools::resolve_id(conn, "tasks", id).ok())
-            .collect::<Vec<_>>();
-        let targets: Vec<_> = tasks
-            .iter()
-            .filter(|t| ids.contains(&t.id) && t.status == "pending" && t.tier != "review")
-            .collect();
-        let title = args["title"].as_str().unwrap_or("").trim();
-        if targets.is_empty() || title.is_empty() {
-            return Err("没有找到对应的今日任务，请补充任务名。".into());
-        }
-        return Ok(offer(
-            title.chars().take(120).collect(),
-            &targets,
-            minutes(text),
-            args["replace"].as_bool().unwrap_or(false),
-        ));
-    }
     let writes: Vec<_> = calls.iter().filter(|c| tools::is_mutating(&c.name)).cloned().collect();
     if writes.is_empty() {
         return Ok(None);
     }
-    let weekly = purpose == Purpose::Planning;
-    if !weekly && writes.len() == 1 && writes[0].name == "complete_task" {
+    // Weekly planning stays preview-first because it proposes batch multi-day adjustments proactively.
+    if purpose == Purpose::Planning {
+        return batch(conn, writes, true).map(Some);
+    }
+    // In normal chat, explicit user instructions execute directly (all covered by 1-click Undo).
+    // Only guard against an accidental `complete_task` when the user's message clearly negated it.
+    let today = ymd(today_date_by_settings(conn)?);
+    let tasks = list_tasks_active_on(conn, &today)?;
+    if writes.len() == 1 && writes[0].name == "complete_task" {
         let args: serde_json::Value = serde_json::from_str(&writes[0].arguments).unwrap_or_default();
-        let Some(id) = args["task_id"]
+        if let Some(id) = args["task_id"]
             .as_str()
             .and_then(|id| tools::resolve_id(conn, "tasks", id).ok())
-        else {
-            // Invalid IDs are rejected by the tool and fed back for correction.
-            return Ok(None);
-        };
-        if let Some(t) = tasks.iter().find(|t| t.id == id && t.status == "pending") {
-            let reported = minutes(text);
-            if clear_completion(text, t, &tasks)
-                && (args["actual_minutes"].is_null() || args["actual_minutes"].is_i64())
-                && args["actual_minutes"].as_i64() == reported
-            {
-                return Ok(None);
-            }
-            if t.tier != "review" {
-                return Ok(completion_offer(t, reported, &args));
+        {
+            if let Some(t) = tasks.iter().find(|t| t.id == id && t.status == "pending") {
+                if has_explicit_negation(text, t) && t.tier != "review" {
+                    return Ok(completion_offer(t, minutes(text), &args));
+                }
             }
         }
     }
-    batch(conn, writes, weekly).map(Some)
+    Ok(None)
 }
 
 fn perform(conn: &Connection, choice: &Choice, minutes: Option<i64>) -> CmdResult<Vec<AgentActionSummary>> {
@@ -738,18 +580,31 @@ pub fn decide(
         )
         .map_err(|e| e.to_string())?;
     let p: Proposal = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let prior_actions = run.actions.clone();
+    let prior_blob = store::get_undo_blob(&tx, run_id)?.unwrap_or_default();
     let (status, answer, actions, blob) = if let Some(i) = index {
         if day != ymd(today_date_by_settings(&tx)?) || expected != fingerprint(&tx, &day)? {
             return Err("计划或日期已经变化，请取消这条建议后重新发送。".into());
         }
         let choice = p.choices.get(i).ok_or("无效选项")?;
-        let (actions, cs) = undo::capture(&tx, |c| perform(c, choice, minutes.or(p.minutes)))?;
-        ("done", choice.label.clone(), actions, undo::pack(&[cs]))
+        let (new_actions, cs) = undo::capture(&tx, |c| perform(c, choice, minutes.or(p.minutes)))?;
+        let mut merged_actions = prior_actions.clone();
+        merged_actions.extend(new_actions);
+        let mut combined = prior_blob.clone();
+        if !cs.is_empty() {
+            combined.extend_from_slice(&undo::pack(&[cs]));
+        }
+        ("done", choice.label.clone(), merged_actions, combined)
     } else {
-        ("cancelled", "不修改".into(), Vec::new(), Vec::new())
+        let status = if prior_actions.is_empty() { "cancelled" } else { "done" };
+        (status, "不修改".into(), prior_actions.clone(), prior_blob)
     };
     let message = if index.is_none() {
-        "已取消，没有修改计划。".into()
+        if prior_actions.is_empty() {
+            "已取消，没有修改计划。".into()
+        } else {
+            "已取消待确认项，前面已执行的改动保留。".into()
+        }
     } else {
         actions
             .iter()

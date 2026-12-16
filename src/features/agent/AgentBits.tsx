@@ -6,19 +6,28 @@ import { MarkdownView } from "../../components/PaperUI";
 
 /** Human names for tools, shown while the agent works. */
 export const TOOL_LABELS: Record<string, string> = {
-  get_day: "翻看今天的计划",
+  get_day: "翻看计划",
   list_routines: "查看常规计划",
+  get_routine_detail: "查看常规详情",
   get_week_budget: "核对本周预算",
-  get_history: "回看最近几天",
+  get_history: "回看最近记录",
   search_tasks: "搜索任务",
   list_reviews: "查看复习卡",
+  list_time_logs: "查询时间记录",
+  list_habits: "查看习惯记录",
+  get_recent_notes_and_journals: "查阅速记与日记",
+  get_recent_chats: "回看历史对话",
   preview_day_plan: "预演排程",
   search_memory: "翻翻记忆",
+  run_subagent: "委派子任务",
+  ask_checkin: "发起确认",
   complete_task: "标记完成",
   uncomplete_task: "撤回完成",
   log_time: "记录投入时间",
+  delete_time_log: "删除时间记录",
   add_task: "新增任务",
   update_task: "修改任务",
+  delete_task: "删除任务",
   move_or_drop_task: "挪动任务",
   apply_day_plan: "重新排今天",
   upsert_routine: "调整常规计划",
@@ -28,8 +37,10 @@ export const TOOL_LABELS: Record<string, string> = {
   add_review: "新建复习卡",
   rate_review: "记录复习效果",
   set_day_feeling: "记录体感",
-  remember: "写进记忆",
-  forget: "删除记忆"
+  create_quick_note: "写入速记",
+  remember: "更新记忆",
+  forget: "删除记忆",
+  update_agent_state: "更新人格 / 备忘"
 };
 
 export function LiveSteps({ steps, running }: { steps: LiveStep[]; running: boolean }) {

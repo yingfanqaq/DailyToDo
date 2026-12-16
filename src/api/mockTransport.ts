@@ -11,6 +11,7 @@ import type {
   AgentConfirmation,
   AgentMessageRecord,
   AgentRunRecord,
+  AgentState,
   AgentThread,
   AppSettings,
   BudgetStatus,
@@ -249,6 +250,11 @@ let settings: AppSettings = {
 
 let coins = 128;
 let activeTimer: ActiveFocusTimer | null = null;
+let agentState: AgentState = {
+  persona: "说话自然、克制、直接，像熟悉对方节奏的朋友兼规划搭档。不卖萌、不堆砌客套话。",
+  workingNotes: "",
+  updatedAt: ""
+};
 const threads: AgentThread[] = [{ id: "t1", title: "BBC 听完了", createdAt: now(), updatedAt: now() }];
 const messages: AgentMessageRecord[] = [];
 const runs: AgentRunRecord[] = [];
@@ -407,6 +413,15 @@ const impl: Partial<DataClient> = {
     return memories[0];
   },
   listStickers: async () => stickers,
+  getAgentState: async () => ({ ...agentState }),
+  saveAgentState: async (input) => {
+    agentState = {
+      persona: input.persona.trim() || agentState.persona,
+      workingNotes: input.workingNotes.trim(),
+      updatedAt: now()
+    };
+    return { ...agentState };
+  },
   agentListThreads: async () => threads,
   agentMessages: async (threadId) => messages.filter((m) => m.threadId === threadId),
   agentRuns: async (threadId) => runs.filter((r) => !threadId || r.threadId === threadId),

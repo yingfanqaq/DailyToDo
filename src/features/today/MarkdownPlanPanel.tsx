@@ -88,7 +88,7 @@ export function MarkdownPlanPanel({
         <div className="flex items-center gap-2">
           <FileCode2 className="h-4 w-4 text-terracotta" />
           <span className="font-serif text-sm font-semibold text-ink">
-            Markdown 大纲模式（1:1 映射手账卡片）
+            Markdown 编辑
           </span>
           {isDirty && (
             <span className="rounded-full bg-amberink-soft px-2 py-0.5 text-[11px] font-medium text-amberink">
@@ -125,7 +125,7 @@ export function MarkdownPlanPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs text-ink-muted">
           <Sparkles className="h-3.5 w-3.5 text-sage" />
-          <span>支持自由新增 `## 板块`、省略时长/分值；已完成任务改字绝不重复发分。</span>
+          <span>支持新增 ## 板块，时长和分值可省略。</span>
         </div>
         <div className="flex items-center gap-2">
           {isDirty && (

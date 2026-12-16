@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Brain, CalendarRange, List, MessageSquarePlus, Moon, Pin, PinOff, Plus, Send, Trash2, X } from "lucide-react";
+import { Brain, CalendarRange, Check, List, MessageSquarePlus, Moon, Pin, PinOff, Plus, RotateCcw, Send, Trash2, X } from "lucide-react";
 import { dataClient } from "../../api/tauriTransport";
 import { Mascot } from "../../components/Mascot";
 import { EmptyPaper } from "../../components/PaperUI";
 import { useMascotMood } from "../../hooks/useMascotMood";
 import { useAppStore } from "../../stores/useAppStore";
-import type { AgentMessageRecord, AgentRunRecord, Memory } from "../../types";
+import type { AgentMessageRecord, AgentRunRecord, AgentState, Memory } from "../../types";
 import { AssistantBubble, LiveSteps, RunChanges, TOOL_LABELS } from "./AgentBits";
 import { ConfirmationCards } from "./ConfirmationCards";
 
@@ -26,7 +26,7 @@ export function AgentView() {
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-serif text-2xl font-bold text-ink">{settings.mascotName}</h1>
-          <p className="text-sm text-ink-muted">明确的打卡直接记录，拿不准的先问你。计划调整可预览、可撤销。</p>
+          <p className="text-sm text-ink-muted">随时聊计划、记进度或复盘，所有改动都可一键撤销。</p>
         </div>
         <div className="inline-flex rounded-full bg-subtle p-1 text-sm">
           {(["chat", "memory"] as const).map((k) => (
@@ -36,7 +36,7 @@ export function AgentView() {
               onClick={() => setTab(k)}
               className={`rounded-full px-4 py-1.5 ${tab === k ? "bg-surface font-semibold text-ink shadow-pop" : "text-ink-muted"}`}
             >
-              {k === "chat" ? "对话" : "记忆"}
+              {k === "chat" ? "对话" : "人格与记忆"}
             </button>
           ))}
         </div>
@@ -128,8 +128,8 @@ function ChatPanel() {
     setBusy("reflect");
     try {
       const run = await dataClient.agentReflect();
-      const n = run.actions.filter((a) => a.ok && a.tool === "remember").length;
-      pushToast({ tone: "success", message: n > 0 ? `记住了 ${n} 条新的规律` : run.finalMessage || "今天没有需要特别记住的" });
+      const n = run.actions.filter((a) => a.ok && (a.tool === "remember" || a.tool === "forget" || a.tool === "update_agent_state")).length;
+      pushToast({ tone: "success", message: n > 0 ? `已更新 ${n} 条记忆 / 备忘` : run.finalMessage || "今天没有需要特别记住的" });
     } catch (err) {
       pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -396,6 +396,8 @@ function MessageRow({ m, run, onUndo }: { m: AgentMessageRecord; run?: AgentRunR
 }
 
 const KIND_LABELS: Record<string, string> = {
+  alias: "别名与代称",
+  skill: "方法与技巧",
   preference: "偏好",
   pattern: "规律",
   constraint: "约束",
@@ -407,10 +409,45 @@ function MemoryPanel() {
   const { memories, refreshMemories, pushToast, settings } = useAppStore();
   const [kind, setKind] = useState("preference");
   const [content, setContent] = useState("");
+  const [agentState, setAgentState] = useState<AgentState | null>(null);
+  const [personaDraft, setPersonaDraft] = useState("");
+  const [notesDraft, setNotesDraft] = useState("");
+  const [savingState, setSavingState] = useState(false);
 
   useEffect(() => {
     void refreshMemories();
+    void dataClient
+      .getAgentState()
+      .then((s) => {
+        if (!s) return;
+        setAgentState(s);
+        setPersonaDraft(s.persona);
+        setNotesDraft(s.workingNotes);
+      })
+      .catch(() => undefined);
   }, [refreshMemories]);
+
+  const stateDirty =
+    agentState !== null && (personaDraft !== agentState.persona || notesDraft !== agentState.workingNotes);
+
+  const saveState = async (resetPersona = false) => {
+    setSavingState(true);
+    try {
+      const saved = await dataClient.saveAgentState({
+        persona: resetPersona ? "" : personaDraft,
+        workingNotes: notesDraft,
+        updatedAt: ""
+      });
+      setAgentState(saved);
+      setPersonaDraft(saved.persona);
+      setNotesDraft(saved.workingNotes);
+      pushToast({ tone: "success", message: resetPersona ? "已恢复默认人格" : "已保存人格与工作备忘" });
+    } catch (err) {
+      pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setSavingState(false);
+    }
+  };
 
   const save = async (m: Partial<Memory> & { kind: string; content: string }) => {
     try {
@@ -421,13 +458,68 @@ function MemoryPanel() {
     }
   };
 
-  const groups = Object.keys(KIND_LABELS).map((k) => ({ k, items: memories.filter((m) => m.kind === k) })).filter((g) => g.items.length > 0);
+  const groups = useMemo(() => {
+    const knownKeys = Object.keys(KIND_LABELS);
+    const customKeys = Array.from(new Set(memories.map((m) => m.kind).filter((k) => !knownKeys.includes(k)))).sort();
+    return [...knownKeys, ...customKeys]
+      .map((k) => ({ k, label: KIND_LABELS[k] ?? k, items: memories.filter((m) => m.kind === k) }))
+      .filter((g) => g.items.length > 0);
+  }, [memories]);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 overflow-y-auto pb-8">
       <p className="text-sm text-ink-muted">
-        {settings.mascotName}每次规划都会参考这些内容。聊天时它会自己记，晚上盖完体感印章还会沉淀规律；你也可以在这里手动改。
+        {settings.mascotName}在对话与规划时会参考下面的人格设定、工作备忘和长期记忆，你和它都可以随时更新。
       </p>
+
+      <section className="paper-card space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-serif text-base font-bold text-ink">人格与工作备忘</h2>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={savingState}
+              onClick={() => void saveState(true)}
+              className="inline-flex items-center gap-1 rounded-full border border-hairline px-2.5 py-1 text-xs text-ink-muted hover:text-ink disabled:opacity-40"
+            >
+              <RotateCcw className="h-3 w-3" />
+              恢复默认人格
+            </button>
+            <button
+              type="button"
+              disabled={savingState || !stateDirty}
+              onClick={() => void saveState(false)}
+              className="inline-flex items-center gap-1 rounded-full bg-sage px-3 py-1 text-xs font-semibold text-white disabled:opacity-40"
+            >
+              <Check className="h-3.5 w-3.5" />
+              {savingState ? "保存中…" : "保存"}
+            </button>
+          </div>
+        </div>
+        <div className="grid gap-3 md:grid-cols-2">
+          <label className="space-y-1 text-xs text-ink-muted">
+            <span className="font-medium text-ink">人格与说话风格</span>
+            <textarea
+              rows={4}
+              value={personaDraft}
+              onChange={(e) => setPersonaDraft(e.target.value)}
+              placeholder="描述你希望它怎么说话、怎么配合你"
+              className="w-full rounded-row border border-hairline bg-canvas px-3 py-2 text-sm leading-relaxed text-ink focus:border-sage focus:outline-none"
+            />
+          </label>
+          <label className="space-y-1 text-xs text-ink-muted">
+            <span className="font-medium text-ink">近期工作备忘</span>
+            <textarea
+              rows={4}
+              value={notesDraft}
+              onChange={(e) => setNotesDraft(e.target.value)}
+              placeholder="跨天的短期关注点（如这周特殊安排、待跟进事项），对话和复盘时它也会自动维护"
+              className="w-full rounded-row border border-hairline bg-canvas px-3 py-2 text-sm leading-relaxed text-ink focus:border-sage focus:outline-none"
+            />
+          </label>
+        </div>
+      </section>
+
       <form
         className="paper-card flex flex-wrap items-center gap-2 p-3"
         onSubmit={(e) => {
@@ -446,7 +538,7 @@ function MemoryPanel() {
         <input
           value={content}
           onChange={(e) => setContent(e.target.value)}
-          placeholder="比如：晚上 10 点后不安排费脑的任务"
+          placeholder="比如：晚上 10 点后不安排费脑的任务，或「鱼猫 = 偏头鱼猫 N1 单词课」"
           className="min-w-[200px] flex-1 rounded-row border border-hairline bg-canvas px-3 py-1.5 text-sm focus:border-sage focus:outline-none"
         />
         <button type="submit" className="inline-flex items-center gap-1 rounded-full bg-sage px-3 py-1.5 text-xs font-semibold text-white">
@@ -455,11 +547,11 @@ function MemoryPanel() {
         </button>
       </form>
       {groups.length === 0 ? (
-        <EmptyPaper title="还没有记忆" subtitle="多聊几次，或者在设置里载入备考计划，会自带几条目标和约束。" />
+        <EmptyPaper title="还没有长期记忆" subtitle="聊天时它会自动记下常用简称、习惯和方法，你也可以手动添加。" />
       ) : (
-        groups.map(({ k, items }) => (
+        groups.map(({ k, label, items }) => (
           <section key={k}>
-            <h2 className="mb-2 px-1 font-serif text-base font-bold text-ink">{KIND_LABELS[k]}</h2>
+            <h2 className="mb-2 px-1 font-serif text-base font-bold text-ink">{label}</h2>
             <ul className="space-y-1.5">
               {items.map((m) => (
                 <li key={m.id} className="flex items-start gap-2 rounded-row border border-hairline bg-surface px-3 py-2">

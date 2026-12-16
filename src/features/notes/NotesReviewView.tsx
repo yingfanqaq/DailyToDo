@@ -110,7 +110,7 @@ export function NotesReviewView() {
       setDraft("");
       setDraftAttachments([]);
       await refreshNotesAndReview();
-      pushToast({ tone: "success", message: "已存入速记流（明天自动进入艾宾浩斯回顾）" });
+      pushToast({ tone: "success", message: "已保存速记" });
     } catch (err) {
       pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -185,7 +185,7 @@ export function NotesReviewView() {
                     void handleCreateNote();
                   }
                 }}
-                placeholder="想到什么就记下来（支持标准 Markdown，直接 Cmd+V 粘贴截图，Cmd+Enter 保存）..."
+                placeholder="记点什么…（支持 Markdown、粘贴图片，Cmd+Enter 保存）"
                 className="w-full resize-none rounded-xl border border-hairline bg-canvas/70 p-3 text-sm text-ink focus:border-terracotta focus:outline-none"
               />
 
@@ -283,7 +283,7 @@ export function NotesReviewView() {
             {filteredNotes.length === 0 ? (
               <EmptyPaper
                 title="还没有匹配的速记"
-                subtitle="平时看论文、看漫画、背句子时的零星灵感都可以顺手记在这里，支持直接粘贴图片。"
+                subtitle="随时记下零散灵感、摘录或截图。"
               />
             ) : (
               <div className="space-y-3">
@@ -443,7 +443,7 @@ export function NotesReviewView() {
           {journals.length === 0 ? (
             <EmptyPaper
               title="还没有每日小结归档"
-              subtitle="晚上在「今日手账」底部点一下自动生成草稿并保存，就会按日期沉淀在这里。"
+              subtitle="在「今日手账」保存每日小结后，会按日期归档在这里。"
             />
           ) : (
             journals.map((j) => (

@@ -23,13 +23,20 @@ fn row_to_memory(r: &rusqlite::Row<'_>) -> rusqlite::Result<Memory> {
     })
 }
 
-pub fn normalize_kind(kind: &str) -> &'static str {
-    match kind.trim() {
-        "preference" => "preference",
-        "pattern" => "pattern",
-        "goal" => "goal",
-        "constraint" => "constraint",
-        _ => "fact",
+pub fn normalize_kind(kind: &str) -> String {
+    let trimmed = kind.trim().to_lowercase();
+    if trimmed.is_empty() {
+        return "fact".to_string();
+    }
+    match trimmed.as_str() {
+        "preference" | "pref" | "偏好" => "preference".to_string(),
+        "pattern" | "规律" => "pattern".to_string(),
+        "constraint" | "约束" => "constraint".to_string(),
+        "goal" | "目标" => "goal".to_string(),
+        "alias" | "别名" | "简称" => "alias".to_string(),
+        "skill" | "workflow" | "method" | "方法论" | "经验" => "skill".to_string(),
+        "fact" | "事实" => "fact".to_string(),
+        other => other.chars().take(24).collect(),
     }
 }
 
@@ -125,24 +132,51 @@ pub fn delete_memory(conn: &Connection, id: &str) -> CmdResult<()> {
     Ok(())
 }
 
+fn query_overlap(content: &str, query: &str) -> f64 {
+    let c_low = content.to_lowercase();
+    let q_low = query.to_lowercase();
+    if q_low.trim().is_empty() {
+        return 0.0;
+    }
+    let mut score = similarity(&c_low, &q_low) * 4.0;
+    for w in q_low.split(|c: char| !c.is_alphanumeric()) {
+        if w.chars().count() >= 2 && c_low.contains(w) {
+            score += 1.5;
+        }
+    }
+    let q_chars: Vec<char> = q_low
+        .chars()
+        .filter(|c| !c.is_whitespace() && !c.is_ascii_punctuation())
+        .collect();
+    if q_chars.len() >= 2 {
+        let mut hits = 0usize;
+        for w in q_chars.windows(2) {
+            let mut buf = String::with_capacity(8);
+            buf.push(w[0]);
+            buf.push(w[1]);
+            if c_low.contains(&buf) {
+                hits += 1;
+            }
+        }
+        score += (hits as f64).min(6.0) * 0.45;
+    }
+    score
+}
+
 /// Memories worth putting into the system prompt: all pinned ones plus the
 /// best-ranked others, within a character budget.
 pub fn context_memories(conn: &Connection, query: &str, char_budget: usize) -> CmdResult<Vec<Memory>> {
     let mut all = list_memories(conn)?;
-    let q = query.to_lowercase();
     let score = |m: &Memory| -> f64 {
         let mut s = m.importance as f64;
         if m.pinned {
             s += 100.0;
         }
-        if !q.is_empty() {
-            s += similarity(&m.content.to_lowercase(), &q) * 4.0;
-            if m.content.split(|c: char| !c.is_alphanumeric()).any(|w| w.len() >= 2 && q.contains(&w.to_lowercase())) {
-                s += 1.0;
-            }
-        }
-        if m.kind == "constraint" || m.kind == "preference" {
-            s += 0.5;
+        s += query_overlap(&m.content, query);
+        match m.kind.as_str() {
+            "alias" | "skill" => s += 3.0,
+            "constraint" | "preference" => s += 0.5,
+            _ => {}
         }
         s
     };
@@ -150,7 +184,7 @@ pub fn context_memories(conn: &Connection, query: &str, char_budget: usize) -> C
     let mut used = 0;
     let mut out = Vec::new();
     for m in all {
-        let len = m.content.chars().count() + 12;
+        let len = m.content.chars().count() + 14;
         if used + len > char_budget && !m.pinned {
             continue;
         }

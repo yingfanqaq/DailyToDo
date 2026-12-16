@@ -734,7 +734,7 @@ export interface ApplyDraftResult {
 
 export interface Memory {
   id: string;
-  kind: "preference" | "fact" | "pattern" | "goal" | "constraint" | string;
+  kind: "alias" | "skill" | "preference" | "fact" | "pattern" | "goal" | "constraint" | string;
   content: string;
   importance: number;
   pinned: boolean;
@@ -742,6 +742,12 @@ export interface Memory {
   useCount: number;
   lastUsedAt: string | null;
   createdAt: string;
+  updatedAt: string;
+}
+
+export interface AgentState {
+  persona: string;
+  workingNotes: string;
   updatedAt: string;
 }
 

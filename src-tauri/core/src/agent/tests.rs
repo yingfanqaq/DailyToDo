@@ -8,15 +8,15 @@ use chrono::NaiveDate;
 use parking_lot::Mutex;
 use rusqlite::Connection;
 
-use super::engine::{run_agent, undo_run, AgentDeps, RunRequest};
+use super::engine::{reflect_day, run_agent, undo_run, AgentDeps, RunRequest};
 use super::llm::{ChatMessage, ChatRequest, ChatResponse, LlmProvider, Role, ToolCall, Usage};
 use super::openai::OpenAiCompatProvider;
 use super::router::{resolve_profile, ProviderFactory, Purpose, ResolvedProfile};
 use super::store;
 use super::tools::short;
-use crate::db::{init_schema, set_today_override};
+use crate::db::{get_agent_state, init_schema, set_today_override};
 use crate::domain::ledger::current_balance;
-use crate::domain::planning::{get_task_by_id, list_tasks_active_on};
+use crate::domain::planning::{get_goal_by_id, get_task_by_id, list_tasks_active_on, save_goal_spec};
 use crate::domain::presets::import_study_plan;
 use crate::domain::scheduler::{plan_day, PlanOptions};
 use crate::models::{AgentEvent, AiConfig};
@@ -170,34 +170,44 @@ async fn adds_multi_day_task_and_routine_and_remembers() {
                 ("apply_day_plan", "{}".into()),
             ],
         ),
-        reply("安排好啦～", None, vec![]),
+        reply("安排好了。", None, vec![]),
     ]);
     let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None, message: "这三天读 LGM 顺便跑代码；另外两周内每天背 20 个 GRE 单词".into(), max_steps: None }, &|_| {})
         .await
         .unwrap();
-    assert_eq!(run.status, "pending");
-    let run = super::confirmation::decide(&deps.db.lock(), &run.id, Some(0), None).unwrap();
+    assert_eq!(run.status, "done");
+    assert!(run.undoable);
     assert!(run.actions.iter().all(|a| a.ok), "{:?}", run.actions);
-    let conn = deps.db.lock();
-    let tue = list_tasks_active_on(&conn, "2026-12-15").unwrap();
-    assert!(tue.iter().any(|t| t.title.contains("LGM") && t.due_date.as_deref() == Some("2026-12-16")));
-    let today = list_tasks_active_on(&conn, "2026-12-14").unwrap();
-    assert!(today.iter().any(|t| t.title.contains("GRE")), "new routine scheduled today");
-    let mems = crate::domain::memory::list_memories(&conn).unwrap();
-    assert!(mems.iter().any(|m| m.content.contains("拆成 3 天")));
-    // the papers block shrank because the LGM window covers part of today
-    let papers = today.iter().find(|t| t.title.starts_with("论文精读")).unwrap();
-    assert!(papers.est_minutes < 330, "papers est {}", papers.est_minutes);
+    {
+        let conn = deps.db.lock();
+        let tue = list_tasks_active_on(&conn, "2026-12-15").unwrap();
+        assert!(tue.iter().any(|t| t.title.contains("LGM") && t.due_date.as_deref() == Some("2026-12-16")));
+        let today = list_tasks_active_on(&conn, "2026-12-14").unwrap();
+        assert!(today.iter().any(|t| t.title.contains("GRE")), "new routine scheduled today");
+        let mems = crate::domain::memory::list_memories(&conn).unwrap();
+        assert!(mems.iter().any(|m| m.content.contains("拆成 3 天")));
+        // the papers block shrank because the LGM window covers part of today
+        let papers = today.iter().find(|t| t.title.starts_with("论文精读")).unwrap();
+        assert!(papers.est_minutes < 330, "papers est {}", papers.est_minutes);
+        // one-click undo cleanly reverts all 4 writes
+        assert_eq!(undo_run(&conn, &run.id).unwrap().skipped_conflicts, 0);
+        assert!(!list_tasks_active_on(&conn, "2026-12-14").unwrap().iter().any(|t| t.title.contains("GRE")));
+        assert!(!crate::domain::memory::list_memories(&conn).unwrap().iter().any(|m| m.content.contains("拆成 3 天")));
+    }
 }
 
 #[tokio::test]
 async fn a_different_podcast_waits_instead_of_inventing_a_completion() {
     let (deps, script) = setup();
     let bbc = find_task(&deps, "BBC");
-    script.replies.lock().extend([
-        reply("", None, vec![("add_task", r#"{"title":"The Daily","done":true,"actual_minutes":25,"section":"英语"}"#.into())]),
-        reply("已经记录", None, vec![]),
-    ]);
+    script.replies.lock().push_back(reply(
+        "",
+        None,
+        vec![(
+            "ask_checkin",
+            serde_json::json!({"title":"The Daily","task_ids":[short(&bbc.id)],"replace":true}).to_string(),
+        )],
+    ));
     let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None,
         message: "我听了 The Daily 播客，25分钟。".into(), max_steps: None }, &|_| {}).await.unwrap();
     assert_eq!(run.status, "pending");
@@ -209,8 +219,16 @@ async fn a_different_podcast_waits_instead_of_inventing_a_completion() {
 
 #[tokio::test]
 async fn confirmation_is_atomic_one_shot_and_undoable() {
-    let (deps, _) = setup();
+    let (deps, script) = setup();
     let task = find_task(&deps, "BBC");
+    script.replies.lock().push_back(reply(
+        "",
+        None,
+        vec![(
+            "ask_checkin",
+            serde_json::json!({"title":"B 播客","task_ids":[short(&task.id)],"replace":true}).to_string(),
+        )],
+    ));
     let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None,
         message: "我听了B博客".into(), max_steps: None }, &|_| {}).await.unwrap();
     let db = deps.db.lock();
@@ -285,6 +303,18 @@ async fn model_can_nominate_candidates_but_cannot_confirm_a_stale_choice() {
 async fn podcast_extra_stays_separate_and_japanese_has_multiple_candidates() {
     let (deps, script) = setup();
     let bbc = find_task(&deps, "BBC");
+    let n1 = find_task(&deps, "N1");
+    let shin = find_task(&deps, "新标日");
+    script.replies.lock().extend([
+        reply("", None, vec![(
+            "ask_checkin",
+            serde_json::json!({"title":"B 播客","task_ids":[short(&bbc.id)],"replace":true}).to_string(),
+        )]),
+        reply("", None, vec![(
+            "ask_checkin",
+            serde_json::json!({"title":"日语学习","task_ids":[short(&n1.id), short(&shin.id)],"replace":false}).to_string(),
+        )]),
+    ]);
     for message in ["我听了 B 播客，25 分钟", "今天日语学了一小时"] {
         let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None,
             message: message.into(), max_steps: None }, &|_| {}).await.unwrap();
@@ -306,33 +336,50 @@ async fn podcast_extra_stays_separate_and_japanese_has_multiple_candidates() {
             super::confirmation::decide(&db, &run.id, None, None).unwrap();
         }
     }
-    assert!(script.seen.lock().is_empty());
 }
 
 #[tokio::test]
-async fn direct_completion_cannot_be_followed_by_a_second_unapproved_write() {
+async fn multi_task_single_turn_executes_across_steps_and_undoes_atomically() {
     let (deps, script) = setup();
-    let task = find_task(&deps, "BBC");
+    let bbc = find_task(&deps, "BBC");
     script.replies.lock().extend([
-        reply("", None, vec![("complete_task", format!(r#"{{"task_id":"{}","actual_minutes":30}}"#, task.id))]),
-        reply("", None, vec![("add_task", r#"{"title":"额外训练","section":"英语"}"#.into())]),
-        reply("BBC 已完成。", None, vec![]),
+        reply("", None, vec![("complete_task", format!(r#"{{"task_id":"{}","actual_minutes":30}}"#, bbc.id))]),
+        reply("", None, vec![
+            ("add_task", r#"{"title":"读 NeRF 论文","section":"科研","done":true,"actual_minutes":90}"#.into()),
+            ("remember", r#"{"kind":"alias","content":"小绿 = BBC 六分钟英语"}"#.into()),
+        ]),
+        reply("BBC 和 NeRF 都记好了，也记下小绿这个简称了。", None, vec![]),
     ]);
     let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None,
-        message: "BBC 听完了，30分钟".into(), max_steps: None }, &|_| {}).await.unwrap();
+        message: "BBC 听完了 30 分钟，另外今天读了 NeRF 论文 90 分钟，以后我叫 BBC 小绿".into(), max_steps: None }, &|_| {}).await.unwrap();
     let db = deps.db.lock();
     assert_eq!(run.status, "done");
     assert!(run.undoable);
-    assert!(super::confirmation::list(&db).unwrap().is_empty());
-    assert!(!list_tasks_active_on(&db, "2026-12-14").unwrap().iter().any(|t| t.title == "额外训练"));
-    undo_run(&db, &run.id).unwrap();
-    assert_eq!(get_task_by_id(&db, &task.id).unwrap().unwrap().status, "pending");
+    assert_eq!(run.actions.len(), 3);
+    assert!(run.actions.iter().all(|a| a.ok));
+    assert_eq!(get_task_by_id(&db, &bbc.id).unwrap().unwrap().status, "done");
+    assert!(list_tasks_active_on(&db, "2026-12-14").unwrap().iter().any(|t| t.title == "读 NeRF 论文" && t.status == "done"));
+    assert!(crate::domain::memory::list_memories(&db).unwrap().iter().any(|m| m.kind == "alias" && m.content.contains("小绿")));
+
+    assert_eq!(undo_run(&db, &run.id).unwrap().skipped_conflicts, 0);
+    assert_eq!(get_task_by_id(&db, &bbc.id).unwrap().unwrap().status, "pending");
+    assert!(!list_tasks_active_on(&db, "2026-12-14").unwrap().iter().any(|t| t.title == "读 NeRF 论文"));
+    assert!(!crate::domain::memory::list_memories(&db).unwrap().iter().any(|m| m.content.contains("小绿")));
 }
 
 #[tokio::test]
 async fn vague_study_report_requires_a_video_count() {
-    let (deps, _) = setup();
+    let (deps, script) = setup();
+    let n1 = find_task(&deps, "N1");
     let task = find_task(&deps, "新标日");
+    script.replies.lock().push_back(reply(
+        "",
+        None,
+        vec![(
+            "ask_checkin",
+            serde_json::json!({"title":"日语学习","task_ids":[short(&n1.id), short(&task.id)],"replace":false}).to_string(),
+        )],
+    ));
     let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None,
         message: "日语学了30分钟".into(), max_steps: None }, &|_| {}).await.unwrap();
     let db = deps.db.lock();
@@ -347,7 +394,16 @@ async fn vague_study_report_requires_a_video_count() {
 
 #[tokio::test]
 async fn stale_yesterday_card_cannot_start_a_new_routine() {
-    let (deps, _) = setup();
+    let (deps, script) = setup();
+    let bbc = find_task(&deps, "BBC");
+    script.replies.lock().push_back(reply(
+        "",
+        None,
+        vec![(
+            "ask_checkin",
+            serde_json::json!({"title":"B 播客","task_ids":[short(&bbc.id)],"replace":true}).to_string(),
+        )],
+    ));
     let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None,
         message: "今天听了B博客，25分钟".into(), max_steps: None }, &|_| {}).await.unwrap();
     let db = deps.db.lock();
@@ -368,13 +424,20 @@ async fn a_custom_podcast_title_is_an_explicit_choice_and_survives_undo() {
     let (deps, script) = setup();
     let task = find_task(&deps, "BBC");
     deps.db.lock().execute("UPDATE tasks SET title='A博客', user_touched=1 WHERE id=?1", [&task.id]).unwrap();
+    script.replies.lock().push_back(reply(
+        "",
+        None,
+        vec![(
+            "ask_checkin",
+            serde_json::json!({"title":"B 播客","task_ids":[short(&task.id)],"replace":true}).to_string(),
+        )],
+    ));
     let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None,
         message: "我听了B博客".into(), max_steps: None }, &|_| {}).await.unwrap();
     let db = deps.db.lock();
     let card = super::confirmation::list(&db).unwrap().remove(0);
     assert!(card.question.contains("A博客") && card.question.contains("B 播客"));
     assert_eq!(card.choices[0].label, "替换并完成");
-    assert!(script.seen.lock().is_empty());
     assert_eq!(get_task_by_id(&db, &task.id).unwrap().unwrap().title, "A博客");
     super::confirmation::decide(&db, &run.id, Some(0), Some(18)).unwrap();
     assert_eq!(get_task_by_id(&db, &task.id).unwrap().unwrap().title, "B 播客");
@@ -383,21 +446,36 @@ async fn a_custom_podcast_title_is_an_explicit_choice_and_survives_undo() {
 }
 
 #[tokio::test]
-async fn a_model_cannot_guess_or_drop_reported_minutes_on_a_direct_checkin() {
-    for actual in ["", r#","actual_minutes":"70""#] {
-        let (deps, script) = setup();
-        let bbc = find_task(&deps, "BBC");
-        script.replies.lock().extend([
-            reply("", None, vec![("complete_task", format!(r#"{{"task_id":"{}"{actual}}}"#, bbc.id))]),
-            reply("已完成", None, vec![]),
-        ]);
-        let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None,
-            message: "BBC 听完了，一小时15分钟".into(), max_steps: None }, &|_| {}).await.unwrap();
-        assert_eq!(run.status, "pending");
+async fn hybrid_turn_executes_clear_task_and_asks_for_ambiguous_task_preserving_undo() {
+    let (deps, script) = setup();
+    let bbc = find_task(&deps, "BBC");
+    let bsj = find_task(&deps, "byte size");
+    script.replies.lock().push_back(reply(
+        "",
+        None,
+        vec![
+            ("complete_task", format!(r#"{{"task_id":"{}","actual_minutes":40}}"#, short(&bbc.id))),
+            ("ask_checkin", serde_json::json!({"title":"The Daily","task_ids":[short(&bsj.id)],"replace":true}).to_string()),
+        ],
+    ));
+    let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None,
+        message: "BBC 听完了 40 分钟，还听了 The Daily 播客 20 分钟".into(), max_steps: None }, &|_| {}).await.unwrap();
+    assert_eq!(run.status, "pending");
+    {
         let db = deps.db.lock();
-        let card = super::confirmation::list(&db).unwrap().remove(0);
-        assert_eq!(card.minutes, Some(75));
+        assert_eq!(get_task_by_id(&db, &bbc.id).unwrap().unwrap().status, "done");
+        assert_eq!(get_task_by_id(&db, &bsj.id).unwrap().unwrap().status, "pending");
+        let decided = super::confirmation::decide(&db, &run.id, Some(0), Some(20)).unwrap();
+        assert_eq!(decided.status, "done");
+        assert_eq!(decided.actions.len(), 2);
+        assert!(decided.undoable);
+        assert_eq!(get_task_by_id(&db, &bsj.id).unwrap().unwrap().title, "The Daily");
+        // Single undo reverts BOTH the immediate completion AND the confirmed replacement
+        assert_eq!(undo_run(&db, &run.id).unwrap().skipped_conflicts, 0);
         assert_eq!(get_task_by_id(&db, &bbc.id).unwrap().unwrap().status, "pending");
+        let bsj_after = get_task_by_id(&db, &bsj.id).unwrap().unwrap();
+        assert_eq!(bsj_after.status, "pending");
+        assert_eq!(bsj_after.title, bsj.title);
     }
 }
 
@@ -427,7 +505,7 @@ async fn confirmed_checkin_preserves_the_note_and_explicit_review_choice() {
     for review in [true, false] {
         let (deps, script) = setup();
         let task = find_task(&deps, "BBC");
-        let message = "BBC 听完了，用了 45 分钟，学到 not bad，今天没听太懂";
+        let message = "BBC 没听完，用了 45 分钟，学到 not bad";
         let args = serde_json::json!({"task_id":task.id,"actual_minutes":45,"note":"not bad","make_review":review});
         script.replies.lock().push_back(reply("", None, vec![("complete_task", args.to_string())]));
         let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None,
@@ -456,13 +534,22 @@ async fn a_shortened_video_session_needs_no_count_prompt() {
     let id = find_task(&deps, "新标日").goal_id.unwrap();
     {
         let db = deps.db.lock();
-        let mut spec = crate::domain::planning::get_goal_by_id(&db, &id).unwrap().unwrap().spec;
+        let mut spec = get_goal_by_id(&db, &id).unwrap().unwrap().spec;
         spec.session_max_minutes = Some(30);
-        crate::domain::planning::save_goal_spec(&db, &id, &spec).unwrap();
+        save_goal_spec(&db, &id, &spec).unwrap();
         plan_day(&db, "2026-12-14", &PlanOptions::default()).unwrap();
     }
     let task = find_task(&deps, "新标日");
+    let n1 = find_task(&deps, "N1");
     assert_eq!(task.meta["partKeys"].as_array().unwrap().len(), 1);
+    script.replies.lock().push_back(reply(
+        "",
+        None,
+        vec![(
+            "ask_checkin",
+            serde_json::json!({"title":"日语学习","task_ids":[short(&n1.id), short(&task.id)],"replace":false}).to_string(),
+        )],
+    ));
     let run = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None,
         message: "日语学了30分钟".into(), max_steps: None }, &|_| {}).await.unwrap();
     {
@@ -601,4 +688,311 @@ async fn retries_once_without_history_on_a_400() {
     let first = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None, message: "a".into(), max_steps: None }, &|_| {}).await.unwrap();
     let second = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: first.thread_id.clone(), message: "b".into(), max_steps: None }, &|_| {}).await.unwrap();
     assert_eq!(second.final_message, "ok");
+}
+
+#[tokio::test]
+async fn parallel_subagents_researcher_and_writer_work_and_undo_atomically() {
+    struct RoleScripted {
+        parent: Mutex<VecDeque<ChatResponse>>,
+        researcher: Mutex<VecDeque<ChatResponse>>,
+        writer: Mutex<VecDeque<ChatResponse>>,
+        seen: Mutex<Vec<ChatRequest>>,
+    }
+    #[async_trait]
+    impl LlmProvider for RoleScripted {
+        fn describe(&self) -> String {
+            "role-scripted".into()
+        }
+        async fn chat(&self, req: ChatRequest) -> Result<ChatResponse, String> {
+            let sys = req.messages.first().map(|m| m.content.as_str()).unwrap_or("");
+            let is_researcher = sys.contains("子代理（researcher）");
+            let is_writer = sys.contains("子代理（writer）");
+            self.seen.lock().push(req);
+            if is_researcher {
+                self.researcher.lock().pop_front().ok_or_else(|| "researcher exhausted".into())
+            } else if is_writer {
+                self.writer.lock().pop_front().ok_or_else(|| "writer exhausted".into())
+            } else {
+                self.parent.lock().pop_front().ok_or_else(|| "parent exhausted".into())
+            }
+        }
+    }
+    struct RoleFactory(Arc<RoleScripted>);
+    impl ProviderFactory for RoleFactory {
+        fn make(&self, _rp: &ResolvedProfile) -> Result<Arc<dyn LlmProvider>, String> {
+            Ok(self.0.clone())
+        }
+    }
+
+    let (base_deps, _) = setup();
+    let shin_goal_id = find_task(&base_deps, "新标日").goal_id.unwrap();
+    let provider = Arc::new(RoleScripted {
+        parent: Mutex::new(VecDeque::from([
+            reply("", None, vec![
+                ("run_subagent", r#"{"role":"researcher","goal":"核查新标日中级当前课程进度"}"#.into()),
+                ("run_subagent", r#"{"role":"writer","goal":"把鱼猫简称写入记忆，并记一条速记"}"#.into()),
+            ]),
+            reply("查完也记好了。", None, vec![]),
+        ])),
+        researcher: Mutex::new(VecDeque::from([
+            reply("", None, vec![("get_routine_detail", format!(r#"{{"routine_id":"{}"}}"#, short(&shin_goal_id)))]),
+            reply("新标日中级目前在 counter 模式，下一课是第 1 课。", None, vec![]),
+        ])),
+        writer: Mutex::new(VecDeque::from([
+            reply("", None, vec![
+                ("remember", r#"{"kind":"alias","content":"鱼猫 = 偏头鱼猫 N1 单词课","importance":4}"#.into()),
+                ("create_quick_note", r#"{"content_md":"本周重点：稳住新标日和论文节奏","section":"日语"}"#.into()),
+            ]),
+            reply("已写入别名记忆和速记。", None, vec![]),
+        ])),
+        seen: Mutex::new(vec![]),
+    });
+    let deps = AgentDeps { db: base_deps.db.clone(), factory: Arc::new(RoleFactory(provider.clone())) };
+    let run = run_agent(
+        &deps,
+        RunRequest { purpose: Purpose::Chat, thread_id: None, message: "帮我查一下新标日进度，同时记下鱼猫是偏头鱼猫并存一条速记".into(), max_steps: None },
+        &|_| {},
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(run.status, "done");
+    assert!(run.undoable);
+    assert_eq!(run.final_message, "查完也记好了。");
+
+    // Verify tool isolation: neither researcher nor writer gets run_subagent, and researcher has no write tools
+    let seen = provider.seen.lock();
+    let res_req = seen.iter().find(|r| r.messages[0].content.contains("子代理（researcher）")).unwrap();
+    let res_names: Vec<&str> = res_req.tools.iter().map(|t| t.name.as_str()).collect();
+    assert!(res_names.contains(&"get_routine_detail"));
+    assert!(!res_names.contains(&"run_subagent"));
+    assert!(!res_names.contains(&"create_quick_note"));
+    assert!(!res_names.contains(&"complete_task"));
+
+    let wri_req = seen.iter().find(|r| r.messages[0].content.contains("子代理（writer）")).unwrap();
+    let wri_names: Vec<&str> = wri_req.tools.iter().map(|t| t.name.as_str()).collect();
+    assert!(wri_names.contains(&"create_quick_note"));
+    assert!(wri_names.contains(&"remember"));
+    assert!(!wri_names.contains(&"run_subagent"));
+    assert!(!wri_names.contains(&"delete_task"));
+    drop(seen);
+
+    // Writer's changes persisted and are reverted by parent's single undo
+    let db = deps.db.lock();
+    assert!(crate::domain::memory::list_memories(&db).unwrap().iter().any(|m| m.kind == "alias" && m.content.contains("鱼猫")));
+    assert!(crate::domain::notes::list_quick_notes(&db, None, None, 20).unwrap().iter().any(|n| n.content_md.contains("稳住新标日")));
+
+    assert_eq!(undo_run(&db, &run.id).unwrap().skipped_conflicts, 0);
+    assert!(!crate::domain::memory::list_memories(&db).unwrap().iter().any(|m| m.content.contains("鱼猫")));
+    assert!(crate::domain::notes::list_quick_notes(&db, None, None, 20).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn agent_state_persona_and_working_notes_injected_updated_and_undone() {
+    let (deps, script) = setup();
+    script.replies.lock().extend([
+        reply("", None, vec![("update_agent_state", r#"{"working_notes":"周三晚上聚餐，周三排轻一点"}"#.into())]),
+        reply("记在近期备忘里了。", None, vec![]),
+        reply("好的，我记得周三有聚餐。", None, vec![]),
+    ]);
+    let r1 = run_agent(
+        &deps,
+        RunRequest { purpose: Purpose::Chat, thread_id: None, message: "周三晚上我要聚餐".into(), max_steps: None },
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(r1.status, "done");
+    assert!(r1.undoable);
+    {
+        let db = deps.db.lock();
+        let st = get_agent_state(&db).unwrap();
+        assert_eq!(st.working_notes, "周三晚上聚餐，周三排轻一点");
+        assert!(!st.persona.is_empty());
+    }
+    let _r2 = run_agent(
+        &deps,
+        RunRequest { purpose: Purpose::Chat, thread_id: None, message: "这周有什么要注意的？".into(), max_steps: None },
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    let seen = script.seen.lock();
+    assert!(seen[0].messages[0].content.contains("性格与风格："));
+    assert!(seen.last().unwrap().messages[0].content.contains("周三晚上聚餐，周三排轻一点"));
+    drop(seen);
+
+    let db = deps.db.lock();
+    assert_eq!(undo_run(&db, &r1.id).unwrap().skipped_conflicts, 0);
+    assert!(get_agent_state(&db).unwrap().working_notes.is_empty());
+}
+
+#[tokio::test]
+async fn autonomous_memory_evolution_and_chinese_bigram_retrieval() {
+    let (deps, script) = setup();
+    script.replies.lock().extend([
+        reply("", None, vec![
+            ("remember", r#"{"kind":"skill","content":"处理新标日进度错乱时先看详情再重置","importance":4}"#.into()),
+            ("remember", r#"{"kind":"protocol","content":"晚间优先做复习卡再开新内容","importance":3}"#.into()),
+        ]),
+        reply("已记录。", None, vec![]),
+    ]);
+    let _ = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None, message: "记住这个经验".into(), max_steps: None }, &|_| {})
+        .await
+        .unwrap();
+    let skill_id = {
+        let db = deps.db.lock();
+        let all = crate::domain::memory::list_memories(&db).unwrap();
+        assert!(all.iter().any(|m| m.kind == "protocol" && m.content.contains("晚间优先")));
+        all.into_iter().find(|m| m.kind == "skill").unwrap().id
+    };
+
+    // Evolve existing memory in-place by memory_id
+    script.replies.lock().extend([
+        reply("", None, vec![(
+            "remember",
+            format!(r#"{{"memory_id":"{}","kind":"skill","content":"新标日进度错乱时，先查 get_routine_detail 再用 set_curriculum_position(reset_done_keys=true)","importance":5}}"#, short(&skill_id)),
+        )]),
+        reply("已更新原条目。", None, vec![]),
+    ]);
+    let _ = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None, message: "补充一下刚才那条方法".into(), max_steps: None }, &|_| {})
+        .await
+        .unwrap();
+
+    let db = deps.db.lock();
+    let skills: Vec<_> = crate::domain::memory::list_memories(&db).unwrap().into_iter().filter(|m| m.kind == "skill").collect();
+    assert_eq!(skills.len(), 1);
+    assert!(skills[0].content.contains("reset_done_keys"));
+
+    // Chinese bigram overlap retrieves the skill even with different phrasing
+    let picked = crate::domain::memory::context_memories(&db, "新标日进度坏了怎么修", 1000).unwrap();
+    assert!(picked.iter().any(|m| m.id == skill_id));
+}
+
+#[tokio::test]
+async fn self_correction_tools_inspect_and_clean_dirty_data() {
+    let (deps, script) = setup();
+    let shin_task = find_task(&deps, "新标日");
+    let shin_goal_id = shin_task.goal_id.clone().unwrap();
+    let stray_log_id: String;
+    let stray_task_id: String;
+    {
+        let db = deps.db.lock();
+        // Inject dirty doneKeys on counter curriculum
+        let mut spec = get_goal_by_id(&db, &shin_goal_id).unwrap().unwrap().spec;
+        if let Some(c) = spec.curriculum.as_mut() {
+            c.done_keys = vec!["n1p1".into(), "n1p2".into()];
+            c.counter_next = 1;
+            c.counter_part_next = 3;
+        }
+        save_goal_spec(&db, &shin_goal_id, &spec).unwrap();
+        let log = crate::domain::timelog::insert_log(&db, "2026-12-14", Some(&shin_goal_id), Some(&shin_task.section_id), None, 60, Some("重复误记"), "manual").unwrap();
+        stray_log_id = log.id;
+        let stray = crate::domain::planning::upsert_task(&db, crate::models::TaskInput {
+            id: None,
+            plan_date: "2026-12-14".into(),
+            goal_id: None,
+            section_id: shin_task.section_id.clone(),
+            tier: "bonus".into(),
+            title: "误建测试任务".into(),
+            est_minutes: 15,
+            points: 5.0,
+            steps: vec![],
+            note: None,
+            sort_order: None,
+            due_date: None,
+            slot: None,
+            source: Some("manual".into()),
+            meta: None,
+        }).unwrap();
+        stray_task_id = stray.id;
+        crate::domain::notes::create_quick_note(&db, "测试速记内容", vec![], None).unwrap();
+        crate::domain::notes::save_daily_journal(&db, "2026-12-14", "今天状态不错", false).unwrap();
+    }
+
+    script.replies.lock().extend([
+        reply("", None, vec![
+            ("get_routine_detail", format!(r#"{{"routine_id":"{}"}}"#, short(&shin_goal_id))),
+            ("list_time_logs", r#"{"start":"2026-12-14","end":"2026-12-14"}"#.into()),
+            ("get_recent_notes_and_journals", r#"{"days":3}"#.into()),
+            ("list_habits", "{}".into()),
+            ("get_history", r#"{"days":3}"#.into()),
+        ]),
+        reply("", None, vec![
+            ("set_curriculum_position", format!(r#"{{"routine_id":"{}","counter_next":1,"part_next":1,"reset_done_keys":true}}"#, short(&shin_goal_id))),
+            ("delete_time_log", format!(r#"{{"log_id":"{}"}}"#, short(&stray_log_id))),
+            ("delete_task", format!(r#"{{"task_id":"{}"}}"#, short(&stray_task_id))),
+        ]),
+        reply("已清理完脏数据和重复记录。", None, vec![]),
+    ]);
+    let run = run_agent(
+        &deps,
+        RunRequest { purpose: Purpose::Chat, thread_id: None, message: "帮我检查并清理新标日的脏数据、重复时间记录和误建任务".into(), max_steps: None },
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(run.status, "done");
+    assert!(run.undoable);
+    assert!(run.actions.iter().all(|a| a.ok), "{:?}", run.actions);
+
+    // Verify tool outputs fed back to model included doneKeys, logs, notes/journals, and today in history
+    let seen = script.seen.lock();
+    let tool_texts: String = seen[1].messages.iter().filter(|m| m.role == Role::Tool).map(|m| m.content.as_str()).collect::<Vec<_>>().join("\n");
+    assert!(tool_texts.contains("n1p1"));
+    assert!(tool_texts.contains("重复误记"));
+    assert!(tool_texts.contains("测试速记内容"));
+    assert!(tool_texts.contains("今天状态不错"));
+    assert!(tool_texts.contains("2026-12-14"));
+    drop(seen);
+
+    let db = deps.db.lock();
+    let spec_after = get_goal_by_id(&db, &shin_goal_id).unwrap().unwrap().spec;
+    let cur = spec_after.curriculum.unwrap();
+    assert!(cur.done_keys.is_empty());
+    assert_eq!((cur.counter_next, cur.counter_part_next), (1, 1));
+    assert!(crate::domain::timelog::list_logs(&db, "2026-12-14", "2026-12-14", None).unwrap().is_empty());
+    assert!(get_task_by_id(&db, &stray_task_id).unwrap().is_none());
+
+    // Undo restores dirty state cleanly
+    assert_eq!(undo_run(&db, &run.id).unwrap().skipped_conflicts, 0);
+    let restored_cur = get_goal_by_id(&db, &shin_goal_id).unwrap().unwrap().spec.curriculum.unwrap();
+    assert_eq!(restored_cur.done_keys, vec!["n1p1", "n1p2"]);
+    assert_eq!(crate::domain::timelog::list_logs(&db, "2026-12-14", "2026-12-14", None).unwrap().len(), 1);
+    assert!(get_task_by_id(&db, &stray_task_id).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn reflect_day_receives_today_chats_journal_and_updates_state() {
+    let (deps, script) = setup();
+    {
+        let db = deps.db.lock();
+        let t = store::create_thread(&db, "今天对话").unwrap();
+        // Post-midnight Shanghai time (2026-12-14 01:30 CST = 2026-12-13 17:30 UTC) + afternoon CST
+        let m1 = store::append_message(&db, &t.id, None, &ChatMessage::user("凌晨一点半睡前聊一句"), None).unwrap();
+        db.execute("UPDATE agent_messages SET created_at='2026-12-13T17:30:00Z' WHERE id=?1", [&m1.id]).unwrap();
+        let m2 = store::append_message(&db, &t.id, None, &ChatMessage::user("今天下午四点才把计划做好，不是因为累"), None).unwrap();
+        db.execute("UPDATE agent_messages SET created_at='2026-12-14T08:00:00Z' WHERE id=?1", [&m2.id]).unwrap();
+        crate::domain::notes::save_daily_journal(&db, "2026-12-14", "整体效率不错，只是下午才开工。", false).unwrap();
+    }
+    script.replies.lock().extend([
+        reply("", None, vec![
+            ("update_agent_state", r#"{"working_notes":"昨天下午才起步，今天上午优先核心任务"}"#.into()),
+            ("remember", r#"{"kind":"pattern","content":"下午才开始时不必强行补满全天预算","importance":3}"#.into()),
+        ]),
+        reply("已沉淀今天的观察。", None, vec![]),
+    ]);
+    let run = reflect_day(&deps, &|_| {}).await.unwrap();
+    assert_eq!(run.status, "done");
+
+    let seen = script.seen.lock();
+    let user_prompt = &seen[0].messages[1].content;
+    assert!(user_prompt.contains("凌晨一点半睡前聊一句"), "local post-midnight chat must be included");
+    assert!(user_prompt.contains("下午四点才把计划做好"));
+    assert!(user_prompt.contains("整体效率不错，只是下午才开工"));
+    drop(seen);
+
+    let db = deps.db.lock();
+    assert!(get_agent_state(&db).unwrap().working_notes.contains("昨天下午才起步"));
+    assert!(crate::domain::memory::list_memories(&db).unwrap().iter().any(|m| m.content.contains("下午才开始")));
 }

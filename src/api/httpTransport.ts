@@ -544,6 +544,8 @@ export const httpClient: DataClient = {
   upsertMemory: (input) => rpcCall("upsert_memory_cmd", { input }),
   deleteMemory: (id) => rpcCall("delete_memory_cmd", { id }),
   listStickers: () => rpcCall("list_stickers_cmd"),
+  getAgentState: () => rpcCall("get_agent_state_cmd"),
+  saveAgentState: (input) => rpcCall("save_agent_state_cmd", { input }),
 
   agentSend: (threadId, message, purpose) => rpcCall("agent_send_cmd", { threadId, message, purpose }),
   agentConfirmations: () => rpcCall("agent_confirmations_cmd"),

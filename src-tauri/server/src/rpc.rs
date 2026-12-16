@@ -14,9 +14,10 @@ use dailytodo_core::agent::router::{normalize_config, DefaultProviderFactory, Pu
 use dailytodo_core::agent::store as agent_store;
 use dailytodo_core::ai::{self, PlanPromptContext};
 use dailytodo_core::db::{
-    default_shortcuts, get_ai_config, get_app_settings, get_kv, get_user_context_profile,
-    parse_date, set_kv, today_date_by_settings, week_start_of, ymd, KV_ACTIVE_TIMER, KV_AI_CONFIG,
-    KV_APP_SETTINGS, KV_SHORTCUTS, KV_USER_CONTEXT_PROFILE,
+    default_shortcuts, get_agent_state, get_ai_config, get_app_settings, get_kv,
+    get_user_context_profile, parse_date, save_agent_state, set_kv, today_date_by_settings,
+    week_start_of, ymd, KV_ACTIVE_TIMER, KV_AI_CONFIG, KV_APP_SETTINGS, KV_SHORTCUTS,
+    KV_USER_CONTEXT_PROFILE,
 };
 use dailytodo_core::domain::scheduler::{self, PlanOptions};
 use dailytodo_core::domain::{
@@ -24,9 +25,9 @@ use dailytodo_core::domain::{
     reviews, surprise, timelog,
 };
 use dailytodo_core::models::{
-    ActiveFocusTimer, AgentEvent, AiConfig, AppSettings, CmdResult, GoalInput, HabitBundleItem,
-    HabitGroupInput, MemoryInput, OverlayState, RewardInput, SectionInput, ShortcutBinding,
-    TaskInput,
+    ActiveFocusTimer, AgentEvent, AgentState, AiConfig, AppSettings, CmdResult, GoalInput,
+    HabitBundleItem, HabitGroupInput, MemoryInput, OverlayState, RewardInput, SectionInput,
+    ShortcutBinding, TaskInput,
 };
 
 pub const MASKED_KEY: &str = "__STORED_ON_SERVER__";
@@ -117,6 +118,7 @@ pub fn is_mutating_method(method: &str) -> bool {
             | "list_review_items_cmd"
             | "list_memories_cmd"
             | "list_stickers_cmd"
+            | "get_agent_state_cmd"
             | "agent_confirmations_cmd"
             | "agent_list_threads_cmd"
             | "agent_messages_cmd"
@@ -1341,6 +1343,15 @@ pub async fn dispatch(ctx: &RpcContext, method: &str, params: Value) -> CmdResul
             })
         }
         "list_stickers_cmd" => ctx.with_conn(|c| to_val(surprise::list(c)?)),
+        "get_agent_state_cmd" => ctx.with_conn(|c| to_val(get_agent_state(c)?)),
+        "save_agent_state_cmd" => {
+            #[derive(Deserialize)]
+            struct P {
+                input: AgentState,
+            }
+            let p: P = de(params)?;
+            ctx.with_conn(|c| to_val(save_agent_state(c, p.input)?))
+        }
 
         // ── Agent ──
         "agent_send_cmd" => {

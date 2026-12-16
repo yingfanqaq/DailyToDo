@@ -782,4 +782,62 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    #[tokio::test]
+    async fn agent_state_rpc_reads_updates_and_resets_default_persona() {
+        let (app, dir) = test_app(Some("tok"));
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::post("/api/rpc/get_agent_state_cmd")
+                    .header(AUTHORIZATION, "Bearer tok")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let init = json_body(res).await;
+        let default_persona = init["data"]["persona"].as_str().unwrap().to_string();
+        assert!(!default_persona.is_empty());
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::post("/api/rpc/save_agent_state_cmd")
+                    .header(AUTHORIZATION, "Bearer tok")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({"input":{"persona":"简洁冷静","workingNotes":"周三晚聚餐","updatedAt":""}}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let saved = json_body(res).await;
+        assert_eq!(saved["data"]["persona"], "简洁冷静");
+        assert_eq!(saved["data"]["workingNotes"], "周三晚聚餐");
+
+        // Saving empty persona restores default while keeping workingNotes
+        let res = app
+            .oneshot(
+                Request::post("/api/rpc/save_agent_state_cmd")
+                    .header(AUTHORIZATION, "Bearer tok")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({"input":{"persona":"","workingNotes":"周三晚聚餐","updatedAt":""}}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let reset = json_body(res).await;
+        assert_eq!(reset["data"]["persona"], default_persona);
+        assert_eq!(reset["data"]["workingNotes"], "周三晚聚餐");
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

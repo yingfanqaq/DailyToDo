@@ -269,7 +269,7 @@ export function HabitsMallView() {
         <div className="flex items-center gap-2">
           <StampBadge tone="amber" className="px-3 py-1 text-sm">
             <Coins className="h-4 w-4" />
-            可用金币 <strong className="tabular-nums">{formatCoins(coinBalance)}</strong>（永不破零）
+            可用金币 <strong className="tabular-nums">{formatCoins(coinBalance)}</strong>
           </StampBadge>
         </div>
       </div>
@@ -278,7 +278,7 @@ export function HabitsMallView() {
       <PaperCard className="space-y-2.5 border-sage/30">
         <div className="flex items-center gap-2 text-xs font-medium text-ink">
           <Sparkles className="h-4 w-4 text-sage" />
-          <span>一句话批量补录习惯（连做完好几项不用狂点！）</span>
+          <span>一句话补录习惯</span>
         </div>
         <div className="flex flex-wrap gap-2">
           <input
@@ -416,7 +416,7 @@ export function HabitsMallView() {
           {habitGroups.length === 0 ? (
             <EmptyPaper
               title="还没有习惯贴纸"
-              subtitle="把随手发生的微行为（喝水、锻炼、看生肉、睡眠档位、刷手机提醒）放这里，单点 +1 无弹窗！"
+              subtitle="记录喝水、锻炼、作息等日常习惯。"
               action={
                 <button
                   type="button"
@@ -435,7 +435,7 @@ export function HabitsMallView() {
                     <div className="min-w-0">
                       <h4 className="font-medium text-sm text-ink leading-snug">{g.name}</h4>
                       {g.mode === "tiered" && (
-                        <span className="text-[11px] text-ink-muted">互斥多档（今日单选，点错可切）</span>
+                        <span className="text-[11px] text-ink-muted">单选档位</span>
                       )}
                     </div>
                     <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
@@ -556,7 +556,7 @@ export function HabitsMallView() {
 
             {rewards.length === 0 ? (
               <div className="rounded-xl border border-dashed border-hairline px-4 py-6 text-center text-xs text-ink-muted">
-                上架你喜欢的放松奖励（一集动画、五话漫画、一把游戏），赚够金币堂堂正正兑换。
+                添加一些放松奖励，用积累的金币兑换。
               </div>
             ) : (
               <div className="space-y-2">
@@ -683,8 +683,8 @@ export function HabitsMallView() {
                   }}
                   className="w-full rounded-lg border border-hairline bg-canvas/70 px-2.5 py-2 text-xs text-ink"
                 >
-                  <option value="counter">普通计数（+/- 步进）</option>
-                  <option value="tiered">互斥多档（如睡眠档位）</option>
+                  <option value="counter">计数</option>
+                  <option value="tiered">多档单选</option>
                 </select>
               </label>
               <label className="space-y-1 text-xs text-ink-muted">
@@ -706,7 +706,7 @@ export function HabitsMallView() {
 
             <div className="space-y-2 rounded-xl border border-hairline bg-subtle/40 p-3">
               <div className="text-xs font-medium text-ink">
-                {hMode === "tiered" ? "档位列表（可填负数作轻扣提醒）" : "分值与每日上限"}
+                {hMode === "tiered" ? "档位列表（支持负数）" : "分值与每日上限"}
               </div>
               {hOptions.map((opt, idx) => (
                 <div key={idx} className="flex items-center gap-1.5 text-xs">
