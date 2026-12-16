@@ -1309,3 +1309,18 @@ pub struct PresetImportResult {
     pub created_sections: i64,
     pub memories_added: i64,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveFocusTimer {
+    pub task_id: String,
+    pub title: String,
+    pub started_at: i64,
+    pub accumulated_ms: i64,
+    #[serde(default)]
+    pub elapsed_by_day: std::collections::BTreeMap<String, i64>,
+    #[serde(default)]
+    pub review_item_id: Option<String>,
+    #[serde(default)]
+    pub part_count: Option<i64>,
+}

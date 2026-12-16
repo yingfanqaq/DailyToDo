@@ -113,6 +113,8 @@ export const tauriClient: DataClient = {
   completeTaskGroup: (taskIds, done) => invoke("complete_task_group_cmd", { taskIds, done }),
   startFocus: (taskId) => invoke("start_focus_cmd", { taskId }),
   saveFocus: (taskId, minutesByDay) => invoke("save_focus_cmd", { taskId, minutesByDay }),
+  getActiveTimer: () => invoke("get_active_timer_cmd"),
+  setActiveTimer: (timer) => invoke("set_active_timer_cmd", { timer }),
   logTime: (input) => invoke("log_time_cmd", { input }),
   listTimeLogs: (start, end, goalId) => invoke("list_time_logs_cmd", { start, end, goalId }),
   deleteTimeLog: (id) => invoke("delete_time_log_cmd", { id }),
@@ -155,8 +157,42 @@ export const tauriClient: DataClient = {
   }
 };
 
+import {
+  httpClient,
+  isRemoteHttpMode,
+  isTauriRuntime,
+  isWebServerMode
+} from "./httpTransport";
 import { mockClient } from "./mockTransport";
 
-/** Inside Tauri → real backend. In a plain browser (vite dev / previews) → in-memory demo data. */
-const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-export const dataClient: DataClient = isTauri ? tauriClient : mockClient;
+const DESKTOP_ONLY_METHODS = new Set<keyof DataClient>([
+  "listShortcuts",
+  "saveShortcuts",
+  "getOverlayState",
+  "toggleOverlay",
+  "updateOverlay",
+  "saveWindowMetrics",
+  "getLaunchOnLogin",
+  "setLaunchOnLogin"
+]);
+
+/**
+ * Dynamic transport proxy:
+ * - Tauri desktop + remote sync enabled: desktop-only window/shortcut/autostart calls stay local,
+ *   while all data, agent, timer, and attachment calls talk to the VPS `dailytodo-server`.
+ * - Tauri desktop + local mode: all calls go to local Tauri IPC + local SQLite.
+ * - Browser served from `dailytodo-server` (iPhone PWA / web): all calls go to same-origin HTTP/SSE.
+ * - Plain `vite dev` / Vitest: in-memory demo `mockClient`.
+ */
+export const dataClient: DataClient = new Proxy({} as DataClient, {
+  get(_target, prop: string) {
+    const key = prop as keyof DataClient;
+    if (isTauriRuntime()) {
+      if (isRemoteHttpMode() && !DESKTOP_ONLY_METHODS.has(key)) {
+        return httpClient[key];
+      }
+      return tauriClient[key];
+    }
+    return isWebServerMode() ? httpClient[key] : mockClient[key];
+  }
+});

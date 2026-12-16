@@ -5,17 +5,30 @@ import {
   Download,
   KeyRound,
   Keyboard,
+  LogOut,
   Moon,
   Save,
+  Server,
   Sun,
   Trash2,
   Upload,
   UserRound
 } from "lucide-react";
+import {
+  checkServerAuth,
+  cleanBaseUrl,
+  getRemoteServerConfig,
+  isRemoteHttpMode,
+  isTauriRuntime,
+  isWebServerMode,
+  logoutFromServer,
+  MASKED_API_KEY,
+  setRemoteServerConfig
+} from "../../api/httpTransport";
 import { dataClient } from "../../api/tauriTransport";
-import { PaperCard, SectionDot, StampBadge } from "../../components/PaperUI";
+import { PaperCard, SectionDot } from "../../components/PaperUI";
 import { useAppStore } from "../../stores/useAppStore";
-import type { AiConfig, AppSettings, ShortcutBinding } from "../../types";
+import type { AiConfig, AppSettings, RemoteServerConfig, ShortcutBinding } from "../../types";
 import { SHORTCUT_LABELS } from "../../utils/shortcuts";
 import { todayYmd } from "../../utils/format";
 
@@ -51,6 +64,14 @@ export function SettingsView() {
   };
   const [shortcutDrafts, setShortcutDrafts] = useState<ShortcutBinding[]>(shortcuts);
   const [launchOnLogin, setLaunchOnLogin] = useState(false);
+  const isTauri = isTauriRuntime();
+  const isWebServer = isWebServerMode();
+  const isRemote = isRemoteHttpMode();
+  const [remoteDraft, setRemoteDraft] = useState<RemoteServerConfig>(() => getRemoteServerConfig());
+  const [testingRemote, setTestingRemote] = useState(false);
+  const [savingRemote, setSavingRemote] = useState(false);
+  const [remoteStatus, setRemoteStatus] = useState<string | null>(null);
+  const apiKeyStoredOnServer = aiDraft.apiKey === MASKED_API_KEY;
 
   useEffect(() => {
     setAiDraft(aiConfig);
@@ -65,16 +86,82 @@ export function SettingsView() {
   }, [shortcuts]);
 
   useEffect(() => {
+    if (!isTauri) return;
     void dataClient
       .getLaunchOnLogin()
       .then(setLaunchOnLogin)
       .catch(() => setLaunchOnLogin(false));
-  }, []);
+  }, [isTauri]);
+
+  const handleTestRemote = async () => {
+    const base = cleanBaseUrl(remoteDraft.baseUrl);
+    if (!base) {
+      setRemoteStatus("请先填写远端服务地址（例如 https://vps.xxx.ts.net）");
+      return;
+    }
+    setTestingRemote(true);
+    setRemoteStatus(null);
+    try {
+      const res = await checkServerAuth(base, remoteDraft.token);
+      if (!res.reachable) {
+        setRemoteStatus(`连接失败：${res.error || "请检查 Tailscale 是否已开启及地址是否正确"}`);
+      } else if (!res.authenticated) {
+        setRemoteStatus("服务器已连通，但访问口令不正确，请核对口令。");
+      } else {
+        setRemoteStatus(`连接成功 · dailytodo-server v${res.version ?? ""}（鉴权已通过）`);
+      }
+    } finally {
+      setTestingRemote(false);
+    }
+  };
+
+  const handleSaveRemote = async () => {
+    const cleaned: RemoteServerConfig = {
+      enabled: remoteDraft.enabled,
+      baseUrl: cleanBaseUrl(remoteDraft.baseUrl),
+      token: remoteDraft.token.trim()
+    };
+    setSavingRemote(true);
+    setRemoteStatus(null);
+    try {
+      if (cleaned.enabled) {
+        if (!cleaned.baseUrl) {
+          pushToast({ tone: "error", message: "请填写远端服务地址" });
+          return;
+        }
+        const res = await checkServerAuth(cleaned.baseUrl, cleaned.token);
+        if (!res.reachable) {
+          setRemoteStatus(`无法切换：${res.error || "服务器不可达"}`);
+          pushToast({ tone: "error", message: "远端服务器不可达，未切换模式" });
+          return;
+        }
+        if (!res.authenticated) {
+          setRemoteStatus("无法切换：访问口令不正确");
+          pushToast({ tone: "error", message: "访问口令不正确，未切换模式" });
+          return;
+        }
+      }
+      setRemoteServerConfig(cleaned);
+      setRemoteDraft(cleaned);
+      await bootstrap();
+      pushToast({
+        tone: "success",
+        message: cleaned.enabled ? "已切换到 VPS 远端同步模式（与 iPhone 实时共用数据）" : "已切回本机 SQLite 数据库"
+      });
+    } finally {
+      setSavingRemote(false);
+    }
+  };
+
+  const handleWebLogout = async () => {
+    await logoutFromServer();
+    useAppStore.getState().setAuthLocked(true);
+  };
 
   const handleSaveAi = async () => {
     try {
       setAiConfig(await dataClient.saveAiConfig(aiDraft));
-      pushToast({ tone: "success", message: "AI 配置已保存到本机" });
+      pushToast({ tone: "success", message: isRemote ? "AI 配置已保存到同步服务器" : "AI 配置已保存到本机" });
     } catch (err) {
       pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
     }
@@ -176,6 +263,106 @@ export function SettingsView() {
         <h1 className="font-serif text-2xl font-bold text-ink">设置</h1>
       </div>
 
+      {/* Remote Sync Server (VPS / Tailscale) */}
+      {(isTauri || isWebServer) && (
+        <PaperCard className="space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Server className="h-4 w-4 text-sage" />
+              <h3 className="font-serif text-base font-semibold text-ink">跨端同步（VPS）</h3>
+            </div>
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                isRemote ? "bg-sage-soft text-sage" : "bg-subtle text-ink-muted"
+              }`}
+            >
+              {isWebServer ? "已连接远端服务" : isRemote ? "远端同步已开启" : "本机单机模式"}
+            </span>
+          </div>
+
+          {isWebServer ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-row border border-hairline bg-canvas/60 px-3.5 py-2.5 text-xs">
+              <div className="space-y-0.5">
+                <p className="font-medium text-ink">当前服务：{window.location.origin}</p>
+                <p className="text-ink-muted">所有改动实时写入 VPS 数据库，并与 Mac 桌面端同步。</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleWebLogout()}
+                className="inline-flex items-center gap-1 rounded-full border border-hairline bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-dangerink-soft hover:text-dangerink"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                退出登录
+              </button>
+            </div>
+          ) : (
+            <>
+              <label className="flex items-center justify-between gap-3 rounded-row border border-hairline bg-canvas/60 px-3 py-2 text-xs text-ink">
+                <div>
+                  <p className="font-medium">启用远端 VPS 同步</p>
+                  <p className="text-[11px] text-ink-muted">
+                    开启后 Mac 与 iPhone 共用同一份 VPS 数据库，本机快捷键与桌角悬浮窗继续保留。
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={remoteDraft.enabled}
+                  onChange={(e) => setRemoteDraft((p) => ({ ...p, enabled: e.target.checked }))}
+                  className="h-4 w-4 shrink-0 accent-sage"
+                />
+              </label>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="space-y-1 text-xs text-ink-muted">
+                  服务地址（Tailscale HTTPS）
+                  <input
+                    value={remoteDraft.baseUrl}
+                    onChange={(e) => setRemoteDraft((p) => ({ ...p, baseUrl: e.target.value }))}
+                    placeholder="https://your-vps.tailxxxx.ts.net"
+                    className="w-full rounded-row border border-hairline bg-canvas px-3 py-2 font-mono text-xs text-ink"
+                  />
+                </label>
+                <label className="space-y-1 text-xs text-ink-muted">
+                  访问口令
+                  <input
+                    type="password"
+                    value={remoteDraft.token}
+                    onChange={(e) => setRemoteDraft((p) => ({ ...p, token: e.target.value }))}
+                    placeholder="DAILYTODO_AUTH_TOKEN"
+                    className="w-full rounded-row border border-hairline bg-canvas px-3 py-2 font-mono text-xs text-ink"
+                  />
+                </label>
+              </div>
+
+              {remoteStatus && (
+                <p className="rounded-row bg-subtle/70 px-3 py-1.5 text-xs text-ink">{remoteStatus}</p>
+              )}
+
+              <div className="flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={testingRemote || savingRemote}
+                  onClick={() => void handleTestRemote()}
+                  className="inline-flex items-center gap-1 rounded-full border border-hairline bg-surface px-3.5 py-1.5 text-xs font-medium text-ink hover:bg-subtle disabled:opacity-50"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5 text-sage" />
+                  {testingRemote ? "检测中…" : "测试连接"}
+                </button>
+                <button
+                  type="button"
+                  disabled={testingRemote || savingRemote}
+                  onClick={() => void handleSaveRemote()}
+                  className="inline-flex items-center gap-1 rounded-full bg-sage px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {savingRemote ? "切换中…" : "保存并生效"}
+                </button>
+              </div>
+            </>
+          )}
+        </PaperCard>
+      )}
+
       {/* AI models */}
       <PaperCard className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -183,7 +370,9 @@ export function SettingsView() {
             <KeyRound className="h-4 w-4 text-sage" />
             <h3 className="font-serif text-base font-semibold text-ink">AI 模型</h3>
           </div>
-          <span className="text-xs text-ink-muted">Key 只存在本机，导出备份时会自动去掉</span>
+          <span className="text-xs text-ink-muted">
+            {isRemote ? "Key 只存在服务器数据库，不会传到浏览器，导出备份时自动去掉" : "Key 只存在本机，导出备份时会自动去掉"}
+          </span>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="space-y-1 text-xs text-ink-muted">
@@ -195,16 +384,35 @@ export function SettingsView() {
               className="w-full rounded-row border border-hairline bg-canvas px-3 py-2 font-mono text-xs text-ink"
             />
           </label>
-          <label className="space-y-1 text-xs text-ink-muted">
-            API Key
+          <div className="space-y-1 text-xs text-ink-muted">
+            <div className="flex items-center justify-between">
+              <span>API Key</span>
+              {apiKeyStoredOnServer && (
+                <span className="inline-flex items-center gap-1.5 text-[11px] text-sage">
+                  已保存在服务器
+                  <button
+                    type="button"
+                    onClick={() => setAiDraft((p) => ({ ...p, apiKey: "" }))}
+                    className="underline hover:text-dangerink"
+                  >
+                    清除
+                  </button>
+                </span>
+              )}
+            </div>
             <input
               type="password"
-              value={aiDraft.apiKey}
-              onChange={(e) => setAiDraft((p) => ({ ...p, apiKey: e.target.value }))}
-              placeholder="sk-..."
+              value={apiKeyStoredOnServer ? "" : aiDraft.apiKey}
+              onChange={(e) =>
+                setAiDraft((p) => ({
+                  ...p,
+                  apiKey: e.target.value === "" && aiConfig.apiKey === MASKED_API_KEY ? MASKED_API_KEY : e.target.value
+                }))
+              }
+              placeholder={apiKeyStoredOnServer ? "已安全保存在服务器（输入新 Key 可覆盖）" : "sk-..."}
               className="w-full rounded-row border border-hairline bg-canvas px-3 py-2 font-mono text-xs text-ink"
             />
-          </label>
+          </div>
         </div>
         <div className="space-y-2">
           <p className="text-xs text-ink-muted">
@@ -370,32 +578,36 @@ export function SettingsView() {
             />
           </label>
 
-          <label className="flex items-center justify-between text-xs text-ink-muted">
-            <span>悬浮窗透明度 ({Math.round(overlay.opacity * 100)}%)</span>
-            <input
-              type="range"
-              min={0.6}
-              max={1}
-              step={0.02}
-              value={overlay.opacity}
-              onChange={(e) => {
-                const next = { ...overlay, opacity: Number(e.target.value) };
-                setOverlay(next);
-                void dataClient.updateOverlay(next);
-              }}
-              className="w-32 accent-terracotta"
-            />
-          </label>
+          {isTauri && (
+            <>
+              <label className="flex items-center justify-between text-xs text-ink-muted">
+                <span>悬浮窗透明度 ({Math.round(overlay.opacity * 100)}%)</span>
+                <input
+                  type="range"
+                  min={0.6}
+                  max={1}
+                  step={0.02}
+                  value={overlay.opacity}
+                  onChange={(e) => {
+                    const next = { ...overlay, opacity: Number(e.target.value) };
+                    setOverlay(next);
+                    void dataClient.updateOverlay(next);
+                  }}
+                  className="w-32 accent-terracotta"
+                />
+              </label>
 
-          <label className="flex items-center justify-between text-xs text-ink-muted">
-            <span>开机自动启动</span>
-            <input
-              type="checkbox"
-              checked={launchOnLogin}
-              onChange={(e) => void handleToggleLaunch(e.target.checked)}
-              className="h-4 w-4 accent-sage"
-            />
-          </label>
+              <label className="flex items-center justify-between text-xs text-ink-muted">
+                <span>开机自动启动</span>
+                <input
+                  type="checkbox"
+                  checked={launchOnLogin}
+                  onChange={(e) => void handleToggleLaunch(e.target.checked)}
+                  className="h-4 w-4 accent-sage"
+                />
+              </label>
+            </>
+          )}
 
           <div className="flex justify-end pt-1">
             <button
@@ -465,67 +677,71 @@ export function SettingsView() {
             <div className="flex items-center gap-2 rounded-lg bg-subtle/60 px-3 py-2 text-[11px] text-ink-muted">
               <Cloud className="h-3.5 w-3.5 shrink-0 text-sage" />
               <span>
-                底层已采用 UUID + updated_at + 软删除结构，待接入 VPS + Tailscale + iPhone PWA 同步。
+                {isRemote
+                  ? "已连接 VPS 远端同步服务，Mac 与 iPhone 实时共用同一份 SQLite 数据库。"
+                  : "当前使用本机数据库；可在上方「跨端同步（VPS）」开启同步，与 iPhone 共享数据。"}
               </span>
             </div>
           </div>
         </PaperCard>
       </div>
 
-      {/* Shortcuts */}
-      <PaperCard className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="flex items-center gap-2 font-serif text-base font-semibold text-ink">
-            <Keyboard className="h-4 w-4 text-ink-muted" />
-            快捷键配置
-          </h3>
-          <button
-            type="button"
-            onClick={() => void handleSaveShortcuts()}
-            className="rounded-xl bg-sage px-3.5 py-1.5 text-xs font-medium text-white"
-          >
-            保存快捷键
-          </button>
-        </div>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {shortcutDrafts.map((b, idx) => (
-            <div
-              key={`${b.scope}:${b.actionId}`}
-              className="flex items-center justify-between gap-2 rounded-xl border border-hairline bg-canvas/55 px-3 py-2 text-xs"
+      {/* Shortcuts (Desktop only) */}
+      {isTauri && (
+        <PaperCard className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="flex items-center gap-2 font-serif text-base font-semibold text-ink">
+              <Keyboard className="h-4 w-4 text-ink-muted" />
+              快捷键配置
+            </h3>
+            <button
+              type="button"
+              onClick={() => void handleSaveShortcuts()}
+              className="rounded-xl bg-sage px-3.5 py-1.5 text-xs font-medium text-white"
             >
-              <div className="min-w-0">
-                <div className="font-medium text-ink truncate">
-                  {SHORTCUT_LABELS[b.actionId] ?? b.actionId}
+              保存快捷键
+            </button>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {shortcutDrafts.map((b, idx) => (
+              <div
+                key={`${b.scope}:${b.actionId}`}
+                className="flex items-center justify-between gap-2 rounded-xl border border-hairline bg-canvas/55 px-3 py-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="font-medium text-ink truncate">
+                    {SHORTCUT_LABELS[b.actionId] ?? b.actionId}
+                  </div>
+                  <div className="text-[10px] text-ink-muted">
+                    {b.scope === "global" ? "全局快捷键" : "应用内"}
+                  </div>
                 </div>
-                <div className="text-[10px] text-ink-muted">
-                  {b.scope === "global" ? "全局快捷键" : "应用内"}
+                <div className="flex items-center gap-1.5">
+                  <input
+                    value={b.accelerator}
+                    onChange={(e) =>
+                      setShortcutDrafts((prev) =>
+                        prev.map((x, i) => (i === idx ? { ...x, accelerator: e.target.value } : x))
+                      )
+                    }
+                    className="w-28 rounded-md border border-hairline bg-surface px-2 py-1 text-center font-mono text-[11px] text-ink"
+                  />
+                  <input
+                    type="checkbox"
+                    checked={b.enabled}
+                    onChange={(e) =>
+                      setShortcutDrafts((prev) =>
+                        prev.map((x, i) => (i === idx ? { ...x, enabled: e.target.checked } : x))
+                      )
+                    }
+                    className="h-3.5 w-3.5 accent-sage"
+                  />
                 </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <input
-                  value={b.accelerator}
-                  onChange={(e) =>
-                    setShortcutDrafts((prev) =>
-                      prev.map((x, i) => (i === idx ? { ...x, accelerator: e.target.value } : x))
-                    )
-                  }
-                  className="w-28 rounded-md border border-hairline bg-surface px-2 py-1 text-center font-mono text-[11px] text-ink"
-                />
-                <input
-                  type="checkbox"
-                  checked={b.enabled}
-                  onChange={(e) =>
-                    setShortcutDrafts((prev) =>
-                      prev.map((x, i) => (i === idx ? { ...x, enabled: e.target.checked } : x))
-                    )
-                  }
-                  className="h-3.5 w-3.5 accent-sage"
-                />
-              </div>
-            </div>
-          ))}
-        </div>
-      </PaperCard>
+            ))}
+          </div>
+        </PaperCard>
+      )}
     </div>
   );
 }

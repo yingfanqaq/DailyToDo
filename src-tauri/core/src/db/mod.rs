@@ -13,6 +13,7 @@ pub const KV_USER_CONTEXT_PROFILE: &str = "user_context_profile";
 pub const KV_OVERLAY_STATE: &str = "overlay_state";
 pub const KV_NORMAL_WINDOW_STATE: &str = "normal_window_state";
 pub const KV_SHORTCUTS: &str = "shortcuts";
+pub const KV_ACTIVE_TIMER: &str = "active_focus_timer";
 
 pub fn now_utc() -> String {
     Utc::now().to_rfc3339()

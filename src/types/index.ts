@@ -850,3 +850,24 @@ export interface PresetImportResult {
   createdSections: number;
   memoriesAdded: number;
 }
+
+export interface ActiveFocusTimer {
+  taskId: string;
+  title: string;
+  startedAt: number;
+  accumulatedMs: number;
+  elapsedByDay?: Record<string, number>;
+  reviewItemId?: string | null;
+  partCount?: number;
+}
+
+export interface RemoteServerConfig {
+  enabled: boolean;
+  baseUrl: string;
+  token: string;
+}
+
+export interface SyncEvent {
+  method: string;
+  clientId: string;
+}

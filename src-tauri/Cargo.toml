@@ -32,4 +32,4 @@ default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
 
 [workspace]
-members = ["core"]
+members = ["core", "server"]

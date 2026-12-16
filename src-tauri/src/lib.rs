@@ -131,6 +131,8 @@ pub fn run() {
             commands::complete_task_group_cmd,
             commands::start_focus_cmd,
             commands::save_focus_cmd,
+            commands::get_active_timer_cmd,
+            commands::set_active_timer_cmd,
             commands::log_time_cmd,
             commands::list_time_logs_cmd,
             commands::delete_time_log_cmd,

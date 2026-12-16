@@ -13,8 +13,8 @@ use dailytodo_core::agent::store as agent_store;
 use dailytodo_core::ai::{self, PlanPromptContext};
 use dailytodo_core::db::{
     default_shortcuts, get_ai_config, get_app_settings, get_kv, get_user_context_profile,
-    parse_date, set_kv, today_date_by_settings, week_start_of, ymd, KV_AI_CONFIG, KV_APP_SETTINGS,
-    KV_SHORTCUTS, KV_USER_CONTEXT_PROFILE,
+    parse_date, set_kv, today_date_by_settings, week_start_of, ymd, KV_ACTIVE_TIMER, KV_AI_CONFIG,
+    KV_APP_SETTINGS, KV_SHORTCUTS, KV_USER_CONTEXT_PROFILE,
 };
 use dailytodo_core::domain::scheduler::{self, PlanOptions};
 use dailytodo_core::domain::{
@@ -22,11 +22,11 @@ use dailytodo_core::domain::{
     reviews, surprise, timelog,
 };
 use dailytodo_core::models::{
-    AgentEvent, AgentMessageRecord, AgentRunRecord, AgentThread, AiConfig, AiHabitBatchResponse,
-    AiPlanResponse, AiReviewRecord, AppSettings, ApplyDraftResult, AttachmentInfo, CmdResult,
-    CoinLedgerEntry, CompleteTaskResult, DailyJournal, DayBrief, DayPlan, DayPlanBundle,
-    DayPlanDraft, EbbinghausItem, Goal, GoalInput, HabitBundle, HabitBundleItem,
-    HabitCheckinResult, HabitGroup, HabitGroupInput, HabitLog, InsightsOverview,
+    ActiveFocusTimer, AgentEvent, AgentMessageRecord, AgentRunRecord, AgentThread, AiConfig,
+    AiHabitBatchResponse, AiPlanResponse, AiReviewRecord, AppSettings, ApplyDraftResult,
+    AttachmentInfo, CmdResult, CoinLedgerEntry, CompleteTaskResult, DailyJournal, DayBrief,
+    DayPlan, DayPlanBundle, DayPlanDraft, EbbinghausItem, Goal, GoalInput, HabitBundle,
+    HabitBundleItem, HabitCheckinResult, HabitGroup, HabitGroupInput, HabitLog, InsightsOverview,
     MarkdownApplySummary, Memory, MemoryInput, OverlayState, PresetImportResult, QuickNote,
     RedemptionLog, ReviewItem, ReviewQueue, RewardInput, RewardItem, RoutineWeek, Section,
     SectionInput, ShortcutBinding, Sticker, TaskInput, TaskItem, TimeLog, UndoResult,
@@ -892,6 +892,22 @@ pub fn save_focus_cmd(
                 Some(&task_id), minutes, None, "timer")?;
         }
         tx.commit().map_err(|e| e.to_string())
+    })
+}
+
+#[tauri::command]
+pub fn get_active_timer_cmd(state: State<'_, AppState>) -> CmdResult<Option<ActiveFocusTimer>> {
+    with_conn(&state, |c| Ok(get_kv::<Option<ActiveFocusTimer>>(c, KV_ACTIVE_TIMER)?.flatten()))
+}
+
+#[tauri::command]
+pub fn set_active_timer_cmd(
+    state: State<'_, AppState>,
+    timer: Option<ActiveFocusTimer>,
+) -> CmdResult<Option<ActiveFocusTimer>> {
+    with_conn(&state, |c| {
+        set_kv(c, KV_ACTIVE_TIMER, &timer, "synced")?;
+        Ok(timer)
     })
 }
 

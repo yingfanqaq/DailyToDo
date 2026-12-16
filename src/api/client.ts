@@ -1,4 +1,5 @@
 import type {
+  ActiveFocusTimer,
   AiConfig,
   AiHabitBatchResponse,
   AiPlanResponse,
@@ -182,6 +183,8 @@ export interface DataClient {
   completeTaskGroup: (taskIds: string[], done: boolean) => Promise<CompleteTaskResult[]>;
   startFocus(taskId: string): Promise<void>;
   saveFocus(taskId: string, minutesByDay: Record<string, number>): Promise<void>;
+  getActiveTimer(): Promise<ActiveFocusTimer | null>;
+  setActiveTimer(timer: ActiveFocusTimer | null): Promise<ActiveFocusTimer | null>;
   logTime: (input: TimeLogInput) => Promise<TimeLog>;
   listTimeLogs: (start: string, end: string, goalId?: string) => Promise<TimeLog[]>;
   deleteTimeLog: (id: string) => Promise<void>;

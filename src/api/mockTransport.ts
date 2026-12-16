@@ -6,6 +6,7 @@
 import type { DataClient } from "./client";
 import { todayYmd } from "../utils/format";
 import type {
+  ActiveFocusTimer,
   AgentEvent,
   AgentConfirmation,
   AgentMessageRecord,
@@ -247,6 +248,7 @@ let settings: AppSettings = {
 };
 
 let coins = 128;
+let activeTimer: ActiveFocusTimer | null = null;
 const threads: AgentThread[] = [{ id: "t1", title: "BBC 听完了", createdAt: now(), updatedAt: now() }];
 const messages: AgentMessageRecord[] = [];
 const runs: AgentRunRecord[] = [];
@@ -299,6 +301,11 @@ const impl: Partial<DataClient> = {
   saveFocus: async (taskId, byDay) => {
     const task = tasks.find((t) => t.id === taskId)!;
     task.actualMinutes = (task.actualMinutes ?? 0) + Object.values(byDay).reduce((a, b) => a + b, 0);
+  },
+  getActiveTimer: async () => activeTimer,
+  setActiveTimer: async (timer) => {
+    activeTimer = timer;
+    return activeTimer;
   },
   applyDayPlan: async (date = today, _energy, cap) => {
     if (cap !== undefined) capacity.set(date, cap);

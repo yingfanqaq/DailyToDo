@@ -1,5 +1,4 @@
 import { type ClipboardEvent, useEffect, useState } from "react";
-import { convertFileSrc } from "@tauri-apps/api/core";
 import {
   BookOpen,
   CheckCircle2,
@@ -12,6 +11,7 @@ import {
   X
 } from "lucide-react";
 import { dataClient } from "../../api/tauriTransport";
+import { AttachmentImage } from "../../components/AttachmentImage";
 import { EmptyPaper, MarkdownView, PaperCard, SectionDot, StampBadge } from "../../components/PaperUI";
 import { useAppStore } from "../../stores/useAppStore";
 import type { AttachmentInfo, DailyJournal, QuickNote } from "../../types";
@@ -193,10 +193,10 @@ export function NotesReviewView() {
                 <div className="flex flex-wrap gap-2">
                   {draftAttachments.map((att) => (
                     <div key={att.id} className="relative">
-                      <img
-                        src={convertFileSrc(att.absPath)}
+                      <AttachmentImage
+                        attachment={att}
                         alt="附件"
-                        onClick={() => openLightbox(convertFileSrc(att.absPath))}
+                        onClickSrc={(src) => openLightbox(src)}
                         className="h-20 w-24 cursor-pointer rounded-lg border border-hairline object-cover"
                       />
                       <button
@@ -362,13 +362,12 @@ export function NotesReviewView() {
                           {note.attachmentIds.map((attId) => {
                             const info = attachmentsMap[attId];
                             if (!info) return null;
-                            const src = convertFileSrc(info.absPath);
                             return (
-                              <img
+                              <AttachmentImage
                                 key={attId}
-                                src={src}
+                                attachment={info}
                                 alt="速记图片"
-                                onClick={() => openLightbox(src)}
+                                onClickSrc={(src) => openLightbox(src)}
                                 className="max-h-40 max-w-[220px] cursor-zoom-in rounded-lg border border-hairline object-cover transition-transform hover:scale-[1.02]"
                               />
                             );

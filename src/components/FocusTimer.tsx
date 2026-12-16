@@ -24,7 +24,7 @@ export function FocusTimerWidget() {
   if (!timer) return null;
   const running = timer.startedAt > 0;
   return (
-    <fieldset disabled={timerBusy} className="fixed bottom-4 left-1/2 z-40 flex w-max max-w-[95vw] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-panel border border-hairline bg-surface py-2 pl-4 pr-2 shadow-float md:left-auto md:right-6 md:translate-x-0">
+    <fieldset disabled={timerBusy} className="fixed bottom-16 left-1/2 z-40 mb-[env(safe-area-inset-bottom)] flex w-max max-w-[95vw] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-panel border border-hairline bg-surface py-2 pl-4 pr-2 shadow-float md:bottom-4 md:left-auto md:right-6 md:mb-0 md:translate-x-0">
       <span className={`h-2.5 w-2.5 rounded-full ${running ? "animate-pulse bg-terracotta" : "bg-ink-muted"}`} />
       <div className="min-w-0">
         <p className="max-w-[12rem] truncate text-xs text-ink-muted">{timer.title}</p>

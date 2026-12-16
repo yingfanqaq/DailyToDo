@@ -1,6 +1,14 @@
 import { create } from "zustand";
+import {
+  checkServerAuth,
+  CLIENT_ID,
+  HttpAuthError,
+  isRemoteHttpMode,
+  isWebServerMode
+} from "../api/httpTransport";
 import { dataClient } from "../api/tauriTransport";
 import type {
+  ActiveFocusTimer,
   AgentEvent,
   AgentConfirmation,
   AgentMessageRecord,
@@ -24,6 +32,7 @@ import type {
   Section,
   ShortcutBinding,
   Sticker,
+  SyncEvent,
   TabKey,
   TaskItem,
   WeekBudgetOverview
@@ -50,15 +59,7 @@ export interface LiveStep {
   done?: boolean;
 }
 
-export interface FocusTimer {
-  taskId: string;
-  title: string;
-  startedAt: number; // ms epoch of the current running segment, 0 when paused
-  accumulatedMs: number;
-  elapsedByDay?: Record<string, number>;
-  reviewItemId?: string | null;
-  partCount?: number;
-}
+export type FocusTimer = ActiveFocusTimer;
 
 export type Celebration =
   | { id: string; kind: "coins"; amount: number; x: number; y: number }
@@ -67,6 +68,7 @@ export type Celebration =
 
 interface AppStoreState {
   initialized: boolean;
+  authLocked: boolean;
   activeTab: TabKey;
   planDate: string;
   todayDate: string;
@@ -117,6 +119,7 @@ interface AppStoreState {
   lightboxSrc: string | null;
 
   setActiveTab: (tab: TabKey) => void;
+  setAuthLocked: (locked: boolean) => void;
   setPlanDate: (date: string) => Promise<void>;
   openQuickCapture: (mode?: "note" | "habit") => void;
   closeQuickCapture: () => void;
@@ -131,6 +134,8 @@ interface AppStoreState {
   dropCelebration: (id: string) => void;
 
   bootstrap: () => Promise<void>;
+  syncFromServer: () => Promise<void>;
+  handleSyncEvent: (ev: SyncEvent) => void;
   refreshDay: (date?: string) => Promise<void>;
   initDay: (date?: string, force?: boolean) => Promise<void>;
   refreshGoalsAndSections: () => Promise<void>;
@@ -253,9 +258,11 @@ function pauseAt(t: FocusTimer, zone: string, now: number): FocusTimer {
 
 const errMsg = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+let syncDebounceTimer: number | null = null;
 
 export const useAppStore = create<AppStoreState>((set, get) => ({
   initialized: false,
+  authLocked: false,
   activeTab: "today",
   planDate: todayYmd(DEFAULT_SETTINGS.timezone),
   todayDate: todayYmd(DEFAULT_SETTINGS.timezone),
@@ -314,6 +321,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       void get().refreshMemories();
     }
   },
+  setAuthLocked: (locked) => set({ authLocked: locked }),
 
   setPlanDate: async (date) => {
     set({ planDate: date });
@@ -352,22 +360,44 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   bootstrap: async () => {
     try {
-      const [settings, aiConfig, userProfile, overlay, shortcuts, goals, habitGroups, habitBundles, rewards, ebbinghaus] =
-        await Promise.all([
-          dataClient.getSettings(),
-          dataClient.getAiConfig(),
-          dataClient.getUserProfile(),
-          dataClient.getOverlayState(),
-          dataClient.listShortcuts(),
-          dataClient.listGoals(false),
-          dataClient.listHabitGroups(),
-          dataClient.listHabitBundles(),
-          dataClient.listRewards(),
-          dataClient.listEbbinghausReview()
-        ]);
+      if (isWebServerMode()) {
+        const auth = await checkServerAuth("", "");
+        if (auth.reachable && !auth.authenticated) {
+          set({ initialized: true, authLocked: true });
+          return;
+        }
+      }
+      const [
+        settings,
+        aiConfig,
+        userProfile,
+        overlay,
+        shortcuts,
+        goals,
+        habitGroups,
+        habitBundles,
+        rewards,
+        ebbinghaus,
+        serverTimer
+      ] = await Promise.all([
+        dataClient.getSettings(),
+        dataClient.getAiConfig(),
+        dataClient.getUserProfile(),
+        dataClient.getOverlayState(),
+        dataClient.listShortcuts(),
+        dataClient.listGoals(false),
+        dataClient.listHabitGroups(),
+        dataClient.listHabitBundles(),
+        dataClient.listRewards(),
+        dataClient.listEbbinghausReview(),
+        dataClient.getActiveTimer ? dataClient.getActiveTimer().catch(() => null) : Promise.resolve(null)
+      ]);
       const dayBundle = await dataClient.ensureDayInitialized();
+      const nextTimer = isRemoteHttpMode() ? serverTimer : serverTimer ?? get().timer;
+      saveTimer(nextTimer);
       set({
         initialized: true,
+        authLocked: false,
         settings: { ...DEFAULT_SETTINGS, ...settings },
         aiConfig,
         userProfile,
@@ -382,14 +412,82 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         habitGroups,
         habitBundles,
         rewards,
-        ebbinghaus
+        ebbinghaus,
+        timer: nextTimer
       });
       void get().loadThreads();
       void get().backgroundAi();
     } catch (err) {
+      if (err instanceof HttpAuthError) {
+        if (isWebServerMode()) {
+          set({ initialized: true, authLocked: true });
+          return;
+        }
+        set({ initialized: true });
+        get().pushToast({
+          tone: "error",
+          message: "远端同步服务器口令无效，请在设置里检查",
+          actionLabel: "去设置",
+          onAction: () => get().setActiveTab("settings")
+        });
+        return;
+      }
       set({ initialized: true });
       get().pushToast({ tone: "error", message: `初始化失败：${errMsg(err)}` });
     }
+  },
+
+  syncFromServer: async () => {
+    const state = get();
+    if (!state.initialized || state.authLocked) return;
+    try {
+      const [bundle, serverTimer] = await Promise.all([
+        dataClient.getDayPlan(state.planDate),
+        dataClient.getActiveTimer ? dataClient.getActiveTimer().catch(() => undefined) : Promise.resolve(undefined)
+      ]);
+      const patch: Partial<AppStoreState> = {
+        dayBundle: bundle,
+        planDate: bundle.planDate,
+        todayDate: bundle.todayDate,
+        coinBalance: bundle.coinBalance,
+        sections: bundle.sections
+      };
+      if (serverTimer !== undefined && !get().timerBusy) {
+        saveTimer(serverTimer);
+        patch.timer = serverTimer;
+      }
+      set(patch);
+      const tab = get().activeTab;
+      if (tab === "agent" && !get().agentRunning) {
+        void get().loadThreads();
+        void get().refreshMemories();
+      } else if (tab === "blueprint") {
+        void get().refreshBlueprint();
+      } else if (tab === "review") {
+        void get().refreshReviews();
+      } else if (tab === "habits") {
+        void get().refreshHabitsAndMall();
+      } else if (tab === "notes") {
+        void get().refreshNotesAndReview();
+      } else if (tab === "insights") {
+        void get().refreshInsights();
+      } else if (get().confirmations.length) {
+        void get().refreshConfirmations();
+      }
+    } catch (err) {
+      if (err instanceof HttpAuthError && isWebServerMode()) {
+        set({ authLocked: true });
+      }
+    }
+  },
+
+  handleSyncEvent: (ev) => {
+    if (ev.clientId === CLIENT_ID) return;
+    if (syncDebounceTimer !== null) window.clearTimeout(syncDebounceTimer);
+    syncDebounceTimer = window.setTimeout(() => {
+      syncDebounceTimer = null;
+      void get().syncFromServer();
+    }, 350);
   },
 
   backgroundAi: async () => {
@@ -795,6 +893,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       };
       saveTimer(t);
       set({ timer: t });
+      void dataClient.setActiveTimer?.(t)?.catch(() => undefined);
       get().pulseMood("focused", 3000);
     } catch (err) {
       get().pushToast({ tone: "error", message: errMsg(err) });
@@ -808,6 +907,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const next = pauseAt(t, get().settings.timezone, Date.now());
     saveTimer(next);
     set({ timer: next });
+    void dataClient.setActiveTimer?.(next)?.catch(() => undefined);
   },
   resumeTimer: () => {
     const t = get().timer;
@@ -815,6 +915,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const next = { ...t, startedAt: Date.now() };
     saveTimer(next);
     set({ timer: next });
+    void dataClient.setActiveTimer?.(next)?.catch(() => undefined);
   },
   stopTimer: async (save, silent = false) => {
     const t = get().timer;
@@ -822,6 +923,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     if (!save) {
       saveTimer(null);
       set({ timer: null });
+      void dataClient.setActiveTimer?.(null)?.catch(() => undefined);
       return true;
     }
     const paused = pauseAt(t, get().settings.timezone, Date.now());
@@ -839,6 +941,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       if (minutes > 0) await dataClient.saveFocus(t.taskId, byDay);
       saveTimer(null);
       set({ timer: null });
+      void dataClient.setActiveTimer?.(null)?.catch(() => undefined);
       if (silent) return true;
       await get().refreshDay();
       get().pushToast(minutes > 0

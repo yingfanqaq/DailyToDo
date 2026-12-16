@@ -1,7 +1,7 @@
 import { type ClipboardEvent, useState } from "react";
-import { convertFileSrc } from "@tauri-apps/api/core";
 import { Check, Feather, Send, Sparkles, X } from "lucide-react";
 import { dataClient } from "../../api/tauriTransport";
+import { AttachmentImage } from "../../components/AttachmentImage";
 import { useAppStore } from "../../stores/useAppStore";
 import type { AiHabitBatchResponse, AttachmentInfo } from "../../types";
 import { formatCoinsDelta } from "../../utils/format";
@@ -174,9 +174,9 @@ export function QuickCaptureModal() {
             {attachments.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {attachments.map((a) => (
-                  <img
+                  <AttachmentImage
                     key={a.id}
-                    src={convertFileSrc(a.absPath)}
+                    attachment={a}
                     alt="附件"
                     className="h-16 w-20 rounded-lg border border-hairline object-cover"
                   />

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Brain, CalendarRange, MessageSquarePlus, Moon, Pin, PinOff, Plus, Send, Trash2 } from "lucide-react";
+import { Brain, CalendarRange, List, MessageSquarePlus, Moon, Pin, PinOff, Plus, Send, Trash2, X } from "lucide-react";
 import { dataClient } from "../../api/tauriTransport";
 import { Mascot } from "../../components/Mascot";
 import { EmptyPaper } from "../../components/PaperUI";
@@ -68,7 +68,9 @@ function ChatPanel() {
   const [text, setText] = useState("");
   const [runs, setRuns] = useState<AgentRunRecord[]>([]);
   const [busy, setBusy] = useState<"" | "week" | "reflect">("");
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
+  const activeThreadTitle = threads.find((t) => t.id === activeThreadId)?.title ?? "新对话";
 
   useEffect(() => {
     void loadThreads();
@@ -175,7 +177,36 @@ function ChatPanel() {
         </div>
       </aside>
 
-      <section className="paper-card flex min-h-[520px] flex-col overflow-hidden">
+      <section className="paper-card flex min-h-[420px] flex-col overflow-hidden md:min-h-[520px]">
+        <div className="flex items-center justify-between gap-2 border-b border-hairline px-3 py-2 md:hidden">
+          <button
+            type="button"
+            onClick={() => setMobileDrawerOpen(true)}
+            className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-subtle px-3 py-1 text-xs font-medium text-ink"
+          >
+            <List className="h-3.5 w-3.5 shrink-0 text-sage" />
+            <span className="truncate max-w-[160px]">{activeThreadTitle}</span>
+          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              disabled={busy !== "" || noKey}
+              onClick={() => void weekly()}
+              title="让它规划这一周"
+              className="rounded-full p-1.5 text-sage hover:bg-subtle disabled:opacity-40"
+            >
+              <CalendarRange className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void newThread()}
+              className="inline-flex items-center gap-1 rounded-full border border-hairline px-2.5 py-1 text-xs text-ink-muted hover:text-ink"
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5" />
+              新对话
+            </button>
+          </div>
+        </div>
         <div className="flex-1 space-y-4 overflow-y-auto px-4 py-5 md:px-6">
           {messages.length === 0 && !agentRunning && (
             <div className="flex flex-col items-center gap-3 py-8 text-center">
@@ -232,6 +263,93 @@ function ChatPanel() {
           </button>
         </form>
       </section>
+
+      {mobileDrawerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end bg-black/40 backdrop-blur-[1px] md:hidden"
+          onClick={() => setMobileDrawerOpen(false)}
+        >
+          <div
+            className="pb-safe flex max-h-[75vh] w-full flex-col gap-3 rounded-t-[24px] border-t border-hairline bg-surface p-4 shadow-float"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <p className="font-serif text-base font-bold text-ink">对话与快捷动作</p>
+              <button
+                type="button"
+                onClick={() => setMobileDrawerOpen(false)}
+                className="rounded-full p-1.5 text-ink-muted hover:bg-subtle"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileDrawerOpen(false);
+                void newThread();
+              }}
+              className="flex w-full items-center justify-center gap-2 rounded-row border border-dashed border-hairline px-3 py-2 text-sm text-ink-muted hover:border-sage hover:text-ink"
+            >
+              <MessageSquarePlus className="h-4 w-4 text-sage" />
+              开始新对话
+            </button>
+            <div className="flex-1 space-y-1 overflow-y-auto">
+              {threads.map((t) => (
+                <div
+                  key={t.id}
+                  className={`flex items-center rounded-row ${t.id === activeThreadId ? "bg-sage-soft" : "bg-canvas/50"}`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileDrawerOpen(false);
+                      void selectThread(t.id);
+                    }}
+                    className="min-w-0 flex-1 truncate px-3 py-2.5 text-left text-sm text-ink"
+                  >
+                    {t.title}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="删除对话"
+                    onClick={() => void dataClient.agentDeleteThread(t.id).then(loadThreads)}
+                    className="mr-1.5 rounded-full p-1.5 text-ink-muted hover:text-dangerink"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-2 border-t border-hairline pt-3">
+              <button
+                type="button"
+                disabled={busy !== "" || noKey}
+                onClick={() => {
+                  setMobileDrawerOpen(false);
+                  void weekly();
+                }}
+                className="flex items-center justify-center gap-1.5 rounded-row bg-subtle px-3 py-2 text-xs font-medium text-ink disabled:opacity-50"
+              >
+                <CalendarRange className="h-4 w-4 text-sage" />
+                {busy === "week" ? "规划中…" : "规划这一周"}
+              </button>
+              <button
+                type="button"
+                disabled={busy !== "" || noKey}
+                onClick={() => {
+                  setMobileDrawerOpen(false);
+                  void reflect();
+                }}
+                className="flex items-center justify-center gap-1.5 rounded-row bg-subtle px-3 py-2 text-xs font-medium text-ink disabled:opacity-50"
+              >
+                <Moon className="h-4 w-4 text-lavender" />
+                {busy === "reflect" ? "沉淀中…" : "沉淀今日规律"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -7,14 +7,25 @@ import {
   Map,
   MessageCircleHeart,
   Moon,
+  MoreHorizontal,
   PictureInPicture2,
   Repeat,
   Settings,
   Sparkles,
   Sun,
-  SunMedium
+  SunMedium,
+  X
 } from "lucide-react";
+import {
+  isRemoteHttpMode,
+  isTauriRuntime,
+  isWebServerMode,
+  onAuthRequired,
+  onSyncEvent,
+  onTransportChange
+} from "./api/httpTransport";
 import { dataClient } from "./api/tauriTransport";
+import { AuthGate } from "./components/AuthGate";
 import { CelebrationLayer } from "./components/Celebrations";
 import { FocusTimerWidget } from "./components/FocusTimer";
 import { Mascot } from "./components/Mascot";
@@ -46,9 +57,24 @@ const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: typeof SunMedium }> =
   { key: "insights", label: "成就", icon: BarChart3 }
 ];
 
+const MOBILE_PRIMARY_TABS: Array<{ key: TabKey; label: string; icon: typeof SunMedium }> = [
+  { key: "today", label: "今天", icon: SunMedium },
+  { key: "agent", label: "团子", icon: MessageCircleHeart },
+  { key: "review", label: "复习", icon: Repeat },
+  { key: "notes", label: "速记", icon: Feather }
+];
+
+const MOBILE_MORE_TABS: Array<{ key: TabKey; label: string; desc: string; icon: typeof SunMedium }> = [
+  { key: "blueprint", label: "蓝图", desc: "周预算与常规课程表", icon: Map },
+  { key: "habits", label: "习惯与商城", desc: "打卡领金币、兑换奖励", icon: Sparkles },
+  { key: "insights", label: "成就", desc: "热力图、舒适区与复盘", icon: BarChart3 },
+  { key: "settings", label: "设置", desc: "同步、AI 与外观排程", icon: Settings }
+];
+
 export default function App() {
   const {
     initialized,
+    authLocked,
     activeTab,
     settings,
     overlay,
@@ -60,6 +86,7 @@ export default function App() {
     dayBundle,
     reviewQueue,
     setActiveTab,
+    setAuthLocked,
     setOverlay,
     setSettings,
     openQuickCapture,
@@ -68,12 +95,17 @@ export default function App() {
     closeLightbox,
     bootstrap,
     initDay,
+    syncFromServer,
     handleAgentEvent,
+    handleSyncEvent,
     pushToast
   } = useAppStore();
   const mood = useMascotMood();
   const [mdToggleSignal, setMdToggleSignal] = useState(0);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [transportEpoch, setTransportEpoch] = useState(0);
   const bootStarted = useRef(false);
+  const isTauri = isTauriRuntime();
 
   useEffect(() => {
     if (bootStarted.current) return;
@@ -81,14 +113,44 @@ export default function App() {
     void bootstrap();
   }, [bootstrap]);
 
-  // Agent progress streams in from the backend.
+  useEffect(() => onTransportChange(() => setTransportEpoch((n) => n + 1)), []);
+
   useEffect(() => {
-    let off: (() => void) | undefined;
-    void dataClient.onAgentEvent(handleAgentEvent).then((fn) => {
-      off = fn;
+    return onAuthRequired(() => {
+      if (isWebServerMode()) {
+        setAuthLocked(true);
+      }
     });
-    return () => off?.();
-  }, [handleAgentEvent]);
+  }, [setAuthLocked]);
+
+  // Agent progress and cross-device sync events stream in from the active backend.
+  useEffect(() => {
+    if (authLocked) return;
+    let offAgent: (() => void) | undefined;
+    let cancelled = false;
+    void dataClient.onAgentEvent(handleAgentEvent).then((fn) => {
+      if (cancelled) fn();
+      else offAgent = fn;
+    });
+    const offSync = isRemoteHttpMode() ? onSyncEvent(handleSyncEvent) : undefined;
+    return () => {
+      cancelled = true;
+      offAgent?.();
+      offSync?.();
+    };
+  }, [handleAgentEvent, handleSyncEvent, transportEpoch, authLocked]);
+
+  // Refresh state when returning to foreground on iPhone PWA or Mac remote mode.
+  useEffect(() => {
+    if (!initialized || authLocked) return;
+    const onVis = () => {
+      if (document.visibilityState === "visible" && isRemoteHttpMode()) {
+        void syncFromServer();
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [initialized, authLocked, syncFromServer, transportEpoch]);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", settings.themeMode || "light");
@@ -123,12 +185,13 @@ export default function App() {
   }, [initialized, settings.timezone, todayDate, initDay]);
 
   useEffect(() => {
+    if (!isTauri) return;
     const onUnload = () => {
       void dataClient.saveWindowMetrics().catch(() => undefined);
     };
     window.addEventListener("beforeunload", onUnload);
     return () => window.removeEventListener("beforeunload", onUnload);
-  }, []);
+  }, [isTauri]);
 
   const actionHandlerRef = useRef<(actionId: string) => Promise<void>>(async () => {});
   actionHandlerRef.current = async (actionId: string) => {
@@ -248,7 +311,22 @@ export default function App() {
     );
   }
 
-  if (overlay.enabled) {
+  if (authLocked) {
+    return (
+      <>
+        <AuthGate
+          mascotName={settings.mascotName}
+          onUnlocked={async () => {
+            setAuthLocked(false);
+            await bootstrap();
+          }}
+        />
+        <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
+  if (isTauri && overlay.enabled) {
     return (
       <>
         <OverlayCard />
@@ -341,9 +419,11 @@ export default function App() {
               <Settings className="h-3.5 w-3.5" />
               设置
             </button>
-            <button type="button" onClick={() => void handleToggleOverlay()} title="切换桌角悬浮卡" className="rounded-row p-2 text-ink-muted hover:bg-subtle hover:text-ink">
-              <PictureInPicture2 className="h-4 w-4" />
-            </button>
+            {isTauri && (
+              <button type="button" onClick={() => void handleToggleOverlay()} title="切换桌角悬浮卡" className="rounded-row p-2 text-ink-muted hover:bg-subtle hover:text-ink">
+                <PictureInPicture2 className="h-4 w-4" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void handleToggleTheme()}
@@ -356,7 +436,7 @@ export default function App() {
         </div>
       </aside>
 
-      <main className="flex-1 overflow-y-auto px-4 py-5 md:px-8 md:py-7">
+      <main className="pt-safe flex-1 overflow-y-auto px-4 py-4 pb-24 md:px-8 md:py-7 md:pb-7">
         {activeTab === "today" && <TodayView mdModeToggleSignal={mdToggleSignal} />}
         {activeTab === "agent" && <AgentView />}
         {activeTab === "blueprint" && <BlueprintView />}
@@ -367,19 +447,137 @@ export default function App() {
         {activeTab === "settings" && <SettingsView />}
       </main>
 
-      <nav className="flex items-center justify-around border-t border-hairline bg-surface px-1 py-1.5 md:hidden">
-        {[...NAV_ITEMS.slice(0, 4), { key: "settings" as TabKey, label: "设置", icon: Settings }].map(({ key, label, icon: Icon }) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => setActiveTab(key)}
-            className={`flex flex-col items-center gap-0.5 rounded-lg px-2 py-1 text-[10px] ${activeTab === key ? "font-semibold text-sage" : "text-ink-muted"}`}
-          >
-            <Icon className="h-4 w-4" />
-            {label.slice(0, 2)}
-          </button>
-        ))}
+      <nav className="pb-safe flex items-center justify-around border-t border-hairline bg-surface/95 px-1 pt-1.5 backdrop-blur md:hidden">
+        {MOBILE_PRIMARY_TABS.map(({ key, label, icon: Icon }) => {
+          const n = badge(key);
+          const active = activeTab === key && !moreOpen;
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => {
+                setMoreOpen(false);
+                setActiveTab(key);
+              }}
+              className={`relative flex min-w-[56px] flex-col items-center gap-0.5 rounded-lg px-2 py-1 text-[10px] ${
+                active ? "font-semibold text-sage" : "text-ink-muted"
+              }`}
+            >
+              <Icon className="h-5 w-5" />
+              <span>{label}</span>
+              {n ? (
+                <span className="absolute right-1.5 top-0.5 rounded-full bg-lavender px-1.5 font-round text-[9px] font-bold leading-tight text-white num">
+                  {n}
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => setMoreOpen((v) => !v)}
+          className={`flex min-w-[56px] flex-col items-center gap-0.5 rounded-lg px-2 py-1 text-[10px] ${
+            moreOpen || MOBILE_MORE_TABS.some((t) => t.key === activeTab) ? "font-semibold text-sage" : "text-ink-muted"
+          }`}
+        >
+          <MoreHorizontal className="h-5 w-5" />
+          <span>更多</span>
+        </button>
       </nav>
+
+      {moreOpen && (
+        <div
+          className="fixed inset-0 z-40 flex items-end bg-black/40 backdrop-blur-[1px] md:hidden"
+          onClick={() => setMoreOpen(false)}
+        >
+          <div
+            className="pb-safe w-full rounded-t-[24px] border-t border-hairline bg-surface p-4 shadow-float"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    setActiveTab("habits");
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-amberink-soft px-3 py-1 text-xs font-bold text-amberink num"
+                >
+                  <span>🪙</span>
+                  {formatCoins(coinBalance)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    setStickerBookOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full bg-terracotta-soft px-3 py-1 text-xs font-bold text-terracotta num"
+                >
+                  <span>🍡</span>
+                  {dayBundle?.stickerCount ?? 0}
+                </button>
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => void handleToggleTheme()}
+                  className="rounded-full p-2 text-ink-muted hover:bg-subtle hover:text-ink"
+                  aria-label={settings.themeMode === "dark" ? "切回白天" : "切到夜祭"}
+                >
+                  {settings.themeMode === "dark" ? <Sun className="h-4 w-4 text-amberink" /> : <Moon className="h-4 w-4" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMoreOpen(false)}
+                  className="rounded-full p-2 text-ink-muted hover:bg-subtle hover:text-ink"
+                  aria-label="关闭菜单"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              {MOBILE_MORE_TABS.map(({ key, label, desc, icon: Icon }) => {
+                const active = activeTab === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      setActiveTab(key);
+                    }}
+                    className={`flex items-start gap-2.5 rounded-panel border p-3 text-left transition ${
+                      active ? "border-sage bg-sage-soft/70" : "border-hairline bg-canvas/60"
+                    }`}
+                  >
+                    <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${active ? "text-sage" : "text-ink-muted"}`} />
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-ink">{label}</p>
+                      <p className="text-[11px] text-ink-muted">{desc}</p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMoreOpen(false);
+                openQuickCapture("note");
+              }}
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-row border border-dashed border-hairline py-2.5 text-xs font-medium text-ink-muted hover:border-sage hover:text-ink"
+            >
+              <Feather className="h-3.5 w-3.5 text-sage" />
+              随手记一笔 / 快录习惯
+            </button>
+          </div>
+        </div>
+      )}
 
       <FocusTimerWidget />
       <QuickCaptureModal />
