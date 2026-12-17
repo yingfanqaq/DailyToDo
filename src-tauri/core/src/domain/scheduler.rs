@@ -764,6 +764,7 @@ pub fn ensure_day_initialized(conn: &Connection, date: &str, force: bool) -> Cmd
     let settings = get_app_settings(conn)?;
     if d == today {
         expire_stale_auto_tasks(conn, date)?;
+        let _ = crate::agent::confirmation::expire_before(conn, date);
     }
     let plan = ensure_day_plan(conn, date)?;
     let already = plan.auto_planned_at;

@@ -584,6 +584,62 @@ fn perform(conn: &Connection, choice: &Choice, minutes: Option<i64>) -> CmdResul
     }])
 }
 
+pub(crate) fn expire_before(conn: &Connection, today: &str) -> CmdResult<usize> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let mut stmt = tx
+        .prepare("SELECT run_id FROM agent_confirmations WHERE plan_date < ?1")
+        .map_err(|e| e.to_string())?;
+    let ids: Vec<String> = stmt
+        .query_map([today], |r| r.get(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    drop(stmt);
+    let ts = crate::db::now_utc();
+    for id in &ids {
+        tx.execute("DELETE FROM agent_confirmations WHERE run_id=?1", [id])
+            .map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE agent_runs SET status = CASE WHEN actions_json != '[]' THEN 'done' ELSE 'cancelled' END, updated_at = ?2
+             WHERE id = ?1 AND status = 'pending'",
+            params![id, ts],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(ids.len())
+}
+
+pub(crate) fn dismiss_for_thread(conn: &Connection, thread_id: &str) -> CmdResult<usize> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let mut stmt = tx
+        .prepare(
+            "SELECT p.run_id FROM agent_confirmations p
+             JOIN agent_runs r ON r.id = p.run_id
+             WHERE r.thread_id = ?1 AND r.status = 'pending'",
+        )
+        .map_err(|e| e.to_string())?;
+    let ids: Vec<String> = stmt
+        .query_map([thread_id], |r| r.get(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    drop(stmt);
+    let ts = crate::db::now_utc();
+    for id in &ids {
+        tx.execute("DELETE FROM agent_confirmations WHERE run_id=?1", [id])
+            .map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE agent_runs SET status = CASE WHEN actions_json != '[]' THEN 'done' ELSE 'cancelled' END, updated_at = ?2
+             WHERE id = ?1 AND status = 'pending'",
+            params![id, ts],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(ids.len())
+}
+
 pub fn decide(
     conn: &Connection,
     run_id: &str,
@@ -607,10 +663,10 @@ pub fn decide(
     let p: Proposal = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     let prior_actions = run.actions.clone();
     let prior_blob = store::get_undo_blob(&tx, run_id)?.unwrap_or_default();
+    let is_stale = day != ymd(today_date_by_settings(&tx)?)
+        || expected != fingerprint_for_proposal(&tx, &day, &p)?;
     let (status, answer, actions, blob) = if let Some(i) = index {
-        if day != ymd(today_date_by_settings(&tx)?)
-            || expected != fingerprint_for_proposal(&tx, &day, &p)?
-        {
+        if is_stale {
             return Err("目标任务或日期已经变化，请取消这条建议后重新发送。".into());
         }
         let choice = p.choices.get(i).ok_or("无效选项")?;
@@ -641,8 +697,10 @@ pub fn decide(
     };
     tx.execute("DELETE FROM agent_confirmations WHERE run_id=?1", [run_id])
         .map_err(|e| e.to_string())?;
-    store::append_message(&tx, thread, Some(run_id), &ChatMessage::user(answer), None)?;
-    store::append_message(&tx, thread, Some(run_id), &ChatMessage::assistant(&message), None)?;
+    if index.is_some() || !is_stale {
+        store::append_message(&tx, thread, Some(run_id), &ChatMessage::user(answer), None)?;
+        store::append_message(&tx, thread, Some(run_id), &ChatMessage::assistant(&message), None)?;
+    }
     store::touch_thread(&tx, thread, None)?;
     let result = store::finish_run(
         &tx,

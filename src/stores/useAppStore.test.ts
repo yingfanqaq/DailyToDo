@@ -12,7 +12,10 @@ vi.mock("../api/tauriTransport", () => ({
     completeTaskGroup: vi.fn(),
     getDayPlan: vi.fn(),
     listGoals: vi.fn(),
-    listSections: vi.fn()
+    listSections: vi.fn(),
+    agentListThreads: vi.fn().mockResolvedValue([]),
+    reviewQueue: vi.fn().mockResolvedValue({ date: "2026-12-15", due: [], upcoming: [], totalActive: 0 }),
+    listEbbinghausReview: vi.fn().mockResolvedValue([])
   }
 }));
 
@@ -92,4 +95,36 @@ it("celebrates the Anki group once and only undoes this click's changes", async 
   const partial = useAppStore.getState().toasts;
   await partial[partial.length - 1].onUndo!();
   expect(dataClient.completeTaskGroup).toHaveBeenLastCalledWith(["jp"], false);
+});
+
+it("allows dismissing a confirmation card even while agentRunning is true", async () => {
+  const card = {
+    runId: "stale-1",
+    threadId: "t1",
+    question: "替换？",
+    minutes: null,
+    askMinutes: true,
+    stale: true,
+    choices: []
+  };
+  useAppStore.setState({ agentRunning: true, deciding: false, confirmations: [card] });
+  vi.mocked(dataClient.agentDecide).mockResolvedValueOnce({
+    id: "stale-1",
+    threadId: "t1",
+    purpose: "chat",
+    model: "flash",
+    status: "cancelled",
+    finalMessage: "已取消，没有修改计划。",
+    actions: [],
+    undoable: false,
+    tokensIn: 0,
+    tokensOut: 0,
+    error: null,
+    createdAt: "",
+    updatedAt: ""
+  });
+  await useAppStore.getState().decide(card, null, null);
+  expect(dataClient.agentDecide).toHaveBeenCalledWith("stale-1", null, null);
+  expect(useAppStore.getState().confirmations).toHaveLength(0);
+  useAppStore.setState({ agentRunning: false });
 });

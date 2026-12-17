@@ -320,6 +320,7 @@ pub async fn run_agent(deps: &AgentDeps, req: RunRequest, emit: Emit<'_>) -> Cmd
         memory::touch_used(&conn, &mem_ids)?;
         let mut msgs = vec![ChatMessage::system(sys)];
         if let (Some(t), Purpose::Chat) = (&thread_id, purpose) {
+            super::confirmation::dismiss_for_thread(&conn, t)?;
             msgs.extend(store::history_for_llm(&conn, t, 40)?);
         }
         let user = ChatMessage::user(req.message.clone());

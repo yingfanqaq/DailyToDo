@@ -16,7 +16,9 @@ export function ConfirmationCards({ threadId }: { threadId?: string | null }) {
 
 function ConfirmationCard({ card }: { card: AgentConfirmation }) {
   const [minutes, setMinutes] = useState(card.minutes?.toString() ?? "");
-  const busy = useAppStore((s) => s.deciding || s.agentRunning);
+  const deciding = useAppStore((s) => s.deciding);
+  const agentRunning = useAppStore((s) => s.agentRunning);
+  const busy = deciding || agentRunning;
   const decide = useAppStore((s) => s.decide);
   const valid = !card.askMinutes || (/^\d+$/.test(minutes) && Number(minutes) >= 1 && Number(minutes) <= 1440);
   const showQuestion = useAppStore((s) => s.activeTab === "today" || s.messages[s.messages.length - 1]?.runId !== card.runId);
@@ -26,12 +28,28 @@ function ConfirmationCard({ card }: { card: AgentConfirmation }) {
         <CircleHelp size={17} className="text-sage" />
         <h3 className="text-sm font-semibold text-sage">等你确认</h3>
         <span className="text-xs text-ink-muted">尚未修改</span>
-        <button type="button" disabled={busy} className="ml-auto rounded-full px-3 py-1 text-xs text-ink-muted hover:bg-subtle"
-          onClick={() => void decide(card, null, null)}>取消，不修改</button>
+        <button
+          type="button"
+          disabled={deciding}
+          className="ml-auto cursor-pointer rounded-full border border-hairline bg-canvas px-3 py-1 text-xs text-ink-muted hover:bg-subtle hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+          onClick={() => void decide(card, null, null)}
+        >
+          {card.stale ? "关闭" : "取消，不修改"}
+        </button>
       </div>
       {showQuestion && <p className="mt-2 text-sm leading-6 text-ink">{card.question}</p>}
       {card.stale ? (
-        <p className="mt-2 text-sm text-amberink">目标任务已变动或已跨天，请点右上角「取消，不修改」后重新告诉团子。</p>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm text-amberink">目标任务已变动或已跨天，这条建议已失效。</p>
+          <button
+            type="button"
+            disabled={deciding}
+            onClick={() => void decide(card, null, null)}
+            className="cursor-pointer rounded-full bg-subtle px-3 py-1 text-xs font-medium text-ink hover:bg-sage-soft disabled:opacity-40"
+          >
+            关闭这条过期建议
+          </button>
+        </div>
       ) : (
         <fieldset disabled={busy} className="mt-3 min-w-0 space-y-2 disabled:opacity-60">
           {card.askMinutes && (

@@ -718,7 +718,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   decide: async (card, index, minutes) => {
-    if (get().deciding || get().agentRunning) return;
+    if (get().deciding) return;
+    if (index !== null && get().agentRunning) return;
     const timer = get().timer;
     if (timer && index !== null && card.choices[index]?.taskId === timer.taskId) {
       get().pushToast({ tone: "info", message: `「${timer.title}」还在计时，请先结束计时，再核对用时。` });
@@ -736,8 +737,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       }));
       await Promise.all([get().refreshDay(), get().refreshGoalsAndSections(), get().loadThreads(), get().refreshReviews()]);
       if (run.actions.some((a) => a.tool === "remember" || a.tool === "forget")) await get().refreshMemories();
-      get().pushToast({ tone: "success", message: index == null ? "已取消，计划不变" : "已按你的选择更新" });
+      get().pushToast({ tone: "success", message: index == null ? "已关闭，计划不变" : "已按你的选择更新" });
     } catch (err) {
+      if (index === null) {
+        set((s) => ({ confirmations: s.confirmations.filter((item) => item.runId !== card.runId) }));
+      }
       get().pushToast({ tone: "error", message: errMsg(err) });
       await get().refreshConfirmations();
     } finally {
@@ -781,8 +785,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const text = message.trim();
     if (!text || get().agentRunning || get().deciding) return null;
     const threadId = get().activeThreadId;
-    const pending = get().confirmations.filter((card) => opts?.inline || card.threadId === threadId);
-    if (pending.length && /^(确认|可以|好的?|同意|是的?|取消|算了|不用了)[。！!]*$/.test(text)) {
+    const pending = get().confirmations.filter((card) => !card.stale && (opts?.inline || card.threadId === threadId));
+    if (pending.length && /^(确认|确定|可以|好的?|同意|是的?|取消|算了|不用了)[。！!]*$/.test(text)) {
       if (pending.length === 1 && /^(取消|算了|不用了)/.test(text)) {
         await get().decide(pending[0], null, null);
       } else {
@@ -805,6 +809,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((s) => ({
       agentRunning: true,
       liveSteps: [],
+      confirmations: threadId ? s.confirmations.filter((c) => c.threadId !== threadId) : s.confirmations,
       messages: [...s.messages, optimistic],
       inlineReply: opts?.inline ? { text: "", run: null } : s.inlineReply
     }));

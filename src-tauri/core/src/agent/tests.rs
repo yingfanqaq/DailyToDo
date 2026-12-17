@@ -1112,3 +1112,58 @@ async fn upsert_routine_can_archive_duplicate_routine_and_undo() {
     assert_eq!(undo_run(&db, &run.id).unwrap().skipped_conflicts, 0);
     assert!(!get_goal_by_id(&db, &bbc_goal_id).unwrap().unwrap().is_archived);
 }
+
+#[tokio::test]
+async fn new_message_and_new_day_auto_clear_abandoned_or_expired_confirmations() {
+    let (deps, script) = setup();
+    let bbc = find_task(&deps, "BBC");
+
+    // 1. Sending a new message in the same thread auto-dismisses the old pending card
+    script.replies.lock().extend([
+        reply("", None, vec![(
+            "ask_checkin",
+            serde_json::json!({"title":"Podcast X","task_ids":[short(&bbc.id)],"replace":true}).to_string(),
+        )]),
+        reply("好的，继续聊下一件事。", None, vec![]),
+    ]);
+    let r1 = run_agent(
+        &deps,
+        RunRequest { purpose: Purpose::Chat, thread_id: None, message: "听了 Podcast X".into(), max_steps: None },
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(r1.status, "pending");
+    assert_eq!(super::confirmation::list(&deps.db.lock()).unwrap().len(), 1);
+
+    let r2 = run_agent(
+        &deps,
+        RunRequest { purpose: Purpose::Chat, thread_id: r1.thread_id.clone(), message: "算了先聊别的".into(), max_steps: None },
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(r2.status, "done");
+    assert!(super::confirmation::list(&deps.db.lock()).unwrap().is_empty());
+
+    // 2. Rolling into a new day auto-expires past-day pending cards via ensure_day_initialized
+    script.replies.lock().push_back(reply("", None, vec![(
+        "ask_checkin",
+        serde_json::json!({"title":"Podcast Y","task_ids":[short(&bbc.id)],"replace":true}).to_string(),
+    )]));
+    let r3 = run_agent(
+        &deps,
+        RunRequest { purpose: Purpose::Chat, thread_id: r1.thread_id.clone(), message: "听了 Podcast Y".into(), max_steps: None },
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(r3.status, "pending");
+    set_today_override(Some(NaiveDate::from_ymd_opt(2026, 12, 15).unwrap()));
+    {
+        let db = deps.db.lock();
+        crate::domain::scheduler::ensure_day_initialized(&db, "2026-12-15", false).unwrap();
+        assert!(super::confirmation::list(&db).unwrap().is_empty());
+        assert_eq!(store::get_run(&db, &r3.id).unwrap().unwrap().status, "cancelled");
+    }
+}
