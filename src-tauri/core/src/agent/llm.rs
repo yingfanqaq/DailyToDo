@@ -75,6 +75,8 @@ pub struct ChatRequest {
 pub struct Usage {
     pub prompt_tokens: i64,
     pub completion_tokens: i64,
+    /// Part of `prompt_tokens` that hit the provider's prefix cache.
+    pub cached_tokens: i64,
 }
 
 #[derive(Debug, Clone)]

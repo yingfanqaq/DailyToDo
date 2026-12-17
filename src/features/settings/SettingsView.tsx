@@ -21,6 +21,7 @@ import {
   isRemoteHttpMode,
   isTauriRuntime,
   isWebServerMode,
+  logoutAllDevices,
   logoutFromServer,
   MASKED_API_KEY,
   setRemoteServerConfig
@@ -158,6 +159,16 @@ export function SettingsView() {
     useAppStore.getState().setAuthLocked(true);
   };
 
+  const handleLogoutEverywhere = async () => {
+    if (!window.confirm("所有已登录的手机和浏览器都会退出，需要重新输入口令。继续吗？")) return;
+    try {
+      await logoutAllDevices();
+      useAppStore.getState().setAuthLocked(true);
+    } catch (err) {
+      pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
+    }
+  };
+
   const handleSaveAi = async () => {
     try {
       setAiConfig(await dataClient.saveAiConfig(aiDraft));
@@ -286,14 +297,23 @@ export function SettingsView() {
                 <p className="font-medium text-ink">当前服务：{window.location.origin}</p>
                 <p className="text-ink-muted">所有改动实时写入 VPS 数据库，并与 Mac 桌面端同步。</p>
               </div>
-              <button
-                type="button"
-                onClick={() => void handleWebLogout()}
-                className="inline-flex items-center gap-1 rounded-full border border-hairline bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-dangerink-soft hover:text-dangerink"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                退出登录
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => void handleWebLogout()}
+                  className="inline-flex items-center gap-1 rounded-full border border-hairline bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-dangerink-soft hover:text-dangerink"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  退出登录
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleLogoutEverywhere()}
+                  className="rounded-full px-3 py-1.5 text-xs text-ink-muted hover:bg-dangerink-soft hover:text-dangerink"
+                >
+                  全部设备退出
+                </button>
+              </div>
             </div>
           ) : (
             <>
@@ -803,7 +823,22 @@ function PlannerSettingsCard({ draft, setDraft, hours, setHours, save }: {
         ))}
       </div>
       <p className="-mt-2 text-[11px] text-ink-muted">按 {draft.timezone} 切换日期。可填 7.5 小时，暂时减量请在「今天」里调整。</p>
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <label className="space-y-1 text-xs text-ink-muted">
+          新的一天从几点开始
+          <select
+            value={draft.dayStartHour ?? 4}
+            onChange={(e) => setDraft((d) => ({ ...d, dayStartHour: Number(e.target.value) }))}
+            className="w-full rounded-row border border-hairline bg-canvas px-3 py-1.5 text-sm text-ink"
+          >
+            {[0, 1, 2, 3, 4, 5, 6].map((h) => (
+              <option key={h} value={h}>
+                {h === 0 ? "午夜 0 点" : `凌晨 ${h} 点`}
+              </option>
+            ))}
+          </select>
+          <span className="block text-[11px]">之前打卡、计时都算前一天，自动排程也等到这时才开始。</span>
+        </label>
         <label className="space-y-1 text-xs text-ink-muted">
           每天复习预算（分钟）
           <input
@@ -838,6 +873,10 @@ function PlannerSettingsCard({ draft, setDraft, hours, setHours, save }: {
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={draft.autoPlan} onChange={(e) => setDraft((d) => ({ ...d, autoPlan: e.target.checked }))} />
           每天自动按常规排好
+        </label>
+        <label className="flex items-center gap-2" title="最近几天完成量明显低于计划时，先按实际完成量 ×1.3 排，做得好会自动放宽">
+          <input type="checkbox" checked={draft.adaptiveCapacity ?? true} onChange={(e) => setDraft((d) => ({ ...d, adaptiveCapacity: e.target.checked }))} />
+          按最近完成量自动收紧容量
         </label>
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={draft.autoBrief} onChange={(e) => setDraft((d) => ({ ...d, autoBrief: e.target.checked }))} />

@@ -30,6 +30,10 @@ export interface AppSettings {
   autoReflect: boolean;
   surpriseLevel: number;
   mascotName: string;
+  /** Size today to what recent days actually finished (when they fell well short of plan). */
+  adaptiveCapacity: boolean;
+  /** Hour (0–8) at which a new planner day starts; before it, it's still "yesterday". */
+  dayStartHour: number;
 }
 
 export interface ModelProfile {
@@ -186,6 +190,10 @@ export interface TaskMeta {
   hasPrompts?: boolean;
   lite?: boolean;
   overdue?: boolean;
+  /** Days since this routine was last worked on (set when ≥ 3). */
+  staleDays?: number;
+  /** Pulled back from 今天先不排 by the user. */
+  pulledBack?: boolean;
   reviewStage?: number;
   content?: string;
   [k: string]: unknown;
@@ -238,6 +246,10 @@ export interface DayPlanBundle {
   capacityMinutes: number;
   reviewBacklog: number;
   stickerCount: number;
+  /** Routine sessions left out of today; not tasks until pulled back. */
+  deferredItems: DraftItem[];
+  /** Why today's capacity is smaller than the weekday setting, if it is. */
+  loadNote: string | null;
 }
 
 export interface MarkdownApplySummary {
@@ -722,6 +734,19 @@ export interface DayPlanDraft {
   notes: string[];
   skipped: string[];
   reviewBacklog: number;
+  deferred: DraftItem[];
+  loadNote: string | null;
+  capacityManual: boolean;
+}
+
+export interface RoutineHealth {
+  goalId: string;
+  title: string;
+  planned: number;
+  done: number;
+  droppedStreak: number;
+  lastDone: string | null;
+  status: "ok" | "slipping" | "stalled";
 }
 
 export interface ApplyDraftResult {
@@ -830,6 +855,8 @@ export interface AgentRunRecord {
   undoable: boolean;
   tokensIn: number;
   tokensOut: number;
+  /** Input tokens served from the provider's prompt cache. */
+  tokensCached?: number;
   error: string | null;
   createdAt: string;
   updatedAt: string;

@@ -2,11 +2,13 @@ pub mod rpc;
 
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::extract::{DefaultBodyLimit, Path, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Request, State};
 use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, COOKIE, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
@@ -31,6 +33,12 @@ use dailytodo_core::models::AgentEvent;
 use crate::rpc::RpcContext;
 
 const SESSION_COOKIE: &str = "dailytodo_session";
+/// Sessions last 90 days and are renewed when used in their second half.
+const SESSION_TTL_SECS: i64 = 90 * 24 * 3600;
+const KV_SESSION_EPOCH: &str = "server_session_epoch";
+/// Set by our own middleware from the TCP peer (and a trusted local proxy's headers).
+/// Any value a client sends under this name is overwritten.
+const CLIENT_KEY_HEADER: &str = "x-dailytodo-client-key";
 const MAX_AUTH_FAILURES: usize = 5;
 const AUTH_FAILURE_WINDOW: Duration = Duration::from_secs(15 * 60);
 
@@ -78,7 +86,16 @@ impl AuthThrottle {
     }
 }
 
-fn client_ip_key(headers: &HeaderMap) -> String {
+/// Who is knocking, for login throttling.
+///
+/// Forwarded headers are only believed when the TCP peer is a local reverse proxy
+/// (loopback): nginx appends the real client as the last `X-Forwarded-For` entry.
+/// When the server is exposed directly, the peer address is used and spoofed
+/// headers are ignored.
+fn client_ip_key(headers: &HeaderMap, peer: Option<IpAddr>) -> String {
+    if let Some(ip) = peer.filter(|ip| !ip.is_loopback()) {
+        return ip.to_string();
+    }
     if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
         if let Some(last) = xff.split(',').map(str::trim).rfind(|s| !s.is_empty()) {
             return last.to_string();
@@ -90,7 +107,30 @@ fn client_ip_key(headers: &HeaderMap) -> String {
             return trimmed.to_string();
         }
     }
-    "local".to_string()
+    peer.map(|ip| ip.to_string()).unwrap_or_else(|| "local".to_string())
+}
+
+fn client_key(headers: &HeaderMap) -> String {
+    headers
+        .get(CLIENT_KEY_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("local")
+        .to_string()
+}
+
+async fn tag_client(mut req: Request, next: Next) -> Response {
+    let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip());
+    let key = client_ip_key(req.headers(), peer);
+    let value = HeaderValue::from_str(&key).unwrap_or_else(|_| HeaderValue::from_static("unknown"));
+    req.headers_mut().insert(HeaderName::from_static(CLIENT_KEY_HEADER), value);
+    next.run(req).await
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -112,12 +152,15 @@ pub struct ServerState {
     pub auth_token: Option<String>,
     pub events: broadcast::Sender<StreamEvent>,
     throttle: Arc<Mutex<AuthThrottle>>,
+    /// Bumped by "sign out everywhere"; sessions from older epochs stop working.
+    session_epoch: Arc<AtomicU64>,
 }
 
 impl ServerState {
     pub fn new(conn: Connection, data_dir: PathBuf, auth_token: Option<String>) -> Self {
         let (tx, _) = broadcast::channel::<StreamEvent>(256);
         let emit_tx = tx.clone();
+        let epoch = dailytodo_core::db::get_kv::<u64>(&conn, KV_SESSION_EPOCH).ok().flatten().unwrap_or(0);
         let rpc = Arc::new(RpcContext {
             conn: Arc::new(Mutex::new(conn)),
             data_dir,
@@ -130,6 +173,7 @@ impl ServerState {
             auth_token: auth_token.filter(|t| !t.trim().is_empty()),
             events: tx,
             throttle: Arc::new(Mutex::new(AuthThrottle::default())),
+            session_epoch: Arc::new(AtomicU64::new(epoch)),
         }
     }
 
@@ -150,7 +194,7 @@ impl ServerState {
             return None;
         }
         if headers.contains_key(AUTHORIZATION) {
-            let ip = client_ip_key(headers);
+            let ip = client_key(headers);
             if self.is_throttled(&ip) {
                 return Some(
                     (
@@ -165,9 +209,40 @@ impl ServerState {
         Some((StatusCode::UNAUTHORIZED, Json(json!({ "error": unauth_msg }))).into_response())
     }
 
-    fn session_mac(&self) -> Option<String> {
+    fn session_mac(&self, exp: i64, epoch: u64) -> Option<String> {
         let token = self.auth_token.as_deref()?;
-        Some(hmac_sha256_hex(token.as_bytes(), b"dailytodo-session-v1"))
+        Some(hmac_sha256_hex(token.as_bytes(), format!("dailytodo-session-v2|{exp}|{epoch}").as_bytes()))
+    }
+
+    /// `v2.<expires_unix>.<epoch>.<hmac>`: expires on its own, and every session can be
+    /// revoked at once (logout-all bumps the epoch; changing the token also kills them).
+    fn new_session_cookie(&self) -> Option<String> {
+        let exp = unix_now() + SESSION_TTL_SECS;
+        let epoch = self.session_epoch.load(Ordering::SeqCst);
+        Some(format!("v2.{exp}.{epoch}.{}", self.session_mac(exp, epoch)?))
+    }
+
+    /// Returns the session's expiry if the cookie is valid now.
+    fn verify_session(&self, value: &str) -> Option<i64> {
+        let mut it = value.split('.');
+        let (Some("v2"), Some(exp), Some(epoch), Some(mac), None) = (it.next(), it.next(), it.next(), it.next(), it.next()) else {
+            return None;
+        };
+        let exp: i64 = exp.parse().ok()?;
+        let epoch: u64 = epoch.parse().ok()?;
+        if exp <= unix_now() || epoch != self.session_epoch.load(Ordering::SeqCst) {
+            return None;
+        }
+        let expected = self.session_mac(exp, epoch)?;
+        ct_eq(mac.as_bytes(), expected.as_bytes()).then_some(exp)
+    }
+
+    fn session_from_headers(&self, headers: &HeaderMap) -> Option<i64> {
+        let cookie_hdr = headers.get(COOKIE).and_then(|v| v.to_str().ok())?;
+        cookie_hdr
+            .split(';')
+            .filter_map(|part| part.trim().strip_prefix(&format!("{SESSION_COOKIE}=")))
+            .find_map(|val| self.verify_session(val.trim()))
     }
 
     fn is_authorized(&self, headers: &HeaderMap) -> bool {
@@ -181,20 +256,22 @@ impl ServerState {
                 }
             }
         }
-        if let Some(expected_cookie) = self.session_mac() {
-            if let Some(cookie_hdr) = headers.get(COOKIE).and_then(|v| v.to_str().ok()) {
-                for part in cookie_hdr.split(';') {
-                    let trimmed = part.trim();
-                    if let Some(val) = trimmed.strip_prefix(&format!("{SESSION_COOKIE}=")) {
-                        if ct_eq(val.trim().as_bytes(), expected_cookie.as_bytes()) {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-        false
+        self.session_from_headers(headers).is_some()
     }
+
+    fn revoke_all_sessions(&self) {
+        let next = self.session_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        let conn = self.rpc.conn.lock();
+        let _ = dailytodo_core::db::set_kv(&conn, KV_SESSION_EPOCH, &next, "local_only");
+    }
+}
+
+fn session_cookie_header(value: &str, headers: &HeaderMap) -> Option<HeaderValue> {
+    let secure = if is_https_request(headers) { "; Secure" } else { "" };
+    HeaderValue::from_str(&format!(
+        "{SESSION_COOKIE}={value}; HttpOnly; Path=/; SameSite=Lax; Max-Age={SESSION_TTL_SECS}{secure}"
+    ))
+    .ok()
 }
 
 fn ct_eq(a: &[u8], b: &[u8]) -> bool {
@@ -263,6 +340,7 @@ pub fn build_router(state: ServerState, dist_dir: Option<PathBuf>) -> Router {
         .route("/api/auth/me", get(auth_me))
         .route("/api/auth/login", post(auth_login))
         .route("/api/auth/logout", post(auth_logout))
+        .route("/api/auth/logout-all", post(auth_logout_all))
         .route("/api/rpc/{method}", post(rpc_handler))
         .route("/api/events", get(events_handler))
         .route("/api/attachments/{id}", get(attachment_handler))
@@ -277,12 +355,25 @@ pub fn build_router(state: ServerState, dist_dir: Option<PathBuf>) -> Router {
     } else {
         api
     };
-    router.layer(middleware::from_fn(security_headers))
+    router
+        .layer(middleware::from_fn(tag_client))
+        .layer(middleware::from_fn(security_headers))
 }
 
+/// Same-origin only: the PWA loads nothing from other hosts (the AI key stays on the server).
+const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
 async fn security_headers(req: Request, next: Next) -> Response {
+    let https = is_https_request(req.headers());
     let mut resp = next.run(req).await;
     let h = resp.headers_mut();
+    h.insert(HeaderName::from_static("content-security-policy"), HeaderValue::from_static(CSP));
+    if https {
+        h.insert(
+            HeaderName::from_static("strict-transport-security"),
+            HeaderValue::from_static("max-age=31536000"),
+        );
+    }
     h.insert(
         HeaderName::from_static("x-robots-tag"),
         HeaderValue::from_static("noindex, nofollow, noarchive"),
@@ -317,7 +408,15 @@ async fn health() -> impl IntoResponse {
 async fn auth_me(State(state): State<ServerState>, headers: HeaderMap) -> Response {
     let required = state.auth_token.is_some();
     if state.is_authorized(&headers) {
-        (StatusCode::OK, Json(json!({ "authenticated": true, "authRequired": required }))).into_response()
+        let mut resp = (StatusCode::OK, Json(json!({ "authenticated": true, "authRequired": required }))).into_response();
+        // Sliding renewal: a session used in its second half gets a fresh 90 days.
+        let renew = state.session_from_headers(&headers).is_some_and(|exp| exp - unix_now() < SESSION_TTL_SECS / 2);
+        if renew {
+            if let Some(val) = state.new_session_cookie().and_then(|c| session_cookie_header(&c, &headers)) {
+                resp.headers_mut().insert(SET_COOKIE, val);
+            }
+        }
+        resp
     } else {
         (
             StatusCode::UNAUTHORIZED,
@@ -340,7 +439,7 @@ async fn auth_login(
     let Some(expected) = state.auth_token.as_deref() else {
         return (StatusCode::OK, Json(json!({ "authenticated": true }))).into_response();
     };
-    let ip = client_ip_key(&headers);
+    let ip = client_key(&headers);
     if state.is_throttled(&ip) {
         return (
             StatusCode::TOO_MANY_REQUESTS,
@@ -358,13 +457,8 @@ async fn auth_login(
             .into_response();
     }
     state.clear_auth_failures(&ip);
-    let mac = state.session_mac().unwrap_or_default();
-    let secure = if is_https_request(&headers) { "; Secure" } else { "" };
-    let cookie = format!(
-        "{SESSION_COOKIE}={mac}; HttpOnly; Path=/; SameSite=Lax; Max-Age=7776000{secure}"
-    );
     let mut resp = (StatusCode::OK, Json(json!({ "authenticated": true }))).into_response();
-    if let Ok(val) = HeaderValue::from_str(&cookie) {
+    if let Some(val) = state.new_session_cookie().and_then(|c| session_cookie_header(&c, &headers)) {
         resp.headers_mut().insert(SET_COOKIE, val);
     }
     resp
@@ -378,6 +472,15 @@ async fn auth_logout(headers: HeaderMap) -> Response {
         resp.headers_mut().insert(SET_COOKIE, val);
     }
     resp
+}
+
+/// Signs out every device (e.g. after losing a phone). Needs a valid session or token.
+async fn auth_logout_all(State(state): State<ServerState>, headers: HeaderMap) -> Response {
+    if let Some(resp) = state.guard_request(&headers, "未登录") {
+        return resp;
+    }
+    state.revoke_all_sessions();
+    auth_logout(headers).await
 }
 
 async fn rpc_handler(
@@ -437,9 +540,12 @@ async fn events_handler(State(state): State<ServerState>, headers: HeaderMap) ->
         }
         Err(_) => None,
     });
-    Sse::new(stream)
+    let mut resp = Sse::new(stream)
         .keep_alive(KeepAlive::new().interval(Duration::from_secs(20)).text("ping"))
-        .into_response()
+        .into_response();
+    // Tell nginx not to buffer the event stream (no proxy config needed).
+    resp.headers_mut().insert(HeaderName::from_static("x-accel-buffering"), HeaderValue::from_static("no"));
+    resp
 }
 
 async fn attachment_handler(
@@ -480,6 +586,60 @@ async fn attachment_handler(
         HeaderValue::from_static("private, max-age=86400"),
     );
     resp
+}
+
+/// Writes `dailytodo-YYYY-MM-DD.sqlite` into `dir` once per day (SQLite `VACUUM INTO`,
+/// a consistent snapshot even while the app is in use) and keeps the newest `keep`.
+pub fn backup_once(conn: &Connection, dir: &std::path::Path, day: &str, keep: usize) -> Result<Option<PathBuf>, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("创建备份目录失败: {e}"))?;
+    let target = dir.join(format!("dailytodo-{day}.sqlite"));
+    let created = if target.exists() {
+        None
+    } else {
+        let tmp = dir.join(format!(".dailytodo-{day}.sqlite.part"));
+        let _ = std::fs::remove_file(&tmp);
+        conn.execute("VACUUM INTO ?1", [tmp.to_string_lossy().as_ref()])
+            .map_err(|e| format!("备份失败: {e}"))?;
+        std::fs::rename(&tmp, &target).map_err(|e| format!("备份改名失败: {e}"))?;
+        Some(target)
+    };
+    let mut snapshots: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map_err(|e| e.to_string())?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("dailytodo-") && n.ends_with(".sqlite"))
+        })
+        .collect();
+    snapshots.sort();
+    let excess = snapshots.len().saturating_sub(keep.max(1));
+    for old in snapshots.into_iter().take(excess) {
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(created)
+}
+
+/// Checks hourly and takes the day's snapshot once.
+pub fn spawn_daily_backups(state: &ServerState, dir: PathBuf, keep: usize) {
+    let conn = state.rpc.conn.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(3600));
+        loop {
+            tick.tick().await;
+            let result = {
+                let c = conn.lock();
+                dailytodo_core::db::today_date_by_settings(&c)
+                    .map(dailytodo_core::db::ymd)
+                    .and_then(|day| backup_once(&c, &dir, &day, keep))
+            };
+            match result {
+                Ok(Some(path)) => println!("已备份数据库到 {}", path.display()),
+                Ok(None) => {}
+                Err(e) => eprintln!("{e}"),
+            }
+        }
+    });
 }
 
 #[cfg(test)]
@@ -780,6 +940,70 @@ mod tests {
             .unwrap();
         assert_eq!(other.status(), StatusCode::OK);
 
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn forwarded_headers_only_count_behind_a_local_proxy() {
+        let mut h = HeaderMap::new();
+        h.insert("x-forwarded-for", HeaderValue::from_static("1.1.1.1, 203.0.113.9"));
+        let local: IpAddr = "127.0.0.1".parse().unwrap();
+        let remote: IpAddr = "198.51.100.7".parse().unwrap();
+        assert_eq!(client_ip_key(&h, Some(local)), "203.0.113.9");
+        assert_eq!(client_ip_key(&h, Some(remote)), "198.51.100.7", "a direct client can't spoof its address");
+        assert_eq!(client_ip_key(&HeaderMap::new(), Some(remote)), "198.51.100.7");
+    }
+
+    #[tokio::test]
+    async fn sessions_expire_reject_old_format_and_can_all_be_revoked() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let dir = std::env::temp_dir().join(format!("dailytodo_srv_test_{}", uuid::Uuid::new_v4()));
+        let state = ServerState::new(conn, dir.clone(), Some("tok".into()));
+        let cookie = state.new_session_cookie().unwrap();
+        let with = |v: &str| {
+            let mut h = HeaderMap::new();
+            h.insert(COOKIE, HeaderValue::from_str(&format!("{SESSION_COOKIE}={v}")).unwrap());
+            h
+        };
+        assert!(state.is_authorized(&with(&cookie)));
+        // The v1 cookie was a fixed value that never expired.
+        let v1 = hmac_sha256_hex(b"tok", b"dailytodo-session-v1");
+        assert!(!state.is_authorized(&with(&v1)));
+        // Expired or tampered sessions fail.
+        let past = unix_now() - 10;
+        let expired = format!("v2.{past}.0.{}", state.session_mac(past, 0).unwrap());
+        assert!(!state.is_authorized(&with(&expired)));
+        let far = unix_now() + 10 * SESSION_TTL_SECS;
+        let forged = format!("v2.{far}.0.{}", cookie.rsplit('.').next().unwrap());
+        assert!(!state.is_authorized(&with(&forged)));
+        // Sign out everywhere, persisted across restarts.
+        state.revoke_all_sessions();
+        assert!(!state.is_authorized(&with(&cookie)));
+        assert!(state.is_authorized(&with(&state.new_session_cookie().unwrap())));
+        let epoch: u64 = dailytodo_core::db::get_kv(&state.rpc.conn.lock(), KV_SESSION_EPOCH).unwrap().unwrap();
+        assert_eq!(epoch, 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn daily_backup_is_taken_once_and_old_ones_are_pruned() {
+        let dir = std::env::temp_dir().join(format!("dailytodo_backup_test_{}", uuid::Uuid::new_v4()));
+        let db_path = dir.join("live.sqlite");
+        std::fs::create_dir_all(&dir).unwrap();
+        let conn = Connection::open(&db_path).unwrap();
+        init_schema(&conn).unwrap();
+        let bdir = dir.join("backups");
+        for day in ["2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13"] {
+            assert!(backup_once(&conn, &bdir, day, 3).unwrap().is_some());
+        }
+        assert!(backup_once(&conn, &bdir, "2026-12-13", 3).unwrap().is_none(), "one snapshot per day");
+        let mut names: Vec<String> = std::fs::read_dir(&bdir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        assert_eq!(names, ["dailytodo-2026-12-11.sqlite", "dailytodo-2026-12-12.sqlite", "dailytodo-2026-12-13.sqlite"]);
+        let snap = Connection::open(bdir.join("dailytodo-2026-12-13.sqlite")).unwrap();
+        let n: i64 = snap.query_row("SELECT COUNT(*) FROM sections", [], |r| r.get(0)).unwrap();
+        assert!(n > 0, "snapshot holds the data");
         let _ = std::fs::remove_dir_all(dir);
     }
 

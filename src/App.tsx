@@ -157,12 +157,13 @@ export default function App() {
     document.documentElement.style.setProperty("--font-scale", String(settings.fontScale || 1));
   }, [settings.themeMode, settings.fontScale]);
 
-  // Midnight rollover: open the new day (scheduler runs once, stale routine instances expire).
+  // Day rollover at the configured day-start hour (default 04:00): open the new day
+  // (scheduler runs once, stale routine instances expire).
   useEffect(() => {
     if (!initialized) return;
     let pending = false;
     const checkDay = async () => {
-      const nowDay = todayYmd(settings.timezone);
+      const nowDay = todayYmd(settings.timezone, new Date(), settings.dayStartHour);
       if (pending || !todayDate || nowDay === todayDate) return;
       pending = true;
       try {
@@ -182,7 +183,7 @@ export default function App() {
       window.clearInterval(timer);
       window.removeEventListener("focus", checkDay);
     };
-  }, [initialized, settings.timezone, todayDate, initDay]);
+  }, [initialized, settings.timezone, settings.dayStartHour, todayDate, initDay]);
 
   useEffect(() => {
     if (!isTauri) return;

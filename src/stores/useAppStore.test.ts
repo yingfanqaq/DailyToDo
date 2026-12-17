@@ -35,6 +35,8 @@ afterEach(() => {
 });
 
 it("does not reset a running session and flushes it once before completion", async () => {
+  // Day turns over at midnight here, so the session is split across two days.
+  useAppStore.setState({ settings: { ...useAppStore.getState().settings, dayStartHour: 0 } });
   const store = useAppStore.getState();
   await store.startTimer(task);
   vi.advanceTimersByTime(10 * 60000);
@@ -47,6 +49,15 @@ it("does not reset a running session and flushes it once before completion", asy
   expect(useAppStore.getState().timer).toBeNull();
   await store.stopTimer(true);
   expect(dataClient.saveFocus).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a late-night session on the evening it started when the day starts at 4:00", async () => {
+  useAppStore.setState({ settings: { ...useAppStore.getState().settings, dayStartHour: 4 } });
+  const store = useAppStore.getState();
+  await store.startTimer(task); // 23:50 in Shanghai
+  vi.advanceTimersByTime(25 * 60000); // 00:15
+  await store.completeTask(task, true);
+  expect(dataClient.saveFocus).toHaveBeenCalledWith("abc", { "2026-12-14": 25 });
 });
 
 it("keeps unsaved time available after a failed write", async () => {

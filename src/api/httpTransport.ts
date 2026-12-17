@@ -329,6 +329,18 @@ export async function logoutFromServer(baseUrl = ""): Promise<void> {
   }).catch(() => undefined);
 }
 
+/** Signs out every device logged in to this server (sessions are revoked server-side). */
+export async function logoutAllDevices(baseUrl = ""): Promise<void> {
+  const base = cleanBaseUrl(baseUrl);
+  const res = await fetch(`${base}/api/auth/logout-all`, { method: "POST", credentials: "include" });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error || `操作失败 (${res.status})`);
+  }
+  stopEventStream();
+  clearAttachmentCache();
+}
+
 // ── Attachment URL resolution across Local Tauri / PWA Cookie / Tauri Remote Bearer ──
 
 const attachmentBlobCache = new Map<string, string>();
@@ -514,6 +526,8 @@ export const httpClient: DataClient = {
     rpcCall("preview_day_plan_cmd", { date, energy, capacityMinutes }),
   applyDayPlan: (date, energy, capacityMinutes) =>
     rpcCall("apply_day_plan_cmd", { date, energy, capacityMinutes }),
+  pullDeferred: (date, autoKey) => rpcCall("pull_deferred_cmd", { date, autoKey }),
+  routineHealth: () => rpcCall("routine_health_cmd"),
   completeTaskEx: (taskId, done, note, actualMinutes, makeReview, completedParts) =>
     rpcCall("complete_task_ex_cmd", { taskId, done, note, actualMinutes, makeReview, completedParts }),
   completeTaskGroup: (taskIds, done) => rpcCall("complete_task_group_cmd", { taskIds, done }),

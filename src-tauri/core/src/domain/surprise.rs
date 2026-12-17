@@ -71,7 +71,8 @@ fn insert(conn: &Connection, entry: &(&str, &str, &str, &str), reason: &str) -> 
 
 fn drops_today(conn: &Connection, reason_like: &str) -> CmdResult<i64> {
     let today = today_date_by_settings(conn)?;
-    let tz = get_app_settings(conn)?.timezone;
+    let st = get_app_settings(conn)?;
+    let (tz, start_hour) = (st.timezone, st.day_start_hour);
     // Cover both sides of midnight, including daylight-saving transitions.
     let mut stmt = conn.prepare(
         "SELECT created_at FROM stickers WHERE deleted_at IS NULL AND created_at >= ?1 AND reason LIKE ?2"
@@ -80,7 +81,7 @@ fn drops_today(conn: &Connection, reason_like: &str) -> CmdResult<i64> {
         |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
     let mut count = 0;
     for stamp in stamps {
-        if crate::db::local_date_of(&stamp.map_err(|e| e.to_string())?, &tz) == Some(today) {
+        if crate::db::local_date_of(&stamp.map_err(|e| e.to_string())?, &tz, start_hour) == Some(today) {
             count += 1;
         }
     }

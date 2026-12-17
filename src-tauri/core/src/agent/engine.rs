@@ -13,7 +13,7 @@ use rusqlite::Connection;
 use serde_json::{json, Value};
 
 use super::llm::{ChatMessage, ChatRequest, ToolCall};
-use super::prompts::{subagent_system_prompt, system_prompt};
+use super::prompts::{subagent_system_prompt, system_prompt, turn_context};
 use super::router::{normalize_config, resolve_profile, ProviderFactory, Purpose};
 use super::store;
 use super::tools::{self, ToolSet};
@@ -336,6 +336,8 @@ pub async fn run_agent(deps: &AgentDeps, req: RunRequest, emit: Emit<'_>) -> Cmd
                 },
             )?;
         }
+        // Volatile facts go last so the system prompt + history stay a cacheable prefix.
+        msgs.push(ChatMessage::system(turn_context(&conn)?));
         msgs.push(user);
         (rp, run_id, thread_id, msgs)
     };
@@ -376,8 +378,13 @@ pub async fn run_agent(deps: &AgentDeps, req: RunRequest, emit: Emit<'_>) -> Cmd
         };
         let resp = match provider.chat(request.clone()).await {
             Ok(r) => r,
-            Err(e) if step == 0 && e.contains("400") && messages.len() > 2 => {
-                let fresh = vec![messages[0].clone(), messages[messages.len() - 1].clone()];
+            Err(e) if step == 0 && e.contains("400") && messages.len() > 3 => {
+                // Drop the replayed history, keep system prompt + turn context + the new message.
+                let fresh = vec![
+                    messages[0].clone(),
+                    messages[messages.len() - 2].clone(),
+                    messages[messages.len() - 1].clone(),
+                ];
                 messages = fresh.clone();
                 match provider.chat(ChatRequest { messages: fresh, ..request }).await {
                     Ok(r) => r,
@@ -388,6 +395,10 @@ pub async fn run_agent(deps: &AgentDeps, req: RunRequest, emit: Emit<'_>) -> Cmd
         };
         tin += resp.usage.prompt_tokens;
         tout += resp.usage.completion_tokens;
+        if resp.usage.cached_tokens > 0 {
+            let conn = deps.db.lock();
+            store::add_run_cached_tokens(&conn, &run_id, resp.usage.cached_tokens)?;
+        }
         let msg = resp.message;
 
         // Check confirmation interception (weekly planning batch preview OR explicit negation guard).

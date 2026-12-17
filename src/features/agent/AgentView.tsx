@@ -390,8 +390,22 @@ function MessageRow({ m, run, onUndo }: { m: AgentMessageRecord; run?: AgentRunR
         )}
         <AssistantBubble text={m.content} />
         {run && <RunChanges run={run} onUndo={onUndo} />}
+        {run && run.tokensIn > 0 && <TokenLine run={run} />}
       </div>
     </div>
+  );
+}
+
+/** Cost hint for a run: how much of the input DeepSeek served from its prompt cache. */
+function TokenLine({ run }: { run: AgentRunRecord }) {
+  const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+  const cached = run.tokensCached ?? 0;
+  const pct = run.tokensIn > 0 ? Math.round((cached / run.tokensIn) * 100) : 0;
+  return (
+    <p className="mt-1.5 text-[10px] text-ink-muted num" title="缓存命中的输入按约 1/10 计费">
+      输入 {k(run.tokensIn)}
+      {cached > 0 && ` · 缓存命中 ${pct}%`} · 输出 {k(run.tokensOut)}
+    </p>
   );
 }
 

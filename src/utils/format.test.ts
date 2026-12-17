@@ -9,6 +9,12 @@ it("uses the configured day for rollover and thread selection", () => {
   expect(todayYmd("America/Los_Angeles", instant)).toBe("2026-12-13");
 });
 
+it("keeps the small hours on the previous planner day", () => {
+  const lateNight = new Date("2026-12-13T16:40:00Z"); // 00:40 in Shanghai on the 14th
+  expect(todayYmd("Asia/Shanghai", lateNight, 4)).toBe("2026-12-13");
+  expect(todayYmd("Asia/Shanghai", new Date("2026-12-13T20:05:00Z"), 4)).toBe("2026-12-14"); // 04:05
+});
+
 function makeTask(overrides: Partial<TaskItem>): TaskItem {
   return {
     id: "t1",

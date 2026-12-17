@@ -213,7 +213,8 @@ fn ensure_week_depth(conn: &Connection, goal: &Goal, week_start: NaiveDate, pers
     let prev_ws = ymd(prev_start);
     let prev_end = ymd(prev_start + Duration::days(6));
     // Only carry over if the routine existed for the whole previous week.
-    let created = crate::db::local_date_of(&goal.created_at, &crate::db::get_app_settings(conn)?.timezone);
+    let st = crate::db::get_app_settings(conn)?;
+    let created = crate::db::local_date_of(&goal.created_at, &st.timezone, st.day_start_hour);
     let had_prev_week = created.is_some_and(|day| day < prev_start);
     let prev_row = get_week_row(conn, &goal.id, &prev_ws)?;
     let prev_target = prev_row.as_ref().map(|r| r.target_minutes).unwrap_or(base);

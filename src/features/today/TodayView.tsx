@@ -3,8 +3,10 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   BatteryLow,
   CalendarDays,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Gauge,
   FileCode2,
   Hourglass,
   ListChecks,
@@ -21,7 +23,7 @@ import { Mascot } from "../../components/Mascot";
 import { EmptyPaper, MarkdownView, SectionDot } from "../../components/PaperUI";
 import { useMascotMood } from "../../hooks/useMascotMood";
 import { useAppStore } from "../../stores/useAppStore";
-import type { FeelingType, Section, TaskItem } from "../../types";
+import type { DraftItem, FeelingType, Section, TaskItem } from "../../types";
 import { addDaysYmd, FEELING_META, formatMinutes } from "../../utils/format";
 import { LiveSteps, RunChanges } from "../agent/AgentBits";
 import { ConfirmationCards } from "../agent/ConfirmationCards";
@@ -304,6 +306,12 @@ export function TodayView({ mdModeToggleSignal }: TodayViewProps) {
             <span className="text-ramune">另有碎片 {formatMinutes(fragment)} / {formatMinutes(fragmentPlanned)}</span>
             {bonus > 0 && <span>余力投入 {formatMinutes(bonus)}</span>}
           </div>
+          {dayBundle.loadNote && (
+            <p className="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-ink-muted">
+              <Gauge className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amberink" />
+              <span>{dayBundle.loadNote}</span>
+            </p>
+          )}
         </div>
         <div className="relative flex items-center gap-1.5">
           <button
@@ -389,6 +397,7 @@ export function TodayView({ mdModeToggleSignal }: TodayViewProps) {
           <Lane title="进行中的多日任务" hint="每天推进一点，做完就勾掉" tasks={lanes.multi} sections={dayBundle.sections} date={date} onChanged={onChanged} accent="text-amberink" />
           <SectionLanes tasks={lanes.routine} sections={dayBundle.sections} date={date} onChanged={onChanged} />
           <Lane title="余力" hint="有空再做，没做不扣分" tasks={lanes.bonus} sections={dayBundle.sections} date={date} onChanged={onChanged} accent="text-ink-muted" />
+          {date >= todayDate && <DeferredLane items={dayBundle.deferredItems ?? []} sections={dayBundle.sections} date={date} onChanged={onChanged} />}
         </div>
       )}
 
@@ -492,6 +501,68 @@ function Lane({
           <TaskRow key={t.id} task={t} sections={sections} viewDate={date} onChanged={onChanged} />
         ))}
       </div>
+    </section>
+  );
+}
+
+/** Sessions the scheduler left out today. Collapsed: they're there if wanted, not a to-do list. */
+function DeferredLane({ items, sections, date, onChanged }: { items: DraftItem[]; sections: Section[]; date: string; onChanged: () => Promise<void> }) {
+  const pushToast = useAppStore((s) => s.pushToast);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  if (items.length === 0) return null;
+  const total = items.reduce((sum, it) => sum + it.estMinutes, 0);
+  const pull = async (it: DraftItem) => {
+    setBusy(it.autoKey);
+    try {
+      await dataClient.pullDeferred(date, it.autoKey);
+      await onChanged();
+      pushToast({ tone: "success", message: `「${it.title}」排进今天了` });
+    } catch (err) {
+      pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <section>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="mb-2 flex w-full items-baseline gap-2 rounded-row px-1 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-sage"
+      >
+        <h2 className="font-serif text-lg font-bold text-ink-muted">今天先不排</h2>
+        <span className="font-round text-xs text-ink-muted num">
+          {items.length} 项 · {formatMinutes(total)}
+        </span>
+        <span className="text-xs text-ink-muted">今天装不下，想做就拉回来</span>
+        <ChevronDown className={`ml-auto h-4 w-4 self-center text-ink-muted transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && (
+        <div className="paper-card divide-y divide-hairline/70 p-1.5">
+          {items.map((it) => {
+            const sec = sections.find((x) => x.id === it.sectionId);
+            const stale = typeof it.meta?.staleDays === "number" ? it.meta.staleDays : null;
+            return (
+              <div key={it.autoKey} className="flex items-center gap-2.5 px-2.5 py-2">
+                {sec && <SectionDot color={sec.color} size={8} />}
+                <span className="min-w-0 flex-1 truncate text-sm text-ink">{it.title}</span>
+                {stale !== null && <span className="shrink-0 rounded-full bg-amberink-soft px-2 py-0.5 text-[11px] text-amberink">{stale} 天没做</span>}
+                <span className="shrink-0 font-round text-xs text-ink-muted num">{formatMinutes(it.estMinutes)}</span>
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => void pull(it)}
+                  className="shrink-0 rounded-full bg-sage-soft px-2.5 py-1 text-xs font-medium text-sage hover:bg-sage hover:text-white disabled:opacity-50"
+                >
+                  {busy === it.autoKey ? "排进去…" : "拉回今天"}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 }

@@ -15,8 +15,13 @@ export function localClock(timezone?: string, at = new Date()): string {
   }
 }
 
-export function todayYmd(timezone?: string, at = new Date()): string {
-  return localClock(timezone, at).slice(0, 10);
+/**
+ * Calendar date in `timezone`. With `dayStartHour` (0–8) the day turns over at that hour
+ * instead of midnight, matching the backend's planner day.
+ */
+export function todayYmd(timezone?: string, at = new Date(), dayStartHour = 0): string {
+  const shift = Math.min(8, Math.max(0, Math.floor(dayStartHour || 0))) * 3_600_000;
+  return localClock(timezone, new Date(at.getTime() - shift)).slice(0, 10);
 }
 
 export function addDaysYmd(baseYmd: string, deltaDays: number): string {

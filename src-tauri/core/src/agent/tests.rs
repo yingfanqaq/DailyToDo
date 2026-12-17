@@ -58,7 +58,7 @@ fn reply(content: &str, reasoning: Option<&str>, calls: Vec<(&str, String)>) -> 
             tool_call_id: None,
         },
         finish_reason: None,
-        usage: Usage { prompt_tokens: 100, completion_tokens: 20 },
+        usage: Usage { prompt_tokens: 100, completion_tokens: 20, cached_tokens: 0 },
     }
 }
 
@@ -673,7 +673,7 @@ async fn retries_once_without_history_on_a_400() {
             if *n == 2 {
                 return Err("模型接口返回 400 Bad Request: reasoning_content missing".into());
             }
-            assert!(*n != 3 || req.messages.len() == 2, "retry uses fresh context");
+            assert!(*n != 3 || req.messages.len() == 3, "retry keeps system + turn context + message only");
             Ok(reply("ok", None, vec![]))
         }
     }
@@ -819,7 +819,10 @@ async fn agent_state_persona_and_working_notes_injected_updated_and_undone() {
     .unwrap();
     let seen = script.seen.lock();
     assert!(seen[0].messages[0].content.contains("性格与风格："));
-    assert!(seen.last().unwrap().messages[0].content.contains("周三晚上聚餐，周三排轻一点"));
+    // Working notes are per-turn context (sent just before the user message), not part of the cached prefix.
+    let last = seen.last().unwrap();
+    assert!(!last.messages[0].content.contains("周三晚上聚餐"));
+    assert!(last.messages.iter().any(|m| m.role == Role::System && m.content.contains("周三晚上聚餐，周三排轻一点")));
     drop(seen);
 
     let db = deps.db.lock();
@@ -968,9 +971,13 @@ async fn reflect_day_receives_today_chats_journal_and_updates_state() {
     {
         let db = deps.db.lock();
         let t = store::create_thread(&db, "今天对话").unwrap();
-        // Post-midnight Shanghai time (2026-12-14 01:30 CST = 2026-12-13 17:30 UTC) + afternoon CST
+        // After midnight but before the 04:00 day start (2026-12-15 01:30 CST = 2026-12-14 17:30 UTC)
+        // still belongs to the 14th; so does an afternoon message.
         let m1 = store::append_message(&db, &t.id, None, &ChatMessage::user("凌晨一点半睡前聊一句"), None).unwrap();
-        db.execute("UPDATE agent_messages SET created_at='2026-12-13T17:30:00Z' WHERE id=?1", [&m1.id]).unwrap();
+        db.execute("UPDATE agent_messages SET created_at='2026-12-14T17:30:00Z' WHERE id=?1", [&m1.id]).unwrap();
+        // 01:30 CST on the 14th belongs to the 13th and must not leak in.
+        let m0 = store::append_message(&db, &t.id, None, &ChatMessage::user("前一晚的闲聊"), None).unwrap();
+        db.execute("UPDATE agent_messages SET created_at='2026-12-13T17:30:00Z' WHERE id=?1", [&m0.id]).unwrap();
         let m2 = store::append_message(&db, &t.id, None, &ChatMessage::user("今天下午四点才把计划做好，不是因为累"), None).unwrap();
         db.execute("UPDATE agent_messages SET created_at='2026-12-14T08:00:00Z' WHERE id=?1", [&m2.id]).unwrap();
         crate::domain::notes::save_daily_journal(&db, "2026-12-14", "整体效率不错，只是下午才开工。", false).unwrap();
@@ -986,8 +993,9 @@ async fn reflect_day_receives_today_chats_journal_and_updates_state() {
     assert_eq!(run.status, "done");
 
     let seen = script.seen.lock();
-    let user_prompt = &seen[0].messages[1].content;
+    let user_prompt = &seen[0].messages.last().unwrap().content;
     assert!(user_prompt.contains("凌晨一点半睡前聊一句"), "local post-midnight chat must be included");
+    assert!(!user_prompt.contains("前一晚的闲聊"), "the previous night belongs to the previous day");
     assert!(user_prompt.contains("下午四点才把计划做好"));
     assert!(user_prompt.contains("整体效率不错，只是下午才开工"));
     drop(seen);
@@ -1166,4 +1174,35 @@ async fn new_message_and_new_day_auto_clear_abandoned_or_expired_confirmations()
         assert!(super::confirmation::list(&db).unwrap().is_empty());
         assert_eq!(store::get_run(&db, &r3.id).unwrap().unwrap().status, "cancelled");
     }
+}
+
+#[tokio::test]
+async fn follow_up_turns_keep_a_stable_prefix_and_shrink_old_tool_results() {
+    let (deps, script) = setup();
+    script.replies.lock().extend([
+        reply("", None, vec![("list_routines", "{}".into())]),
+        reply("看过了。", None, vec![]),
+        reply("好的。", None, vec![]),
+    ]);
+    let first = run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: None, message: "看看我的常规".into(), max_steps: None }, &|_| {})
+        .await
+        .unwrap();
+    run_agent(&deps, RunRequest { purpose: Purpose::Chat, thread_id: first.thread_id.clone(), message: "谢谢".into(), max_steps: None }, &|_| {})
+        .await
+        .unwrap();
+    let seen = script.seen.lock();
+    let (turn1, turn2) = (&seen[0], seen.last().unwrap());
+    // Same system prompt on both turns: the clock and today's tasks are not in it.
+    assert_eq!(turn1.messages[0].content, turn2.messages[0].content);
+    assert!(!turn1.messages[0].content.contains("## 当前上下文"));
+    // Fresh context sits right before the newest user message.
+    let n = turn2.messages.len();
+    assert_eq!(turn2.messages[n - 1].content, "谢谢");
+    assert!(turn2.messages[n - 2].content.contains("## 当前上下文"));
+    // The first turn's big tool result is replayed in short form.
+    let fresh_tool = turn1.messages.iter().chain(seen[1].messages.iter()).find(|m| m.role == Role::Tool).unwrap();
+    let old_tool = turn2.messages.iter().find(|m| m.role == Role::Tool).unwrap();
+    assert!(fresh_tool.content.chars().count() > 400);
+    assert!(old_tool.content.contains("已截断"));
+    assert!(old_tool.content.chars().count() < 450);
 }

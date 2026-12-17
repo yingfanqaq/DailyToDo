@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use dailytodo_core::db;
-use dailytodo_server::{build_router, ServerState};
+use dailytodo_server::{build_router, spawn_daily_backups, ServerState};
 use rusqlite::Connection;
 
 #[tokio::main]
@@ -52,12 +52,23 @@ async fn main() {
         eprintln!("设置 SQLite PRAGMA 失败: {e}");
         std::process::exit(1);
     }
+    let keep: usize = env::var("DAILYTODO_BACKUP_KEEP").ok().and_then(|v| v.parse().ok()).unwrap_or(14);
+    // Snapshot before migrations run, so an upgrade can always be rolled back.
+    if keep > 0 {
+        let day = chrono::Utc::now().format("%Y-%m-%d").to_string();
+        if let Err(e) = dailytodo_server::backup_once(&conn, &data_dir.join("backups"), &day, keep) {
+            eprintln!("启动前备份失败（继续启动）: {e}");
+        }
+    }
     if let Err(e) = db::init_schema(&conn) {
         eprintln!("初始化数据库失败: {e}");
         std::process::exit(1);
     }
 
     let state = ServerState::new(conn, data_dir.clone(), auth_token);
+    if keep > 0 {
+        spawn_daily_backups(&state, data_dir.join("backups"), keep);
+    }
     let app = build_router(state, dist_dir.clone());
 
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap_or_else(|e| {
@@ -75,7 +86,8 @@ async fn main() {
             .unwrap_or_else(|| "none".into())
     );
 
-    axum::serve(listener, app)
+    // Peer addresses let login throttling ignore spoofed X-Forwarded-For when exposed directly.
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(shutdown_signal())
         .await
         .expect("server error");

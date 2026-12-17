@@ -48,6 +48,7 @@ import type {
   ReviewItem,
   ReviewQueue,
   ReviewRating,
+  RoutineHealth,
   RoutineWeek,
   Sticker,
   TimeLog,
@@ -173,6 +174,10 @@ export interface DataClient {
   ensureDayInitialized: (date?: string, force?: boolean) => Promise<DayPlanBundle>;
   previewDayPlan: (date?: string, energy?: string, capacityMinutes?: number) => Promise<DayPlanDraft>;
   applyDayPlan: (date?: string, energy?: string, capacityMinutes?: number) => Promise<ApplyDraftResult>;
+  /** Puts one item from 今天先不排 back on the day as a normal task. */
+  pullDeferred: (date: string, autoKey: string) => Promise<TaskItem>;
+  /** Planned vs done for each active routine over the last 14 days. */
+  routineHealth: () => Promise<RoutineHealth[]>;
   completeTaskEx: (
     taskId: string,
     done: boolean,

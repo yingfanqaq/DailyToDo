@@ -49,6 +49,7 @@ const CHAT_RULES: &str = r#"## 工作方式
    - 系统里已经存着大量背景：常规计划的完整细则/步骤/课表/提示词模板（`get_routine_detail`）、每日小结与速记（`get_recent_notes_and_journals`）、具体时间流水（`list_time_logs`）、最近几天的历史对话（`get_recent_chats`）、习惯打卡（`list_habits`）、其他日期或搜索任务（`get_day` / `search_tasks`）。
    - 凡是不确定或需要细节的地方，**先主动调工具查清楚**，不要编造，也不要把系统里已经有的信息反问用户。
    - 所有 id 只能来自上下文或工具结果（8 位短 id 即可）。
+   - 「当前上下文」已经包含今天的全部任务、容量、本周预算和常规列表，**不要再调 `get_day` 查今天**；只有查别的日期时才用它。改任务时一步到位（比如直接 `update_task` 改标题+备注），不要先加再删。
 
 2. **明确就干，真歧义才问（支持一句话多任务）**：
    - 用户的明确指令（打卡完成、记时长、改标题/备注、调整课程进度、新增/挪动任务、调整今天容量/重排、调整常规等）**直接调用工具执行**，不要反问“要不要我帮你改”；每次操作都自带一键撤销，放心干脆地执行。
@@ -301,6 +302,41 @@ pub fn context_snapshot(conn: &Connection) -> CmdResult<String> {
             ));
         }
     }
+    let (deferred, load_note) = crate::domain::scheduler::deferred_for(conn, &date)?;
+    if let Some(n) = load_note {
+        out.push(format!("- 今日容量说明：{n}"));
+    }
+    if !deferred.is_empty() {
+        let titles: Vec<String> = deferred.iter().take(8).map(|d| clip_inline(&d.title, 20)).collect();
+        out.push(format!(
+            "- 今天先不排（{} 项，用户想做时用 add_task 带 routine_id 排回今天）：{}",
+            deferred.len(),
+            titles.join("、")
+        ));
+    }
+    let health = crate::domain::scheduler::routine_health(conn, today)?;
+    let mut bad: Vec<_> = health.iter().filter(|h| h.status != "ok").collect();
+    bad.sort_by_key(|h| std::cmp::Reverse((h.status == "stalled", h.dropped_streak)));
+    if !bad.is_empty() {
+        let items: Vec<String> = bad
+            .iter()
+            .take(6)
+            .map(|h| {
+                format!(
+                    "{}（14 天排 {} 次做 {} 次，连续落空 {} 次{}）",
+                    clip_inline(&h.title, 18),
+                    h.planned,
+                    h.done,
+                    h.dropped_streak,
+                    h.last_done.as_deref().map(|d| format!("，上次 {}", &d[5..])).unwrap_or_default()
+                )
+            })
+            .collect();
+        out.push(format!(
+            "- 长期落空的常规（复盘或用户觉得太满时，可建议降频、改成碎片版、暂停或换替代）：{}",
+            items.join("；")
+        ));
+    }
     let tomorrow = ymd(today + Duration::days(1));
     let tmr = list_tasks_active_on(conn, &tomorrow)?
         .into_iter()
@@ -358,7 +394,10 @@ fn kind_label(k: &str) -> &str {
     }
 }
 
-/// Full system prompt. Returns the ids of memories that were injected.
+/// Stable part of the system prompt: persona, rules, profile, long-term memory.
+/// It changes rarely, so DeepSeek's prefix cache can reuse it (and the chat
+/// history after it) across turns. Per-turn facts live in [`turn_context`].
+/// Returns the ids of memories that were injected.
 pub fn system_prompt(conn: &Connection, purpose: Purpose, query_hint: &str) -> CmdResult<(String, Vec<String>)> {
     let settings = get_app_settings(conn)?;
     let agent_state = get_agent_state(conn)?;
@@ -368,13 +407,6 @@ pub fn system_prompt(conn: &Connection, purpose: Purpose, query_hint: &str) -> C
         agent_state.persona.trim()
     )];
     parts.push(rules_for(purpose).to_string());
-    if !agent_state.working_notes.trim().is_empty() {
-        parts.push(format!(
-            "## 你的工作备忘（跨天跟进，办完请用 update_agent_state 清理）\n{}",
-            agent_state.working_notes.trim()
-        ));
-    }
-    parts.push(context_snapshot(conn)?);
     let profile = get_user_context_profile(conn)?;
     if !profile.trim().is_empty() {
         parts.push(format!("## 用户画像\n{}", profile.trim()));
@@ -391,4 +423,19 @@ pub fn system_prompt(conn: &Connection, purpose: Purpose, query_hint: &str) -> C
         ));
     }
     Ok((parts.join("\n\n"), mems.into_iter().map(|m| m.id).collect()))
+}
+
+/// Volatile per-turn context (time, today's tasks, budgets, working notes).
+/// Sent as its own message right before the newest user message and never stored.
+pub fn turn_context(conn: &Connection) -> CmdResult<String> {
+    let agent_state = get_agent_state(conn)?;
+    let mut parts = Vec::new();
+    if !agent_state.working_notes.trim().is_empty() {
+        parts.push(format!(
+            "## 你的工作备忘（跨天跟进，办完请用 update_agent_state 清理）\n{}",
+            agent_state.working_notes.trim()
+        ));
+    }
+    parts.push(context_snapshot(conn)?);
+    Ok(parts.join("\n\n"))
 }

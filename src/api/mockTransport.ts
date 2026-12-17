@@ -16,6 +16,7 @@ import type {
   AppSettings,
   BudgetStatus,
   DayPlanBundle,
+  DraftItem,
   Goal,
   Memory,
   ReviewItem,
@@ -245,8 +246,34 @@ let settings: AppSettings = {
   autoBrief: true,
   autoReflect: true,
   surpriseLevel: 1,
-  mascotName: "团子"
+  mascotName: "团子",
+  adaptiveCapacity: true,
+  dayStartHour: 4
 };
+
+const draft = (title: string, sectionId: string, goalId: string, estMinutes: number, staleDays?: number, slot: "focus" | "fragment" = "focus"): DraftItem => ({
+  autoKey: `routine:${goalId}:${today}`,
+  goalId,
+  reviewItemId: null,
+  sectionId,
+  title,
+  tier: "routine",
+  estMinutes,
+  slot,
+  steps: [],
+  dueDate: null,
+  reason: "每日常规",
+  priority: 3,
+  meta: staleDays ? { staleDays } : {},
+  dayShareMinutes: estMinutes,
+  minMinutes: null,
+  maxMinutes: null
+});
+let deferredItems: DraftItem[] = [
+  draft("3DGS 基础笔记阅读", SCI, "g-notes", 60, 4),
+  draft("阅读练习 · 剑 4–9 一篇文章（不限时）", EN, "g-reading", 40, 3),
+  draft("雅思实战 · 机考打字写作", EN, "g-practice", 45)
+];
 
 let coins = 128;
 let activeTimer: ActiveFocusTimer | null = null;
@@ -292,7 +319,9 @@ function bundle(date = today): DayPlanBundle {
     weekBudgets: budgets,
     capacityMinutes: capacity.get(date) ?? settings.capacityMinutes[(new Date(date).getUTCDay() + 6) % 7],
     reviewBacklog: 1,
-    stickerCount: stickers.length
+    stickerCount: stickers.length,
+    deferredItems: date === today ? deferredItems : [],
+    loadNote: null
   };
 }
 
@@ -403,8 +432,24 @@ const impl: Partial<DataClient> = {
     energy: "normal",
     notes: [],
     skipped: ["「王陆语料库 · 听写一轮」本周还剩 90 分钟，下一次在周四"],
-    reviewBacklog: 1
+    reviewBacklog: 1,
+    deferred: deferredItems,
+    loadNote: null,
+    capacityManual: false
   }),
+  pullDeferred: async (date, autoKey) => {
+    const it = deferredItems.find((d) => d.autoKey === autoKey);
+    if (!it) throw new Error("这一项已经不在「今天先不排」里了");
+    deferredItems = deferredItems.filter((d) => d.autoKey !== autoKey);
+    const t = task({ title: it.title, sectionId: it.sectionId, goalId: it.goalId, estMinutes: it.estMinutes, slot: it.slot, planDate: date, meta: { reason: it.reason, pulledBack: true } });
+    tasks.push(t);
+    return t;
+  },
+  routineHealth: async () => [
+    { goalId: "g-notes", title: "3DGS 基础笔记阅读", planned: 4, done: 0, droppedStreak: 4, lastDone: null, status: "stalled" },
+    { goalId: "g-reading", title: "阅读练习", planned: 5, done: 1, droppedStreak: 3, lastDone: addDays(today, -4), status: "slipping" },
+    { goalId: "g-bbc", title: "BBC 六分钟英语 · 精听 1 篇", planned: 4, done: 4, droppedStreak: 0, lastDone: today, status: "ok" }
+  ],
   listMemories: async () => memories,
   upsertMemory: async (m) => {
     const ex = memories.find((x) => x.id === m.id);

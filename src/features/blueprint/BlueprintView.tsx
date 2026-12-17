@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, Download, Pause, Pencil, Play, Plus, Wand2 }
 import { dataClient } from "../../api/tauriTransport";
 import { EmptyPaper, SectionDot } from "../../components/PaperUI";
 import { useAppStore } from "../../stores/useAppStore";
-import type { BudgetStatus, DayPlanDraft, Goal } from "../../types";
+import type { BudgetStatus, DayPlanDraft, Goal, RoutineHealth } from "../../types";
 import { addDaysYmd, formatMinutes } from "../../utils/format";
 import { cadenceLabel, curriculumProgress, durationLabel, normalizeSpec } from "../../utils/routine";
 import { RoutineEditor } from "./RoutineEditor";
@@ -29,6 +29,7 @@ export function BlueprintView() {
   const [weekOf, setWeekOf] = useState(mondayOf(todayDate));
   const [budget, setBudget] = useState(useAppStore.getState().weekBudget);
   const [editing, setEditing] = useState<Goal | "new" | null>(null);
+  const [health, setHealth] = useState<Record<string, RoutineHealth>>({});
 
   const loadBudget = async (d = weekOf) => {
     try {
@@ -41,6 +42,12 @@ export function BlueprintView() {
   useEffect(() => {
     void refreshBlueprint();
   }, [refreshBlueprint]);
+  useEffect(() => {
+    dataClient
+      .routineHealth()
+      .then((list) => setHealth(Object.fromEntries(list.map((h) => [h.goalId, h]))))
+      .catch(() => setHealth({}));
+  }, [goals.length, todayDate]);
   useEffect(() => {
     void loadBudget(weekOf);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -142,6 +149,7 @@ export function BlueprintView() {
                         )}
                         {g.spec.endDate && <span className="rounded-full bg-subtle px-2 py-px text-ink-muted">到 {g.spec.endDate.slice(5)}</span>}
                         {paused && <span className="rounded-full bg-subtle px-2 py-px text-ink-muted">暂停到 {g.spec.pausedUntil?.slice(5)}</span>}
+                        {!paused && <HealthBadge h={health[g.id]} />}
                       </div>
                     </div>
                     <div className="flex items-center gap-1">
@@ -397,5 +405,24 @@ function PreviewPanel() {
         </div>
       )}
     </section>
+  );
+}
+
+/** Two-week track record: only shown when a routine keeps getting skipped. */
+function HealthBadge({ h }: { h?: RoutineHealth }) {
+  if (!h || h.status === "ok") return null;
+  const stalled = h.status === "stalled";
+  const text = stalled
+    ? h.done === 0
+      ? `两周排了 ${h.planned} 次，一次没做`
+      : `连续 ${h.droppedStreak} 次没做`
+    : `两周做了 ${h.done}/${h.planned} 次`;
+  return (
+    <span
+      title="可以降频、改成碎片版、暂停一阵，或者跟团子说说怎么调"
+      className={`rounded-full px-2 py-px ${stalled ? "bg-terracotta-soft text-terracotta" : "bg-amberink-soft text-amberink"}`}
+    >
+      {text}
+    </span>
   );
 }

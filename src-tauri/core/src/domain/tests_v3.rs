@@ -569,7 +569,8 @@ fn shanghai_midnight_uses_local_day_for_plans_and_stickers() {
     let conn = conn_at(day);
     import_study_plan(&conn).unwrap();
     plan_day(&conn, day, &PlanOptions::default()).unwrap();
-    let stamp = "2026-12-13T16:40:00+00:00";
+    // 04:40 in Shanghai on the 14th is still the 13th in UTC.
+    let stamp = "2026-12-13T20:40:00+00:00";
     conn.execute("UPDATE day_plans SET auto_planned_at=?1", [stamp]).unwrap();
     assert!(ensure_day_initialized(&conn, day, false).unwrap().is_none());
     let task = list_tasks_active_on(&conn, day).unwrap().remove(0);

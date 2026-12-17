@@ -21,3 +21,11 @@ pnpm-debug.log*
 .idea/
 .vscode/
 *.swp
+
+# Personal data: never commit the planner database or its snapshots
+data/
+backups/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite.part

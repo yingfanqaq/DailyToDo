@@ -7,6 +7,12 @@ BUILD_ONLY="${BUILD_ONLY:-0}"
 OUT_DIR="${ROOT_DIR}/src-tauri/target/linux-x86_64"
 OUT_BIN="${OUT_DIR}/dailytodo-server"
 
+if [ ! -f "${ROOT_DIR}/src-tauri/Cargo.lock" ]; then
+  echo "Error: src-tauri/Cargo.lock is missing; the release build uses --locked." >&2
+  echo "       Run 'cargo generate-lockfile' in src-tauri/ (and commit it) first." >&2
+  exit 1
+fi
+
 echo "==> [1/4] Building frontend dist/"
 cd "${ROOT_DIR}"
 npm run build

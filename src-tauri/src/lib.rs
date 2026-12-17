@@ -127,6 +127,8 @@ pub fn run() {
             commands::ensure_day_initialized_cmd,
             commands::preview_day_plan_cmd,
             commands::apply_day_plan_cmd,
+            commands::pull_deferred_cmd,
+            commands::routine_health_cmd,
             commands::complete_task_ex_cmd,
             commands::complete_task_group_cmd,
             commands::start_focus_cmd,

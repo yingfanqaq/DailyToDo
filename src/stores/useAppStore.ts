@@ -195,7 +195,9 @@ const DEFAULT_SETTINGS: AppSettings = {
   autoBrief: true,
   autoReflect: true,
   surpriseLevel: 1,
-  mascotName: "团子"
+  mascotName: "团子",
+  adaptiveCapacity: true,
+  dayStartHour: 4
 };
 
 const DEFAULT_OVERLAY: OverlayState = {
@@ -235,18 +237,20 @@ export function timerElapsedMs(t: FocusTimer | null, now = Date.now()): number {
 }
 
 // Find midnight by calendar day rather than assuming all days are 24 hours.
-function pauseAt(t: FocusTimer, zone: string, now: number): FocusTimer {
+// Days follow the planner's day-start hour, so a session past midnight stays on "today".
+function pauseAt(t: FocusTimer, zone: string, now: number, dayStartHour = 0): FocusTimer {
+  const dayOf = (ms: number) => todayYmd(zone, new Date(ms), dayStartHour);
   const elapsed = { ...t.elapsedByDay };
-  if (!t.elapsedByDay && t.accumulatedMs) elapsed[todayYmd(zone, new Date(t.startedAt || now))] = t.accumulatedMs;
+  if (!t.elapsedByDay && t.accumulatedMs) elapsed[dayOf(t.startedAt || now)] = t.accumulatedMs;
   let from = t.startedAt;
   while (from > 0 && from < now) {
-    const day = todayYmd(zone, new Date(from));
+    const day = dayOf(from);
     let end = now;
-    if (todayYmd(zone, new Date(now - 1)) !== day) {
+    if (dayOf(now - 1) !== day) {
       let lo = from;
       while (end - lo > 1) {
         const mid = Math.floor((lo + end) / 2);
-        if (todayYmd(zone, new Date(mid)) === day) lo = mid;
+        if (dayOf(mid) === day) lo = mid;
         else end = mid;
       }
     }
@@ -909,7 +913,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   pauseTimer: () => {
     const t = get().timer;
     if (!t || t.startedAt === 0) return;
-    const next = pauseAt(t, get().settings.timezone, Date.now());
+    const next = pauseAt(t, get().settings.timezone, Date.now(), get().settings.dayStartHour);
     saveTimer(next);
     set({ timer: next });
     void dataClient.setActiveTimer?.(next)?.catch(() => undefined);
@@ -931,7 +935,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       void dataClient.setActiveTimer?.(null)?.catch(() => undefined);
       return true;
     }
-    const paused = pauseAt(t, get().settings.timezone, Date.now());
+    const paused = pauseAt(t, get().settings.timezone, Date.now(), get().settings.dayStartHour);
     set({ timer: paused, timerBusy: true });
     saveTimer(paused);
     try {

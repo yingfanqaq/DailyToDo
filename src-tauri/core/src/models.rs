@@ -41,6 +41,16 @@ pub struct AppSettings {
     pub surprise_level: i64,
     #[serde(default = "default_mascot_name")]
     pub mascot_name: String,
+    /// When recent days finish well under plan, size the day to what actually gets done.
+    #[serde(default = "default_true")]
+    pub adaptive_capacity: bool,
+    /// Local hour at which a new day starts (0–6). Late nights before it still count as yesterday.
+    #[serde(default = "default_day_start_hour")]
+    pub day_start_hour: i64,
+}
+
+fn default_day_start_hour() -> i64 {
+    4
 }
 
 fn default_capacity() -> Vec<i64> {
@@ -114,6 +124,8 @@ impl Default for AppSettings {
             auto_reflect: true,
             surprise_level: default_surprise(),
             mascot_name: default_mascot_name(),
+            adaptive_capacity: true,
+            day_start_hour: default_day_start_hour(),
         }
     }
 }
@@ -490,6 +502,11 @@ pub struct DayPlanBundle {
     pub review_backlog: i64,
     #[serde(default)]
     pub sticker_count: i64,
+    /// Sessions the scheduler left out today (pull-back candidates).
+    #[serde(default)]
+    pub deferred_items: Vec<DraftItem>,
+    #[serde(default)]
+    pub load_note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1145,6 +1162,39 @@ pub struct DayPlanDraft {
     pub notes: Vec<String>,
     pub skipped: Vec<String>,
     pub review_backlog: i64,
+    /// Routine sessions that did not fit today. Not created as tasks; the UI can pull one back.
+    #[serde(default)]
+    pub deferred: Vec<DraftItem>,
+    /// How today's capacity was sized when it was calibrated to recent throughput.
+    #[serde(default)]
+    pub load_note: Option<String>,
+    /// Capacity was chosen by hand (调整今天) rather than derived.
+    #[serde(default)]
+    pub capacity_manual: bool,
+}
+
+/// Recent planned-vs-done focus minutes, used to size days realistically.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Throughput {
+    pub days: i64,
+    pub avg_done_minutes: i64,
+    pub avg_planned_minutes: i64,
+    pub completion: f64,
+}
+
+/// How a routine has actually gone over the last two weeks.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutineHealth {
+    pub goal_id: String,
+    pub title: String,
+    pub planned: i64,
+    pub done: i64,
+    pub dropped_streak: i64,
+    pub last_done: Option<String>,
+    /// "ok" | "slipping" | "stalled"
+    pub status: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1268,6 +1318,9 @@ pub struct AgentRunRecord {
     pub undoable: bool,
     pub tokens_in: i64,
     pub tokens_out: i64,
+    /// Input tokens served from the provider's prompt cache (DeepSeek: billed at ~1/10).
+    #[serde(default)]
+    pub tokens_cached: i64,
     pub error: Option<String>,
     pub created_at: String,
     pub updated_at: String,

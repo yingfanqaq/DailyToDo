@@ -1147,6 +1147,11 @@ fn add_task(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     if b(a, "done").unwrap_or(false) {
         let res = complete_task_ex(conn, &t.id, true, None, i(a, "actual_minutes"), None)?;
         task = res.task;
+        // Back-filled work ("昨天读了 X") belongs to that day, not today.
+        if date.as_str() < ymd(today_date_by_settings(conn)?).as_str() {
+            crate::domain::planning::set_completion_date(conn, &t.id, &date)?;
+            task = get_task_by_id(conn, &t.id)?.unwrap_or(task);
+        }
         summary = format!("✅ 记录计划外完成「{title}」");
     }
     Ok(ToolOutput {

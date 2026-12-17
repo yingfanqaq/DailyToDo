@@ -840,6 +840,21 @@ pub fn apply_day_plan_cmd(
     })
 }
 
+/// Puts one item from 今天先不排 back on the day.
+#[tauri::command]
+pub fn pull_deferred_cmd(state: State<'_, AppState>, date: Option<String>, auto_key: String) -> CmdResult<TaskItem> {
+    with_conn(&state, |c| {
+        let d = today_or(c, date)?;
+        scheduler::pull_deferred(c, &d, &auto_key)
+    })
+}
+
+/// How each active routine went over the last two weeks.
+#[tauri::command]
+pub fn routine_health_cmd(state: State<'_, AppState>) -> CmdResult<Vec<dailytodo_core::models::RoutineHealth>> {
+    with_conn(&state, |c| scheduler::routine_health(c, today_date_by_settings(c)?))
+}
+
 #[tauri::command]
 pub fn complete_task_ex_cmd(
     state: State<'_, AppState>,

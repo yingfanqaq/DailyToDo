@@ -35,19 +35,28 @@ pub fn parse_date(raw: &str) -> CmdResult<NaiveDate> {
 }
 
 pub fn today_date_for_tz(timezone: &str) -> NaiveDate {
-    date_at(Utc::now(), timezone)
+    date_at(Utc::now(), timezone, 0)
 }
 
-fn date_at(instant: chrono::DateTime<Utc>, timezone: &str) -> NaiveDate {
+/// "Today" in the user's timezone, where the day only turns over at `day_start_hour`
+/// (e.g. 4 → anything before 04:00 still belongs to yesterday, so a late wrap-up at
+/// 00:30 doesn't land on a fresh, auto-planned day).
+pub fn today_date_for(timezone: &str, day_start_hour: i64) -> NaiveDate {
+    date_at(Utc::now(), timezone, day_start_hour)
+}
+
+fn date_at(instant: chrono::DateTime<Utc>, timezone: &str, day_start_hour: i64) -> NaiveDate {
+    let shifted = instant - chrono::Duration::hours(day_start_hour.clamp(0, 8));
     match timezone.trim().parse::<chrono_tz::Tz>() {
-        Ok(tz) => instant.with_timezone(&tz).date_naive(),
-        Err(_) => instant.with_timezone(&chrono::Local).date_naive(),
+        Ok(tz) => shifted.with_timezone(&tz).date_naive(),
+        Err(_) => shifted.with_timezone(&chrono::Local).date_naive(),
     }
 }
 
-pub fn local_date_of(timestamp: &str, timezone: &str) -> Option<NaiveDate> {
+/// The planner day a timestamp belongs to (timezone + day-start hour applied).
+pub fn local_date_of(timestamp: &str, timezone: &str, day_start_hour: i64) -> Option<NaiveDate> {
     let instant = chrono::DateTime::parse_from_rfc3339(timestamp).ok()?;
-    Some(date_at(instant.with_timezone(&Utc), timezone))
+    Some(date_at(instant.with_timezone(&Utc), timezone, day_start_hour))
 }
 
 thread_local! {
@@ -65,7 +74,7 @@ pub fn today_date_by_settings(conn: &Connection) -> CmdResult<NaiveDate> {
         return Ok(d);
     }
     let settings = get_app_settings(conn)?;
-    Ok(today_date_for_tz(&settings.timezone))
+    Ok(today_date_for(&settings.timezone, settings.day_start_hour))
 }
 
 /// Local wall-clock time "HH:MM" in the configured timezone.
@@ -79,12 +88,8 @@ pub fn local_time_hhmm(conn: &Connection) -> String {
 
 /// Converts a stored RFC3339 UTC timestamp to the user's configured local date.
 pub fn utc_iso_to_local_date(conn: &Connection, iso: &str) -> Option<NaiveDate> {
-    let dt = chrono::DateTime::parse_from_rfc3339(iso).ok()?.with_timezone(&Utc);
-    let tz_str = get_app_settings(conn).map(|s| s.timezone).unwrap_or_default();
-    match tz_str.trim().parse::<chrono_tz::Tz>() {
-        Ok(tz) => Some(dt.with_timezone(&tz).date_naive()),
-        Err(_) => Some(dt.with_timezone(&chrono::Local).date_naive()),
-    }
+    let settings = get_app_settings(conn).ok()?;
+    local_date_of(iso, &settings.timezone, settings.day_start_hour)
 }
 
 /// Converts a stored RFC3339 UTC timestamp to "YYYY-MM-DD HH:MM" in the configured timezone.
@@ -385,6 +390,9 @@ fn migrate_v3(conn: &Connection) -> CmdResult<()> {
     // day plans remember whether the scheduler already laid them out
     add_column_if_missing(conn, "day_plans", "auto_planned_at", "TEXT")?;
     add_column_if_missing(conn, "day_plans", "capacity_minutes", "INTEGER")?;
+    add_column_if_missing(conn, "day_plans", "capacity_source", "TEXT")?;
+    add_column_if_missing(conn, "day_plans", "deferred_json", "TEXT NOT NULL DEFAULT '[]'")?;
+    add_column_if_missing(conn, "day_plans", "load_note", "TEXT")?;
 
     conn.execute_batch(
         r#"
@@ -534,6 +542,8 @@ fn migrate_v3(conn: &Connection) -> CmdResult<()> {
         "#,
     )
     .map_err(|e| format!("迁移 v3 数据表失败: {e}"))?;
+    // v4: prompt-cache accounting for agent runs
+    add_column_if_missing(conn, "agent_runs", "tokens_cached", "INTEGER NOT NULL DEFAULT 0")?;
 
     // Backfill completion dates / time logs for tasks completed under v2 so that
     // weekly budgets and history have real numbers from day one.

@@ -138,6 +138,16 @@ pub fn list_messages(conn: &Connection, thread_id: &str, limit: i64) -> CmdResul
 
 /// Recent history as LLM messages. Starts at a user message so that no tool
 /// result is orphaned from its assistant call.
+/// Shortens a replayed tool result from an earlier turn.
+fn compact_tool_result(content: &str) -> String {
+    const KEEP: usize = 360;
+    if content.chars().count() <= KEEP + 40 {
+        return content.to_string();
+    }
+    let head: String = content.chars().take(KEEP).collect();
+    format!("{head}…（早先的查询结果，已截断；需要细节请重新调用工具）")
+}
+
 pub fn history_for_llm(conn: &Connection, thread_id: &str, max_msgs: i64) -> CmdResult<Vec<ChatMessage>> {
     let recs = list_messages(conn, thread_id, max_msgs)?;
     let start = recs.iter().position(|m| m.role == "user").unwrap_or(recs.len());
@@ -150,7 +160,8 @@ pub fn history_for_llm(conn: &Connection, thread_id: &str, max_msgs: i64) -> Cmd
                 "system" => Role::System,
                 _ => Role::User,
             },
-            content: m.content.clone(),
+            // Old tool results are only background now; the model can re-query if needed.
+            content: if m.role == "tool" { compact_tool_result(&m.content) } else { m.content.clone() },
             reasoning: m.reasoning.clone(),
             tool_calls: m
                 .tool_calls
@@ -194,9 +205,18 @@ pub fn finish_run(
     get_run(conn, id)?.ok_or_else(|| "运行记录不存在".to_string())
 }
 
+/// Adds prompt-cache hits reported by the provider to a run's tally.
+pub fn add_run_cached_tokens(conn: &Connection, id: &str, n: i64) -> CmdResult<()> {
+    if n > 0 {
+        conn.execute("UPDATE agent_runs SET tokens_cached = tokens_cached + ?2 WHERE id = ?1", params![id, n])
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 pub fn get_run(conn: &Connection, id: &str) -> CmdResult<Option<AgentRunRecord>> {
     conn.query_row(
-        "SELECT id, thread_id, purpose, model, status, final_message, actions_json, undo_blob IS NOT NULL AND length(undo_blob) > 0, tokens_in, tokens_out, error, created_at, updated_at
+        "SELECT id, thread_id, purpose, model, status, final_message, actions_json, undo_blob IS NOT NULL AND length(undo_blob) > 0, tokens_in, tokens_out, error, created_at, updated_at, tokens_cached
          FROM agent_runs WHERE id = ?1",
         params![id],
         row_to_run,
@@ -223,13 +243,14 @@ fn row_to_run(r: &rusqlite::Row<'_>) -> rusqlite::Result<AgentRunRecord> {
         error: r.get(10)?,
         created_at: r.get(11)?,
         updated_at: r.get(12)?,
+        tokens_cached: r.get(13)?,
     })
 }
 
 pub fn list_runs(conn: &Connection, thread_id: Option<&str>, limit: i64) -> CmdResult<Vec<AgentRunRecord>> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, thread_id, purpose, model, status, final_message, actions_json, undo_blob IS NOT NULL AND length(undo_blob) > 0, tokens_in, tokens_out, error, created_at, updated_at
+            "SELECT id, thread_id, purpose, model, status, final_message, actions_json, undo_blob IS NOT NULL AND length(undo_blob) > 0, tokens_in, tokens_out, error, created_at, updated_at, tokens_cached
              FROM agent_runs WHERE (?1 IS NULL OR thread_id = ?1) ORDER BY created_at DESC LIMIT ?2",
         )
         .map_err(|e| e.to_string())?;

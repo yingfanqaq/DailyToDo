@@ -283,7 +283,8 @@ pub fn list_ebbinghaus_review(conn: &Connection, for_date: NaiveDate) -> CmdResu
     let mut items: Vec<EbbinghausItem> = Vec::new();
 
     // 1) Due quick notes
-    let timezone = crate::db::get_app_settings(conn)?.timezone;
+    let st = crate::db::get_app_settings(conn)?;
+    let (timezone, day_start_hour) = (st.timezone, st.day_start_hour);
     let mut note_stmt = conn
         .prepare(
             "SELECT id, content_md, attachment_ids_json, section_id, review_stage, created_at
@@ -309,7 +310,7 @@ pub fn list_ebbinghaus_review(conn: &Connection, for_date: NaiveDate) -> CmdResu
                 section_id: row.get(3)?,
                 review_stage: stage,
                 stage_label: stage_label(stage).to_string(),
-                source_date: crate::db::local_date_of(&row.get::<_, String>(5)?, &timezone)
+                source_date: crate::db::local_date_of(&row.get::<_, String>(5)?, &timezone, day_start_hour)
                     .map(crate::db::ymd).unwrap_or_default(),
             })
         })

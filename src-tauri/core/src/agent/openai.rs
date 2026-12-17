@@ -38,9 +38,8 @@ impl OpenAiCompatProvider {
         let base = if trimmed.is_empty() { "https://api.deepseek.com" } else { trimmed };
         if base.ends_with("/chat/completions") {
             base.to_string()
-        } else if base.ends_with("/v1") || base.ends_with("/v1beta") || base.ends_with("/compatible-mode/v1") {
-            format!("{base}/chat/completions")
-        } else if base.contains("deepseek.com") {
+        } else if base.ends_with("/v1") || base.ends_with("/v1beta") || base.contains("deepseek.com") {
+            // DeepSeek serves the OpenAI-compatible API at the root; "/compatible-mode/v1" ends in /v1 too.
             format!("{base}/chat/completions")
         } else {
             format!("{base}/v1/chat/completions")
@@ -135,6 +134,11 @@ impl OpenAiCompatProvider {
             usage: Usage {
                 prompt_tokens: v["usage"]["prompt_tokens"].as_i64().unwrap_or(0),
                 completion_tokens: v["usage"]["completion_tokens"].as_i64().unwrap_or(0),
+                // DeepSeek reports prompt_cache_hit_tokens; OpenAI-style APIs use prompt_tokens_details.
+                cached_tokens: v["usage"]["prompt_cache_hit_tokens"]
+                    .as_i64()
+                    .or_else(|| v["usage"]["prompt_tokens_details"]["cached_tokens"].as_i64())
+                    .unwrap_or(0),
             },
         })
     }

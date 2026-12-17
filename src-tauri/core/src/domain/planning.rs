@@ -719,6 +719,21 @@ pub fn complete_task_ex(
     complete_session(conn, task_id, done, note, actual_minutes, make_review, None)
 }
 
+/// Moves a just-recorded completion onto an earlier day (back-filling "I did X yesterday"),
+/// so yesterday's work doesn't count against today's capacity or budget.
+pub fn set_completion_date(conn: &Connection, task_id: &str, date: &str) -> CmdResult<()> {
+    parse_date(date)?;
+    conn.execute("UPDATE tasks SET done_date = ?2 WHERE id = ?1 AND status = 'done'", params![task_id, date])
+        .map_err(|e| e.to_string())?;
+    conn.execute(
+        "UPDATE time_logs SET log_date = ?2, updated_at = ?3
+         WHERE task_id = ?1 AND deleted_at IS NULL AND source IN ('complete', 'estimate')",
+        params![task_id, date, now_utc()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// Return only rows changed by this click, so undo preserves a partial check-in.
 pub fn complete_task_group(
     conn: &mut Connection,
@@ -973,7 +988,7 @@ pub fn lock_day_plan(
     let mut actual_stake = plan.mit_stake_coins;
     if stake_coins > 0.0 && plan.mit_stake_coins <= 0.0 {
         let bal = current_balance(conn)?;
-        let capped = round_points(stake_coins.min(bal).min(50.0).max(0.0));
+        let capped = round_points(stake_coins.min(bal).clamp(0.0, 50.0));
         if capped > 0.0 {
             let (applied, _) = record_coin_delta(
                 conn,
@@ -1145,6 +1160,7 @@ pub fn get_day_plan_bundle(
     let week_budgets = budget::week_overview(conn, plan_date)?.items;
     let review_backlog = reviews::backlog_after_plan(conn, &plan_date_str)?;
 
+    let (deferred_items, load_note) = crate::domain::scheduler::deferred_for(conn, &plan_date_str)?;
     let capacity_minutes = day_plan.capacity_minutes
         .unwrap_or_else(|| settings.capacity_for_weekday(plan_date.weekday().number_from_monday()));
     Ok(DayPlanBundle {
@@ -1164,5 +1180,7 @@ pub fn get_day_plan_bundle(
         effort: timelog::daily_effort(conn, &plan_date_str)?,
         review_backlog,
         sticker_count: surprise::count(conn)?,
+        deferred_items,
+        load_note,
     })
 }
