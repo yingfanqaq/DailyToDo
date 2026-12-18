@@ -316,7 +316,8 @@ export function CodeEditor({
   onLanguageChange,
   onSubmit,
   onEscape,
-  placeholder = "粘贴或输入代码片段（Tab 4格缩进，Enter 自动缩进，Cmd+Enter 保存）..."
+  fillHeight = false,
+  placeholder = "粘贴或输入代码片段..."
 }: {
   value: string;
   onChange: (next: string) => void;
@@ -324,6 +325,7 @@ export function CodeEditor({
   onLanguageChange: (lang: string) => void;
   onSubmit?: () => void;
   onEscape?: () => void;
+  fillHeight?: boolean;
   placeholder?: string;
 }) {
   const tokens = useMemo(() => tokenize(value, language), [value, language]);
@@ -343,8 +345,12 @@ export function CodeEditor({
   };
 
   return (
-    <div className="overflow-hidden rounded-xl border border-hairline bg-[#161b22] text-[#e6edf3] focus-within:border-sage">
-      <div className="flex items-center justify-between border-b border-white/10 bg-white/[0.04] px-3 py-1.5 text-[11px] text-[#8b949e]">
+    <div
+      className={`flex flex-col overflow-hidden rounded-xl border border-hairline bg-[#161b22] text-[#e6edf3] focus-within:border-sage ${
+        fillHeight ? "min-h-0 flex-1" : "resize-y min-h-[192px] h-[240px]"
+      }`}
+    >
+      <div className="flex shrink-0 items-center justify-between border-b border-white/10 bg-white/[0.04] px-3 py-1.5 text-[11px] text-[#8b949e]">
         <select
           value={language}
           onChange={(e) => onLanguageChange(e.target.value)}
@@ -357,9 +363,8 @@ export function CodeEditor({
             </option>
           ))}
         </select>
-        <span className="text-[10px] opacity-75">Tab 4格 · Shift+Tab 反缩进 · Cmd+Enter 保存</span>
       </div>
-      <div className="flex min-h-[192px] max-h-[320px] overflow-auto">
+      <div className="flex min-h-0 flex-1 overflow-auto">
         <div
           aria-hidden="true"
           className="select-none border-r border-white/10 bg-white/[0.02] px-2.5 py-3 text-right font-mono text-[11px] leading-6 text-[#6e7681]"
@@ -371,7 +376,7 @@ export function CodeEditor({
         <div className="relative min-w-0 flex-1">
           <pre
             aria-hidden="true"
-            className="pointer-events-none min-h-[192px] whitespace-pre p-3 font-mono text-[13px] leading-6 [tab-size:4]"
+            className="pointer-events-none min-h-full whitespace-pre p-3 font-mono text-[13px] leading-6 [tab-size:4]"
           >
             {value ? (
               <>

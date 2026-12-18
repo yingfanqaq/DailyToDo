@@ -114,10 +114,26 @@ pub fn update_overlay_state(
     mut input: OverlayState,
 ) -> CmdResult<OverlayState> {
     input.opacity = input.opacity.clamp(0.55, 1.0);
-    input.width = input.width.clamp(320.0, 620.0);
-    input.height = input.height.clamp(400.0, 980.0);
+    if let Some(window) = app.get_webview_window("main") {
+        if input.enabled {
+            if let Some((lx, ly, lw, lh)) = read_logical_metrics(&window) {
+                input.x = lx;
+                input.y = ly;
+                input.width = lw.clamp(320.0, 620.0);
+                input.height = lh.clamp(400.0, 980.0);
+            }
+        }
+        window
+            .set_always_on_top(input.enabled && input.always_on_top)
+            .map_err(|e| e.to_string())?;
+        window
+            .set_resizable(!(input.enabled && input.locked))
+            .map_err(|e| e.to_string())?;
+    } else {
+        input.width = input.width.clamp(320.0, 620.0);
+        input.height = input.height.clamp(400.0, 980.0);
+    }
     set_kv(conn, KV_OVERLAY_STATE, &input, "local_only")?;
-    apply_overlay_window(app, &input)?;
     Ok(input)
 }
 

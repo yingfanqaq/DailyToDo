@@ -169,6 +169,33 @@ pub fn run() {
             commands::agent_weekly_plan_cmd,
             commands::agent_reflect_cmd,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running DailyTodo v3");
+        .build(tauri::generate_context!())
+        .expect("error while building DailyTodo v3")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                if let Some(window) = app.get_webview_window("main") {
+                    let restore_on_top = app
+                        .try_state::<AppState>()
+                        .and_then(|s| desktop::get_overlay_state(&s.conn.lock()).ok())
+                        .map(|st| st.enabled && st.always_on_top)
+                        .unwrap_or(false);
+                    if restore_on_top {
+                        let _ = window.set_always_on_top(false);
+                    }
+                    let _ = window.unminimize();
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                    if restore_on_top {
+                        let win = window.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_millis(180));
+                            let _ = win.set_always_on_top(true);
+                        });
+                    }
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }

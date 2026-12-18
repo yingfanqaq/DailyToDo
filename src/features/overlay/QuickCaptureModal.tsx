@@ -1,5 +1,5 @@
 import { type ClipboardEvent, useState } from "react";
-import { Check, Code2, Feather, Send, Sparkles, X } from "lucide-react";
+import { Check, Code2, Feather, Maximize2, Minimize2, Send, Sparkles, X } from "lucide-react";
 import { dataClient } from "../../api/tauriTransport";
 import { AttachmentImage } from "../../components/AttachmentImage";
 import { CodeEditor } from "../../components/CodeBlock";
@@ -27,6 +27,7 @@ export function QuickCaptureModal() {
   const [codeBody, setCodeBody] = useState("");
   const [habitText, setHabitText] = useState("");
   const [habitMatches, setHabitMatches] = useState<AiHabitBatchResponse | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
 
   if (!quickCaptureOpen) return null;
@@ -136,21 +137,29 @@ export function QuickCaptureModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 p-6 pt-20 backdrop-blur-[2px]"
-      onClick={closeQuickCapture}
+      className={
+        expanded
+          ? "fixed inset-0 z-50 flex flex-col bg-surface p-4"
+          : "fixed inset-0 z-50 flex items-start justify-center bg-black/45 p-6 pt-20 backdrop-blur-[2px]"
+      }
+      onClick={expanded ? undefined : closeQuickCapture}
     >
       <div
-        className={`paper-card w-full space-y-3 p-4 shadow-float ${
-          quickCaptureMode === "code" ? "max-w-xl" : "max-w-lg"
-        }`}
+        className={
+          expanded
+            ? "mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col gap-3"
+            : `paper-card flex w-full flex-col gap-3 p-4 shadow-float ${
+                quickCaptureMode === "code" ? "max-w-xl" : "max-w-lg"
+              }`
+        }
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between">
+        <div className="flex shrink-0 items-center justify-between gap-2">
           <div className="inline-flex rounded-lg border border-hairline bg-canvas p-0.5 text-xs">
             <button
               type="button"
               onClick={() => openQuickCapture("note")}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium ${
+              className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2.5 py-1 font-medium ${
                 quickCaptureMode === "note" ? "bg-surface text-ink shadow-sm" : "text-ink-muted"
               }`}
             >
@@ -160,7 +169,7 @@ export function QuickCaptureModal() {
             <button
               type="button"
               onClick={() => openQuickCapture("code")}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium ${
+              className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2.5 py-1 font-medium ${
                 quickCaptureMode === "code" ? "bg-surface text-ink shadow-sm" : "text-ink-muted"
               }`}
             >
@@ -170,28 +179,40 @@ export function QuickCaptureModal() {
             <button
               type="button"
               onClick={() => openQuickCapture("habit")}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium ${
+              className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2.5 py-1 font-medium ${
                 quickCaptureMode === "habit" ? "bg-surface text-ink shadow-sm" : "text-ink-muted"
               }`}
             >
               <Sparkles className="h-3.5 w-3.5 text-terracotta" />
-              一句话快录习惯
+              快录习惯
             </button>
           </div>
-          <button
-            type="button"
-            onClick={closeQuickCapture}
-            className="rounded-lg p-1 text-ink-muted hover:bg-subtle"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              title={expanded ? "还原弹窗" : "全屏展开"}
+              aria-label={expanded ? "还原弹窗" : "全屏展开"}
+              className="rounded-lg p-1.5 text-ink-muted hover:bg-subtle hover:text-ink"
+            >
+              {expanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={closeQuickCapture}
+              aria-label="关闭"
+              className="rounded-lg p-1.5 text-ink-muted hover:bg-subtle hover:text-ink"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {quickCaptureMode === "note" ? (
           <>
             <textarea
               autoFocus
-              rows={4}
+              rows={expanded ? undefined : 4}
               value={noteText}
               onChange={(e) => setNoteText(e.target.value)}
               onPaste={handlePaste}
@@ -204,10 +225,12 @@ export function QuickCaptureModal() {
                 }
               }}
               placeholder="记下一条灵感或句子，可直接 Cmd+V 贴图（Cmd+Enter 保存）..."
-              className="w-full rounded-xl border border-hairline bg-canvas/70 p-3 text-sm text-ink focus:border-sage focus:outline-none"
+              className={`rounded-xl border border-hairline bg-canvas/70 p-3 text-sm text-ink focus:border-sage focus:outline-none ${
+                expanded ? "min-h-[140px] flex-1 resize-none" : "w-full resize-y"
+              }`}
             />
             {attachments.length > 0 && (
-              <div className="flex flex-wrap gap-2">
+              <div className="flex shrink-0 flex-wrap gap-2">
                 {attachments.map((a, idx) => (
                   <div key={`${a.id}-${idx}`} className="relative">
                     <AttachmentImage
@@ -227,7 +250,7 @@ export function QuickCaptureModal() {
                 ))}
               </div>
             )}
-            <div className="flex justify-end">
+            <div className="flex shrink-0 justify-end">
               <button
                 type="button"
                 disabled={busy}
@@ -245,9 +268,10 @@ export function QuickCaptureModal() {
               value={codeTitle}
               onChange={(e) => setCodeTitle(e.target.value)}
               placeholder="可选：标题或备注（如 DINO MultiCropWrapper）"
-              className="w-full rounded-xl border border-hairline bg-canvas/70 px-3 py-2 text-xs text-ink focus:border-sage focus:outline-none"
+              className="shrink-0 w-full rounded-xl border border-hairline bg-canvas/70 px-3 py-2 text-xs text-ink focus:border-sage focus:outline-none"
             />
             <CodeEditor
+              fillHeight={expanded}
               value={codeBody}
               onChange={setCodeBody}
               language={codeLang}
@@ -255,7 +279,7 @@ export function QuickCaptureModal() {
               onSubmit={() => void handleSaveCode()}
               onEscape={closeQuickCapture}
             />
-            <div className="flex justify-end">
+            <div className="flex shrink-0 justify-end">
               <button
                 type="button"
                 disabled={busy || !codeBody.trim()}
@@ -271,7 +295,7 @@ export function QuickCaptureModal() {
           <>
             <textarea
               autoFocus
-              rows={2}
+              rows={3}
               value={habitText}
               onChange={(e) => setHabitText(e.target.value)}
               onKeyDown={(e) => {
@@ -294,7 +318,7 @@ export function QuickCaptureModal() {
                 ))}
               </div>
             )}
-            <div className="flex justify-end gap-2">
+            <div className="mt-auto flex justify-end gap-2">
               {habitMatches && habitMatches.matches.length > 0 ? (
                 <button
                   type="button"
