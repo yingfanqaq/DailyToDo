@@ -27,6 +27,7 @@ import {
   setRemoteServerConfig
 } from "../../api/httpTransport";
 import { dataClient } from "../../api/tauriTransport";
+import { TIMEZONE_OPTIONS } from "../../components/LiveClock";
 import { PaperCard, SectionDot } from "../../components/PaperUI";
 import { useAppStore } from "../../stores/useAppStore";
 import type { AiConfig, AppSettings, RemoteServerConfig, ShortcutBinding } from "../../types";
@@ -207,12 +208,18 @@ export function SettingsView() {
         pushToast({ tone: "error", message: "每天专注时间请填写 0 到 24 小时，可输入小数" });
         return;
       }
+      const prevTz = settings.timezone;
+      const prevStart = settings.dayStartHour;
       const capacityMinutes = shownHours.map((s) => Math.round(Number(s) * 60));
       const saved = await dataClient.saveSettings({ ...settingsDraft, capacityMinutes });
       setSettings(saved);
       setEdits({});
       setHours(null);
-      pushToast({ tone: "success", message: "外观与排程设置已保存，容量在下次排程时生效" });
+      if (saved.timezone !== prevTz || saved.dayStartHour !== prevStart) {
+        const nextToday = todayYmd(saved.timezone, new Date(), saved.dayStartHour ?? 4);
+        await useAppStore.getState().initDay(nextToday);
+      }
+      pushToast({ tone: "success", message: "外观与排程设置已保存" });
     } catch (err) {
       pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
     }
@@ -822,8 +829,38 @@ function PlannerSettingsCard({ draft, setDraft, hours, setHours, save }: {
           </label>
         ))}
       </div>
-      <p className="-mt-2 text-[11px] text-ink-muted">按 {draft.timezone} 切换日期。可填 7.5 小时，暂时减量请在「今天」里调整。</p>
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <p className="-mt-2 text-[11px] text-ink-muted">可填 7.5 小时，暂时减量请在「今天」里调整。</p>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <label className="space-y-1 text-xs text-ink-muted">
+          <span className="flex items-center justify-between gap-2">
+            <span>时区（多端共用）</span>
+            <button
+              type="button"
+              onClick={() => {
+                const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+                if (localTz) setDraft((d) => ({ ...d, timezone: localTz }));
+              }}
+              className="text-[11px] text-sage hover:underline"
+            >
+              使用本机时区
+            </button>
+          </span>
+          <select
+            value={draft.timezone}
+            onChange={(e) => setDraft((d) => ({ ...d, timezone: e.target.value }))}
+            className="w-full rounded-row border border-hairline bg-canvas px-3 py-1.5 text-sm text-ink"
+          >
+            {!TIMEZONE_OPTIONS.some((o) => o.value === draft.timezone) && draft.timezone && (
+              <option value={draft.timezone}>{draft.timezone}</option>
+            )}
+            {TIMEZONE_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          <span className="block text-[11px]">电脑与手机统一按这里设定的时区切日与计时，不受设备系统时区差异影响。</span>
+        </label>
         <label className="space-y-1 text-xs text-ink-muted">
           新的一天从几点开始
           <select

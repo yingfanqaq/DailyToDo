@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { dataClient } from "../../api/tauriTransport";
 import { DangoSkewer } from "../../components/DangoSkewer";
+import { LiveClock } from "../../components/LiveClock";
 import { Mascot } from "../../components/Mascot";
 import { EmptyPaper, MarkdownView, SectionDot } from "../../components/PaperUI";
 import { useMascotMood } from "../../hooks/useMascotMood";
@@ -192,6 +193,7 @@ export function TodayView({ mdModeToggleSignal }: TodayViewProps) {
                   回到今天
                 </button>
               )}
+              <LiveClock timezone={settings.timezone} compact onClick={() => setActiveTab("settings")} className="ml-auto md:hidden" />
             </div>
             <div className="speech px-4 py-3">
               <MarkdownView content={briefText.replace(/\n/g, "  \n")} className="text-sm leading-relaxed" />

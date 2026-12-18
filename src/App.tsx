@@ -28,6 +28,7 @@ import { dataClient } from "./api/tauriTransport";
 import { AuthGate } from "./components/AuthGate";
 import { CelebrationLayer } from "./components/Celebrations";
 import { FocusTimerWidget } from "./components/FocusTimer";
+import { LiveClock } from "./components/LiveClock";
 import { Mascot } from "./components/Mascot";
 import { LightboxModal, ToastStack } from "./components/PaperUI";
 import { StickerBook } from "./components/StickerBook";
@@ -377,6 +378,8 @@ export default function App() {
               <strong className="font-round text-sm font-bold text-terracotta num">{dayBundle?.stickerCount ?? 0}</strong>
             </button>
           </div>
+
+          <LiveClock timezone={settings.timezone} onClick={() => setActiveTab("settings")} />
 
           <nav className="space-y-1">
             {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
