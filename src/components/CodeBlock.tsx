@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
 
 export interface CodeLangOption {
@@ -251,6 +251,7 @@ const TOKEN_CLASS: Record<TokenKind, string> = {
 };
 
 const INDENT = "    ";
+const EDITOR_TEXT = "whitespace-pre p-3 font-mono text-[13px] max-md:text-[16px] leading-6 [tab-size:4] [font-variant-ligatures:none]";
 const AUTO_PAIRS: Record<string, string> = {
   "(": ")",
   "[": "]",
@@ -330,6 +331,8 @@ export function CodeEditor({
 }) {
   const tokens = useMemo(() => tokenize(value, language), [value, language]);
   const lineCount = Math.max(1, value.split("\n").length);
+  const highlight = useRef<HTMLPreElement>(null);
+  const gutter = useRef<HTMLDivElement>(null);
 
   const applyEdit = (
     el: HTMLTextAreaElement,
@@ -364,19 +367,21 @@ export function CodeEditor({
           ))}
         </select>
       </div>
-      <div className="flex min-h-0 flex-1 overflow-auto">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
         <div
+          ref={gutter}
           aria-hidden="true"
-          className="select-none border-r border-white/10 bg-white/[0.02] px-2.5 py-3 text-right font-mono text-[11px] leading-6 text-[#6e7681]"
+          className="shrink-0 select-none overflow-hidden border-r border-white/10 bg-white/[0.02] px-2.5 py-3 text-right font-mono text-[11px] leading-6 text-[#6e7681]"
         >
           {Array.from({ length: lineCount }, (_, i) => (
             <div key={i}>{i + 1}</div>
           ))}
         </div>
-        <div className="relative min-w-0 flex-1">
+        <div className="relative min-w-0 flex-1 overflow-hidden">
           <pre
+            ref={highlight}
             aria-hidden="true"
-            className="pointer-events-none min-h-full whitespace-pre p-3 font-mono text-[13px] leading-6 [tab-size:4]"
+            className={`pointer-events-none min-h-full ${EDITOR_TEXT} [&>span]:font-normal [&>span]:not-italic`}
           >
             {value ? (
               <>
@@ -398,8 +403,15 @@ export function CodeEditor({
             autoCapitalize="off"
             autoCorrect="off"
             value={value}
+            onScroll={({ currentTarget: el }) => {
+              if (highlight.current) {
+                highlight.current.style.transform = `translate(${-el.scrollLeft}px, ${-el.scrollTop}px)`;
+              }
+              if (gutter.current) gutter.current.scrollTop = el.scrollTop;
+            }}
             onChange={(e) => onChange(e.target.value)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
               const el = e.currentTarget;
               const start = el.selectionStart;
               const end = el.selectionEnd;
@@ -494,8 +506,24 @@ export function CodeEditor({
                 return;
               }
 
+              // Delete the current line, including one newline. Keep native selection deletion.
+              if (e.key === "Backspace" && e.metaKey && !e.altKey && !e.ctrlKey && start === end) {
+                e.preventDefault();
+                if (!value) return;
+                const lineStart = value.slice(0, start).lastIndexOf("\n") + 1;
+                const newline = value.indexOf("\n", start);
+                const from = newline < 0 ? Math.max(0, lineStart - 1) : lineStart;
+                const to = newline < 0 ? value.length : newline + 1;
+                el.setSelectionRange(from, to);
+                // Native editing keeps the deletion in the WebView's undo history.
+                if (!document.execCommand("delete")) {
+                  applyEdit(el, value.slice(0, from) + value.slice(to), from);
+                }
+                return;
+              }
+
               // Backspace deletes empty auto-pair () [] {} "" ''
-              if (e.key === "Backspace" && start === end && start > 0) {
+              if (e.key === "Backspace" && !e.metaKey && !e.ctrlKey && !e.altKey && start === end && start > 0 && start < value.length) {
                 const prev = value[start - 1];
                 const next = value[start];
                 if (AUTO_PAIRS[prev] === next) {
@@ -536,7 +564,7 @@ export function CodeEditor({
                 );
               }
             }}
-            className="absolute inset-0 h-full w-full resize-none overflow-hidden whitespace-pre bg-transparent p-3 font-mono text-[13px] leading-6 text-transparent caret-white [tab-size:4] focus:outline-none selection:bg-white/20"
+            className={`absolute inset-0 h-full w-full resize-none appearance-none overflow-auto border-0 bg-transparent ${EDITOR_TEXT} text-transparent caret-white focus:outline-none selection:bg-white/20`}
           />
         </div>
       </div>
