@@ -73,7 +73,7 @@ interface AppStoreState {
   planDate: string;
   todayDate: string;
   quickCaptureOpen: boolean;
-  quickCaptureMode: "note" | "habit";
+  quickCaptureMode: "note" | "code" | "habit";
   stickerBookOpen: boolean;
 
   settings: AppSettings;
@@ -121,7 +121,7 @@ interface AppStoreState {
   setActiveTab: (tab: TabKey) => void;
   setAuthLocked: (locked: boolean) => void;
   setPlanDate: (date: string) => Promise<void>;
-  openQuickCapture: (mode?: "note" | "habit") => void;
+  openQuickCapture: (mode?: "note" | "code" | "habit") => void;
   closeQuickCapture: () => void;
   setStickerBookOpen: (open: boolean) => void;
   openLightbox: (src: string) => void;

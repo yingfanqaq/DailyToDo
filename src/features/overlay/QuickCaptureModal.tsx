@@ -1,7 +1,8 @@
 import { type ClipboardEvent, useState } from "react";
-import { Check, Feather, Send, Sparkles, X } from "lucide-react";
+import { Check, Code2, Feather, Send, Sparkles, X } from "lucide-react";
 import { dataClient } from "../../api/tauriTransport";
 import { AttachmentImage } from "../../components/AttachmentImage";
+import { CodeEditor } from "../../components/CodeBlock";
 import { useAppStore } from "../../stores/useAppStore";
 import type { AiHabitBatchResponse, AttachmentInfo } from "../../types";
 import { formatCoinsDelta } from "../../utils/format";
@@ -21,6 +22,9 @@ export function QuickCaptureModal() {
 
   const [noteText, setNoteText] = useState("");
   const [attachments, setAttachments] = useState<AttachmentInfo[]>([]);
+  const [codeLang, setCodeLang] = useState("python");
+  const [codeTitle, setCodeTitle] = useState("");
+  const [codeBody, setCodeBody] = useState("");
   const [habitText, setHabitText] = useState("");
   const [habitMatches, setHabitMatches] = useState<AiHabitBatchResponse | null>(null);
   const [busy, setBusy] = useState(false);
@@ -61,6 +65,25 @@ export function QuickCaptureModal() {
       setAttachments([]);
       await refreshNotesAndReview();
       pushToast({ tone: "success", message: "已存入速记流" });
+      closeQuickCapture();
+    } catch (err) {
+      pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveCode = async () => {
+    if (!codeBody.trim()) return;
+    setBusy(true);
+    try {
+      const header = codeTitle.trim() ? `**${codeTitle.trim()}**\n\n` : "";
+      const md = `${header}\`\`\`${codeLang}\n${codeBody.replace(/\n+$/, "")}\n\`\`\``;
+      await dataClient.createQuickNote(md, [], null);
+      setCodeTitle("");
+      setCodeBody("");
+      await refreshNotesAndReview();
+      pushToast({ tone: "success", message: "代码片段已存入速记流" });
       closeQuickCapture();
     } catch (err) {
       pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
@@ -117,7 +140,9 @@ export function QuickCaptureModal() {
       onClick={closeQuickCapture}
     >
       <div
-        className="paper-card w-full max-w-lg space-y-3 p-4 shadow-float"
+        className={`paper-card w-full space-y-3 p-4 shadow-float ${
+          quickCaptureMode === "code" ? "max-w-xl" : "max-w-lg"
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
@@ -131,6 +156,16 @@ export function QuickCaptureModal() {
             >
               <Feather className="h-3.5 w-3.5 text-sage" />
               随手速记
+            </button>
+            <button
+              type="button"
+              onClick={() => openQuickCapture("code")}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium ${
+                quickCaptureMode === "code" ? "bg-surface text-ink shadow-sm" : "text-ink-muted"
+              }`}
+            >
+              <Code2 className="h-3.5 w-3.5 text-lavender" />
+              随手记代码
             </button>
             <button
               type="button"
@@ -173,13 +208,22 @@ export function QuickCaptureModal() {
             />
             {attachments.length > 0 && (
               <div className="flex flex-wrap gap-2">
-                {attachments.map((a) => (
-                  <AttachmentImage
-                    key={a.id}
-                    attachment={a}
-                    alt="附件"
-                    className="h-16 w-20 rounded-lg border border-hairline object-cover"
-                  />
+                {attachments.map((a, idx) => (
+                  <div key={`${a.id}-${idx}`} className="relative">
+                    <AttachmentImage
+                      attachment={a}
+                      alt="附件"
+                      className="h-16 w-20 rounded-lg border border-hairline object-cover"
+                    />
+                    <button
+                      type="button"
+                      aria-label="移除图片"
+                      onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                      className="absolute -right-1.5 -top-1.5 rounded-full bg-dangerink p-0.5 text-white shadow-sm hover:opacity-90"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
                 ))}
               </div>
             )}
@@ -192,6 +236,34 @@ export function QuickCaptureModal() {
               >
                 <Send className="h-3.5 w-3.5" />
                 保存 (Cmd+Enter)
+              </button>
+            </div>
+          </>
+        ) : quickCaptureMode === "code" ? (
+          <>
+            <input
+              value={codeTitle}
+              onChange={(e) => setCodeTitle(e.target.value)}
+              placeholder="可选：标题或备注（如 DINO MultiCropWrapper）"
+              className="w-full rounded-xl border border-hairline bg-canvas/70 px-3 py-2 text-xs text-ink focus:border-sage focus:outline-none"
+            />
+            <CodeEditor
+              value={codeBody}
+              onChange={setCodeBody}
+              language={codeLang}
+              onLanguageChange={setCodeLang}
+              onSubmit={() => void handleSaveCode()}
+              onEscape={closeQuickCapture}
+            />
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={busy || !codeBody.trim()}
+                onClick={() => void handleSaveCode()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-sage px-4 py-1.5 text-xs font-medium text-white disabled:opacity-40"
+              >
+                <Send className="h-3.5 w-3.5" />
+                保存代码 (Cmd+Enter)
               </button>
             </div>
           </>

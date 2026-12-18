@@ -3,6 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { X } from "lucide-react";
 import type { ToastItem } from "../stores/useAppStore";
+import { CodeBlock } from "./CodeBlock";
 
 export function PaperCard({
   children,
@@ -57,7 +58,32 @@ export function MarkdownView({
 }) {
   return (
     <div className={`journal-prose text-sm text-ink break-words ${className}`}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          pre({ children }) {
+            return <>{children}</>;
+          },
+          code({ className: codeClass, children, ...rest }) {
+            const match = /language-([\w+-]+)/.exec(codeClass || "");
+            const text = String(children ?? "");
+            const isBlock = Boolean(match) || text.includes("\n");
+            if (isBlock) {
+              return <CodeBlock code={text} language={match?.[1]} />;
+            }
+            return (
+              <code
+                className="rounded bg-subtle px-1 py-0.5 font-mono text-[0.85em] text-ink"
+                {...rest}
+              >
+                {children}
+              </code>
+            );
+          }
+        }}
+      >
+        {content}
+      </ReactMarkdown>
     </div>
   );
 }
