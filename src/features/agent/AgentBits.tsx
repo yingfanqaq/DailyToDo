@@ -1,7 +1,8 @@
+import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { Brain, Check, Loader2, RotateCcw, Wrench, X } from "lucide-react";
+import { Brain, Check, Clock, Loader2, MessageCircle, RotateCcw, X } from "lucide-react";
 import type { AgentRunRecord } from "../../types";
-import type { LiveStep } from "../../stores/useAppStore";
+import { type LiveStep, useAgentLive } from "../../stores/useAgentLive";
 import { MarkdownView } from "../../components/PaperUI";
 
 /** Human names for tools, shown while the agent works. */
@@ -43,51 +44,97 @@ export const TOOL_LABELS: Record<string, string> = {
   update_agent_state: "更新人格 / 备忘"
 };
 
-export function LiveSteps({ steps, running }: { steps: LiveStep[]; running: boolean }) {
-  if (steps.length === 0 && !running) return null;
+/** The run in progress: finished steps, then whatever the model is producing right now. */
+export function LiveRun() {
+  const steps = useAgentLive((s) => s.steps);
+  const text = useAgentLive((s) => s.text);
+  const thinking = useAgentLive((s) => s.thinking);
+  const toolBusy = steps.some((s) => !s.done);
   return (
-    <ul className="space-y-1.5">
-      {steps.map((s) => (
-        <motion.li
-          key={s.id}
-          initial={{ opacity: 0, x: -6 }}
-          animate={{ opacity: 1, x: 0 }}
-          className="flex items-start gap-2 text-xs text-ink-muted"
-        >
-          {s.kind === "thinking" ? (
-            <Brain className="mt-0.5 h-3.5 w-3.5 shrink-0 text-lavender" />
-          ) : s.kind === "tool" ? (
-            !s.done ? (
-              <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-sage" />
-            ) : s.ok === false ? (
-              <X className="mt-0.5 h-3.5 w-3.5 shrink-0 text-dangerink" />
-            ) : (
-              <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sage" />
-            )
-          ) : (
-            <Wrench className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-muted" />
-          )}
-          <span className="min-w-0 break-words">
-            {s.kind === "thinking" ? (
-              <details>
-                <summary className="cursor-pointer select-none">想了想…</summary>
-                <span className="mt-1 block whitespace-pre-wrap text-[11px] leading-relaxed opacity-80">{s.text}</span>
-              </details>
-            ) : s.kind === "tool" ? (
-              s.done ? s.text : `${TOOL_LABELS[s.name ?? ""] ?? s.name}…`
-            ) : (
-              s.text
-            )}
-          </span>
-        </motion.li>
-      ))}
-      {running && steps.every((s) => s.done) && (
-        <li className="flex items-center gap-2 text-xs text-ink-muted">
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-sage" />
-          思考中
-        </li>
+    <div className="space-y-1.5" aria-live="polite">
+      {steps.length > 0 && (
+        <ul className="space-y-1.5">
+          {steps.map((s) => (
+            <motion.li
+              key={s.id}
+              initial={{ opacity: 0, x: -6 }}
+              animate={{ opacity: 1, x: 0 }}
+              className="flex items-start gap-2 text-xs text-ink-muted"
+            >
+              <StepIcon step={s} />
+              <span className="min-w-0 break-words">
+                {s.kind === "thinking" ? (
+                  <details>
+                    <summary className="cursor-pointer select-none">{s.seconds && s.seconds > 1 ? `想了 ${s.seconds} 秒` : "想了想"}</summary>
+                    <span className="mt-1 block whitespace-pre-wrap text-[11px] leading-relaxed opacity-80">{s.text}</span>
+                  </details>
+                ) : s.kind === "tool" && !s.done ? (
+                  `${TOOL_LABELS[s.name ?? ""] ?? s.name}…`
+                ) : (
+                  s.text
+                )}
+              </span>
+            </motion.li>
+          ))}
+        </ul>
       )}
-    </ul>
+      {text ? (
+        <div className="live-text">
+          <AssistantBubble text={text} />
+        </div>
+      ) : (
+        !toolBusy && <ThinkingLine thinking={thinking} />
+      )}
+    </div>
+  );
+}
+
+function StepIcon({ step }: { step: LiveStep }) {
+  const cls = "mt-0.5 h-3.5 w-3.5 shrink-0";
+  if (step.kind === "thinking") return <Brain className={`${cls} text-lavender`} />;
+  if (step.kind === "text") return <MessageCircle className={`${cls} text-ink-muted`} />;
+  if (!step.done) return <Loader2 className={`${cls} animate-spin text-sage`} />;
+  return step.ok === false ? <X className={`${cls} text-dangerink`} /> : <Check className={`${cls} text-sage`} />;
+}
+
+/** Shows that thinking goes on: the seconds, and the latest bit of reasoning if there is any. */
+function ThinkingLine({ thinking }: { thinking: string }) {
+  const startedAt = useAgentLive((s) => s.stepStartedAt);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
+  const latest = thinking.replace(/\s+/g, " ").trim().slice(-90);
+  return (
+    <div className="text-xs text-ink-muted">
+      <p className="flex items-center gap-2">
+        <span className="thinking-dots" aria-hidden>
+          <i />
+          <i />
+          <i />
+        </span>
+        正在想
+        {seconds >= 3 && <span className="num">{seconds} 秒</span>}
+      </p>
+      {latest && <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed opacity-70">…{latest}</p>}
+    </div>
+  );
+}
+
+/** What the user sent while the agent was busy. */
+export function QueuedNote() {
+  const queued = useAgentLive((s) => s.queued);
+  if (!queued) return null;
+  return (
+    <div className="flex items-center gap-2 rounded-row border border-dashed border-hairline px-3 py-1.5 text-xs text-ink-muted">
+      <Clock className="h-3.5 w-3.5 shrink-0" />
+      <span className="min-w-0 flex-1 truncate">忙完接着办：{queued.text}</span>
+      <button type="button" aria-label="取消排队" onClick={() => useAgentLive.setState({ queued: null })} className="rounded-full p-0.5 hover:text-ink">
+        <X className="h-3.5 w-3.5" />
+      </button>
+    </div>
   );
 }
 

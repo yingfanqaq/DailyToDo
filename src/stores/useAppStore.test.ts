@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { dataClient } from "../api/tauriTransport";
+import { useAgentLive } from "./useAgentLive";
 import { useAppStore } from "./useAppStore";
 
 vi.mock("../api/tauriTransport", () => ({
   dataClient: {
     startFocus: vi.fn(),
     agentDecide: vi.fn(),
+    agentSend: vi.fn(),
+    agentMessages: vi.fn().mockResolvedValue([]),
+    listMemories: vi.fn().mockResolvedValue([]),
     agentConfirmations: vi.fn().mockResolvedValue([]),
     saveFocus: vi.fn(),
     completeTaskEx: vi.fn(),
@@ -15,9 +19,16 @@ vi.mock("../api/tauriTransport", () => ({
     listSections: vi.fn(),
     agentListThreads: vi.fn().mockResolvedValue([]),
     reviewQueue: vi.fn().mockResolvedValue({ date: "2026-12-15", due: [], upcoming: [], totalActive: 0 }),
-    listEbbinghausReview: vi.fn().mockResolvedValue([])
+    listEbbinghausReview: vi.fn().mockResolvedValue([]),
+    companionState: vi.fn(async () => wardrobe(1)),
+    companionBuy: vi.fn(),
+    companionPat: vi.fn(async () => wardrobe(2))
   }
 }));
+
+function wardrobe(bondLevel: number, wearing = "uniform"): import("../types").CompanionState {
+  return { outfits: [], couples: [], couple: "kimishinu", wearing, bondPoints: 60, bondLevel, levelStart: 0, nextLevel: 60, coinBalance: 8 };
+}
 
 const task = { id: "abc", title: "常规", meta: {}, status: "pending" } as import("../types").TaskItem;
 beforeEach(() => {
@@ -26,7 +37,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-12-14T15:50:00Z"));
   useAppStore.setState({ timer: null, toasts: [], celebrations: [] });
   vi.mocked(dataClient.completeTaskEx).mockResolvedValue({ task, awardedPoints: 0, coinBalance: 0 } as import("../types").CompleteTaskResult);
-  vi.mocked(dataClient.getDayPlan).mockResolvedValue({ planDate: "2026-12-15", todayDate: "2026-12-15" } as import("../types").DayPlanBundle);
+  vi.mocked(dataClient.getDayPlan).mockResolvedValue({ planDate: "2026-12-15", todayDate: "2026-12-15", tasks: [] } as unknown as import("../types").DayPlanBundle);
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -138,4 +149,76 @@ it("allows dismissing a confirmation card even while agentRunning is true", asyn
   expect(dataClient.agentDecide).toHaveBeenCalledWith("stale-1", null, null);
   expect(useAppStore.getState().confirmations).toHaveLength(0);
   useAppStore.setState({ agentRunning: false });
+});
+
+const reply = (id: string, over: Partial<import("../types").AgentRunRecord> = {}) => ({
+  id, threadId: "t1", purpose: "chat", model: "flash", status: "done", finalMessage: `答复 ${id}`, actions: [], undoable: false,
+  tokensIn: 0, tokensOut: 0, error: null, createdAt: "", updatedAt: "", ...over
+}) as import("../types").AgentRunRecord;
+
+it("shows a tick at once and takes it back when saving fails", async () => {
+  const day = { planDate: "2026-12-15", todayDate: "2026-12-15", tasks: [task] } as unknown as import("../types").DayPlanBundle;
+  useAppStore.setState({ dayBundle: day });
+  let fail!: (e: Error) => void;
+  vi.mocked(dataClient.completeTaskEx).mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+  const pending = useAppStore.getState().completeTask(task, true);
+  expect(useAppStore.getState().dayBundle?.tasks[0].status).toBe("done");
+  fail(new Error("offline"));
+  await pending;
+  expect(useAppStore.getState().dayBundle?.tasks[0].status).toBe("pending");
+  expect(useAppStore.getState().toasts).toMatchObject([{ tone: "error", message: "offline" }]);
+});
+
+it("keeps what is said while the agent is busy and sends it afterwards", async () => {
+  useAppStore.setState({ agentRunning: false, deciding: false, confirmations: [], activeThreadId: "t1", messages: [] });
+  let finish!: (run: import("../types").AgentRunRecord) => void;
+  vi.mocked(dataClient.agentSend)
+    .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+    .mockResolvedValueOnce(reply("r2"));
+  const { sendToAgent } = useAppStore.getState();
+  const first = sendToAgent("做完了听力");
+  await sendToAgent("还有单词");
+  await sendToAgent("明天轻一点");
+  expect(dataClient.agentSend).toHaveBeenCalledOnce();
+  finish(reply("r1"));
+  await first;
+  await vi.waitFor(() => expect(useAppStore.getState().agentRunning).toBe(false));
+  expect(vi.mocked(dataClient.agentSend).mock.calls.map((c) => c[1])).toEqual(["做完了听力", "还有单词\n明天轻一点"]);
+});
+
+it("hands a queued message back to the input when the run was stopped", async () => {
+  useAppStore.setState({ agentRunning: false, deciding: false, confirmations: [], activeThreadId: "t1", messages: [] });
+  useAgentLive.setState({ draft: "" });
+  let finish!: (run: import("../types").AgentRunRecord) => void;
+  vi.mocked(dataClient.agentSend).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  const first = useAppStore.getState().sendToAgent("排一下今天");
+  await useAppStore.getState().sendToAgent("算了先别排");
+  finish(reply("r1", { status: "cancelled" }));
+  await first;
+  expect(dataClient.agentSend).toHaveBeenCalledOnce();
+  expect(useAgentLive.getState()).toMatchObject({ draft: "算了先别排", queued: null });
+});
+
+it("celebrates a new bond level, but not the level found at start, and never for the mochi", async () => {
+  const levels = () => useAppStore.getState().celebrations.map((c) => c.kind === "bond" && c.level);
+  useAppStore.setState({ companion: null });
+  await useAppStore.getState().refreshCompanion();
+  expect(levels()).toEqual([]);
+  await useAppStore.getState().patCompanion();
+  expect(levels()).toEqual([2]);
+
+  useAppStore.setState({ companion: wardrobe(1), celebrations: [], settings: { ...useAppStore.getState().settings, companionStyle: "mochi" } });
+  await useAppStore.getState().patCompanion();
+  expect(levels()).toEqual([]);
+  useAppStore.setState({ settings: { ...useAppStore.getState().settings, companionStyle: "roommates" } });
+});
+
+it("takes over the balance after buying an outfit, and says why when it can't be bought", async () => {
+  useAppStore.setState({ companion: wardrobe(1), coinBalance: 128 });
+  vi.mocked(dataClient.companionBuy).mockResolvedValueOnce(wardrobe(1, "pajama")).mockRejectedValueOnce(new Error("还差 152 金币"));
+  expect(await useAppStore.getState().dressCompanion("pajama", true)).toBe(true);
+  expect(useAppStore.getState()).toMatchObject({ coinBalance: 8, companion: { wearing: "pajama" } });
+  expect(await useAppStore.getState().dressCompanion("winter", true)).toBe(false);
+  expect(useAppStore.getState().companion?.wearing).toBe("pajama");
+  expect(useAppStore.getState().toasts.map((t) => t.message).join()).toContain("还差 152 金币");
 });

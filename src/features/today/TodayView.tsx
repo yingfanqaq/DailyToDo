@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   BatteryLow,
@@ -12,22 +12,25 @@ import {
   ListChecks,
   Plus,
   RefreshCw,
-  Send,
   Sparkles,
-  Umbrella,
-  X
+  Umbrella
 } from "lucide-react";
 import { dataClient } from "../../api/tauriTransport";
 import { DangoSkewer } from "../../components/DangoSkewer";
 import { LiveClock } from "../../components/LiveClock";
+import { DuoStage } from "../../components/duo/DuoStage";
+import type { Line } from "../../components/duo/lines";
+import { SpokenLine } from "../../components/duo/SpokenLine";
 import { Mascot } from "../../components/Mascot";
 import { EmptyPaper, MarkdownView, SectionDot } from "../../components/PaperUI";
+import { useDismiss } from "../../hooks/useDismiss";
 import { useMascotMood } from "../../hooks/useMascotMood";
 import { useAppStore } from "../../stores/useAppStore";
 import type { DraftItem, FeelingType, Section, TaskItem } from "../../types";
 import { addDaysYmd, FEELING_META, formatMinutes } from "../../utils/format";
-import { LiveSteps, RunChanges } from "../agent/AgentBits";
+import { AskBar, focusAsk } from "../agent/AskBar";
 import { ConfirmationCards } from "../agent/ConfirmationCards";
+import { NudgeCard } from "../agent/NudgeCard";
 import { MarkdownPlanPanel } from "./MarkdownPlanPanel";
 import { TaskRow } from "./TaskRow";
 
@@ -36,13 +39,6 @@ interface TodayViewProps {
 }
 
 const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
-
-const QUICK_PROMPTS = [
-  { label: "我完成了…", text: "我完成了" },
-  { label: "今天只有 3 小时", text: "今天临时只有 3 个小时，帮我重新排一下" },
-  { label: "临时加个计划", text: "临时加一个计划：" },
-  { label: "今天有点累", text: "今天有点累，帮我减减负" }
-];
 
 /** Minutes a task takes out of *this* day: multi-day windows count a share of what's left. */
 export function dayShare(t: TaskItem, date: string): number {
@@ -64,24 +60,22 @@ export function TodayView({ mdModeToggleSignal }: TodayViewProps) {
     todayDate,
     settings,
     goals,
-    agentRunning,
-    liveSteps,
-    inlineReply,
     refreshDay,
     initDay,
     setPlanDate,
     setActiveTab,
-    sendToAgent,
-    clearInlineReply,
-    undoRun,
     pushToast,
     aiConfig
   } = useAppStore();
   const mood = useMascotMood();
   const [mdMode, setMdMode] = useState(false);
-  const [ask, setAsk] = useState("");
   const [adjustOpen, setAdjustOpen] = useState(false);
+  const adjustRef = useRef<HTMLDivElement>(null);
+  const closeAdjust = useCallback(() => setAdjustOpen(false), []);
+  useDismiss(adjustRef, adjustOpen, closeAdjust);
   const [refreshingBrief, setRefreshingBrief] = useState(false);
+  const girls = settings.companionStyle !== "mochi";
+  const [line, setLine] = useState<Line | null>(null);
 
   useEffect(() => {
     if (mdModeToggleSignal > 0) setMdMode((v) => !v);
@@ -115,17 +109,6 @@ export function TodayView({ mdModeToggleSignal }: TodayViewProps) {
   const capacity = dayBundle.capacityMinutes;
   const over = focusPlanned > capacity;
   const onChanged = () => refreshDay(date);
-
-  const submitAsk = async (text?: string) => {
-    const msg = (text ?? ask).trim();
-    if (!msg) return;
-    if (!aiConfig.apiKey.trim()) {
-      pushToast({ tone: "info", message: "先在「设置 → AI 模型」填上 DeepSeek API Key，团子才能动手哦", actionLabel: "去设置", onAction: () => setActiveTab("settings") });
-      return;
-    }
-    setAsk("");
-    await sendToAgent(msg, { inline: true });
-  };
 
   const replan = async (energy?: string, capacityMinutes?: number) => {
     try {
@@ -174,11 +157,29 @@ export function TodayView({ mdModeToggleSignal }: TodayViewProps) {
     <div className="mx-auto max-w-4xl space-y-5 pb-24">
       {/* ── Hero: mascot, brief, dango ── */}
       <section className="hero-card relative overflow-hidden px-5 py-5 md:px-7">
-        <div className="flex items-start gap-4">
-          <div className="hidden shrink-0 sm:block">
-            <Mascot mood={mood} size={112} />
-          </div>
-          <div className="min-w-0 flex-1 space-y-3">
+        <div className={`flex gap-4 ${girls ? "flex-col sm:flex-row sm:items-center" : "items-start"}`}>
+          {girls ? (
+            <DuoStage onSay={setLine} className="mx-auto w-48 shrink-0 sm:mx-0 md:w-56" />
+          ) : (
+            <div className="hidden shrink-0 sm:block">
+              <motion.button
+                type="button"
+                aria-label={`跟${settings.mascotName}说话`}
+                whileHover={{ rotate: [0, -4, 4, 0], transition: { duration: 0.5 } }}
+                whileTap={{ scaleX: 1.12, scaleY: 0.84 }}
+                transition={{ type: "spring", stiffness: 500, damping: 12 }}
+                style={{ transformOrigin: "50% 100%" }}
+                onClick={() => {
+                  useAppStore.getState().pulseMood("happy");
+                  focusAsk();
+                }}
+                className="block"
+              >
+                <Mascot mood={mood} size={112} />
+              </motion.button>
+            </div>
+          )}
+          <div className="w-full min-w-0 flex-1 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" aria-label="前一天" onClick={() => void setPlanDate(addDaysYmd(date, -1))} className="rounded-full p-1 text-ink-muted hover:bg-subtle hover:text-ink">
                 <ChevronLeft className="h-5 w-5" />
@@ -195,14 +196,22 @@ export function TodayView({ mdModeToggleSignal }: TodayViewProps) {
               )}
               <LiveClock timezone={settings.timezone} compact onClick={() => setActiveTab("settings")} className="ml-auto md:hidden" />
             </div>
-            <div className="speech px-4 py-3">
-              <MarkdownView content={briefText.replace(/\n/g, "  \n")} className="text-sm leading-relaxed" />
-              <div className="mt-1 flex items-center gap-3 text-[11px] text-ink-muted">
-                <span>{dayBundle.brief?.source === "ai" ? `${settings.mascotName}写的` : "本地生成"}</span>
-                <button type="button" onClick={() => void refreshBrief()} className="inline-flex items-center gap-1 hover:text-ink" disabled={refreshingBrief}>
-                  <RefreshCw className={`h-3 w-3 ${refreshingBrief ? "animate-spin" : ""}`} />
-                  换一句
-                </button>
+            {/* A spoken line takes the brief's place for a moment, without moving anything. */}
+            <div className={`speech px-4 py-3 ${girls ? "min-h-[7rem]" : ""}`}>
+              {line && (
+                <motion.div key={line.ja} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="absolute inset-0 flex items-center px-4">
+                  <SpokenLine line={line} />
+                </motion.div>
+              )}
+              <div className={`transition-opacity duration-200 ${line ? "pointer-events-none opacity-0" : ""}`} aria-hidden={line !== null}>
+                <MarkdownView content={briefText.replace(/\n/g, "  \n")} className="text-sm leading-relaxed" />
+                <div className="mt-1 flex items-center gap-3 text-[11px] text-ink-muted">
+                  <span>{dayBundle.brief?.source === "ai" ? `${settings.mascotName}写的` : "本地生成"}</span>
+                  <button type="button" onClick={() => void refreshBrief()} className="inline-flex items-center gap-1 hover:text-ink" disabled={refreshingBrief}>
+                    <RefreshCw className={`h-3 w-3 ${refreshingBrief ? "animate-spin" : ""}`} />
+                    换一句
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -211,76 +220,15 @@ export function TodayView({ mdModeToggleSignal }: TodayViewProps) {
           </div>
         </div>
 
-        {/* Ask bar */}
-        <form
-          className="mt-4 flex items-center gap-2 rounded-full border-2 border-sage/30 bg-canvas px-4 py-1.5 focus-within:border-sage"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void submitAsk();
-          }}
-        >
-          <Sparkles className="h-4 w-4 shrink-0 text-sage" />
-          <input
-            value={ask}
-            onChange={(e) => setAsk(e.target.value)}
-            placeholder={`跟${settings.mascotName}说，比如「BBC 听完了，用了 45 分钟」`}
-            className="min-w-0 flex-1 bg-transparent py-1.5 text-sm text-ink placeholder:text-ink-muted/70 focus:outline-none"
-            disabled={agentRunning}
-            aria-label={`跟${settings.mascotName}说`}
+        {isToday && (
+          <NudgeCard
+            onLighten={() => void replan("low", 180)}
+            onWrap={() => document.getElementById("evening-wrap")?.scrollIntoView({ behavior: "smooth", block: "center" })}
           />
-          <button
-            type="submit"
-            disabled={agentRunning || !ask.trim()}
-            className="inline-flex items-center gap-1 rounded-full bg-sage px-3.5 py-1.5 text-xs font-semibold text-white disabled:opacity-40"
-          >
-            <Send className="h-3.5 w-3.5" />
-            发送
-          </button>
-        </form>
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {QUICK_PROMPTS.map((q) => (
-            <button
-              key={q.label}
-              type="button"
-              onClick={() => (q.text.endsWith("：") || q.text.endsWith("了") ? setAsk(q.text) : void submitAsk(q.text))}
-              className="rounded-full bg-subtle px-3 py-1 text-xs text-ink-muted hover:bg-sage-soft hover:text-ink"
-            >
-              {q.label}
-            </button>
-          ))}
+        )}
+        <div className="mt-4">
+          <AskBar date={date} />
         </div>
-
-        <AnimatePresence>
-          {(agentRunning || (inlineReply && inlineReply.run?.status !== "pending")) && (
-            <motion.div
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: "auto" }}
-              exit={{ opacity: 0, height: 0 }}
-              className="mt-3 overflow-hidden"
-            >
-              <div className="rounded-panel bg-subtle/60 px-4 py-3">
-                <div className="flex items-start gap-2">
-                  <div className="min-w-0 flex-1 space-y-2">
-                    <LiveSteps steps={liveSteps} running={agentRunning} />
-                    {inlineReply?.text && <MarkdownView content={inlineReply.text} className="text-sm" />}
-                    {inlineReply?.error && <p className="text-sm text-dangerink">{inlineReply.error}</p>}
-                    {inlineReply?.run && <RunChanges run={inlineReply.run} onUndo={(id) => void undoRun(id)} />}
-                  </div>
-                  {!agentRunning && (
-                    <button type="button" aria-label="收起回复" onClick={clearInlineReply} className="rounded-full p-1 text-ink-muted hover:bg-surface">
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-                {!agentRunning && inlineReply?.run && (
-                  <button type="button" onClick={() => setActiveTab("agent")} className="mt-2 text-xs text-sage hover:underline">
-                    在对话里继续
-                  </button>
-                )}
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
       </section>
 
       <ConfirmationCards />
@@ -295,8 +243,8 @@ export function TodayView({ mdModeToggleSignal }: TodayViewProps) {
             <span className="num">主线 {lanes.core.filter((t) => t.status === "done").length} / {lanes.core.length}</span>
           </div>
           <div className="relative mt-1.5 h-2.5 overflow-hidden rounded-full bg-subtle">
-            <div className={`absolute inset-y-0 left-0 rounded-full ${over ? "bg-dangerink/70" : "bg-sage/35"}`} style={{ width: `${Math.min(100, (focusPlanned / Math.max(capacity, 1)) * 100)}%` }} />
-            <div className="absolute inset-y-0 left-0 rounded-full bg-sage" style={{ width: `${Math.min(100, (doneMinutes / Math.max(capacity, 1)) * 100)}%` }} />
+            <div className={`absolute inset-y-0 left-0 rounded-full transition-[width] duration-700 ease-out ${over ? "bg-dangerink/30" : "bg-sage/35"}`} style={{ width: `${Math.min(100, (focusPlanned / Math.max(capacity, 1)) * 100)}%` }} />
+            <div className="absolute inset-y-0 left-0 rounded-full bg-sage transition-[width] duration-700 ease-out" style={{ width: `${Math.min(100, (doneMinutes / Math.max(capacity, 1)) * 100)}%` }} />
           </div>
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-muted num">
             <span>已排 {formatMinutes(focusPlanned)}</span>
@@ -315,9 +263,10 @@ export function TodayView({ mdModeToggleSignal }: TodayViewProps) {
             </p>
           )}
         </div>
-        <div className="relative flex items-center gap-1.5">
+        <div ref={adjustRef} className="relative flex items-center gap-1.5">
           <button
             type="button"
+            aria-expanded={adjustOpen}
             onClick={() => setAdjustOpen((v) => !v)}
             className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-subtle"
           >
@@ -333,16 +282,25 @@ export function TodayView({ mdModeToggleSignal }: TodayViewProps) {
             {mdMode ? <ListChecks className="h-3.5 w-3.5" /> : <FileCode2 className="h-3.5 w-3.5" />}
             {mdMode ? "清单" : "Markdown"}
           </button>
-          {adjustOpen && (
-            <div className="absolute right-0 top-9 z-30 w-60 rounded-panel border border-hairline bg-surface p-1.5 shadow-float">
-              <AdjustItem icon={Hourglass} title="今天只有 3 小时" hint="按 3 小时容量重排" onClick={() => void replan(undefined, 180)} />
-              <AdjustItem icon={BatteryLow} title="轻量日 · 6 小时" hint="换成轻量版，优先保留重点" onClick={() => void replan("low", 360)} />
-              <AdjustItem icon={CalendarDays} title="标准日 · 9 小时" hint="按周预算均衡安排" onClick={() => void replan("normal", 540)} />
-              <AdjustItem icon={Sparkles} title="冲刺日 · 11 小时" hint="为论文和代码留出整块时间" onClick={() => void replan("high", 660)} />
-              <AdjustItem icon={RefreshCw} title="按常规重新排" hint="恢复星期容量，保留已开始的任务" onClick={() => void replan("normal")} />
-              <AdjustItem icon={Umbrella} title="今天泡汤了" hint="用豁免券，未完成的挪到明天" onClick={() => void markWashout()} />
-            </div>
-          )}
+          <AnimatePresence>
+            {adjustOpen && (
+              <motion.div
+                initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.97 }}
+                transition={{ duration: 0.14 }}
+                style={{ transformOrigin: "top right" }}
+                className="absolute right-0 top-9 z-30 w-60 rounded-panel border border-hairline bg-surface p-1.5 shadow-float"
+              >
+                <AdjustItem icon={Hourglass} title="今天只有 3 小时" hint="按 3 小时容量重排" onClick={() => void replan(undefined, 180)} />
+                <AdjustItem icon={BatteryLow} title="轻量日 · 6 小时" hint="换成轻量版，优先保留重点" onClick={() => void replan("low", 360)} />
+                <AdjustItem icon={CalendarDays} title="标准日 · 9 小时" hint="按周预算均衡安排" onClick={() => void replan("normal", 540)} />
+                <AdjustItem icon={Sparkles} title="冲刺日 · 11 小时" hint="为论文和代码留出整块时间" onClick={() => void replan("high", 660)} />
+                <AdjustItem icon={RefreshCw} title="按常规重新排" hint="恢复星期容量，保留已开始的任务" onClick={() => void replan("normal")} />
+                <AdjustItem icon={Umbrella} title="今天泡汤了" hint="用豁免券，未完成的挪到明天" onClick={() => void markWashout()} />
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </section>
 
@@ -370,7 +328,7 @@ export function TodayView({ mdModeToggleSignal }: TodayViewProps) {
       ) : tasks.length === 0 ? (
         <EmptyPaper
           title="这一天还是空白的"
-          subtitle={goals.some((g) => g.spec?.cadence?.type && g.spec.cadence.type !== "flexible") ? "按常规计划排一下，或者跟团子说说想做什么。" : "先去「设置」一键载入你的备考计划，或在「蓝图」里建几个常规计划。"}
+          subtitle={goals.some((g) => g.spec?.cadence?.type && g.spec.cadence.type !== "flexible") ? `按常规计划排一下，或者跟${settings.mascotName}说说想做什么。` : "先去「设置」一键载入你的备考计划，或在「蓝图」里建几个常规计划。"}
           action={
             <div className="flex flex-wrap justify-center gap-2">
               <button type="button" onClick={() => void replan()} className="inline-flex items-center gap-1.5 rounded-full bg-sage px-4 py-2 text-xs font-semibold text-white">
@@ -427,7 +385,7 @@ export function TodayView({ mdModeToggleSignal }: TodayViewProps) {
                     </span>
                   </div>
                   <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-subtle">
-                    <div className={`h-full rounded-full ${overBy > 0 ? "bg-amberink-fill" : "bg-sage"}`} style={{ width: `${pct}%` }} />
+                    <div className={`h-full rounded-full transition-[width] duration-700 ease-out ${overBy > 0 ? "bg-amberink-fill" : "bg-sage"}`} style={{ width: `${pct}%` }} />
                   </div>
                 </div>
               );
@@ -470,6 +428,18 @@ function LeftoverBtn({ label, tone, onClick, after }: { label: string; tone: str
   );
 }
 
+/** Finished rows sink to the end, after a moment to enjoy the tick. */
+function useDoneLast(tasks: TaskItem[]): TaskItem[] {
+  const doneKey = tasks.filter((t) => t.status === "done").map((t) => t.id).join();
+  const [settled, setSettled] = useState(doneKey);
+  useEffect(() => {
+    const id = window.setTimeout(() => setSettled(doneKey), 700);
+    return () => window.clearTimeout(id);
+  }, [doneKey]);
+  const sunk = settled.split(",");
+  return [...tasks].sort((a, b) => Number(sunk.includes(a.id)) - Number(sunk.includes(b.id)));
+}
+
 function Lane({
   title,
   hint,
@@ -487,6 +457,7 @@ function Lane({
   onChanged: () => Promise<void>;
   accent: string;
 }) {
+  const ordered = useDoneLast(tasks);
   if (tasks.length === 0) return null;
   const done = tasks.filter((t) => t.status === "done").length;
   return (
@@ -499,8 +470,8 @@ function Lane({
         <span className="text-xs text-ink-muted">{hint}</span>
       </div>
       <div className="space-y-1.5">
-        {tasks.map((t) => (
-          <TaskRow key={t.id} task={t} sections={sections} viewDate={date} onChanged={onChanged} />
+        {ordered.map((t) => (
+          <TaskRow key={t.id} task={t} sections={sections} viewDate={date} order={ordered.map((o) => o.id).join()} onChanged={onChanged} />
         ))}
       </div>
     </section>
@@ -571,6 +542,7 @@ function DeferredLane({ items, sections, date, onChanged }: { items: DraftItem[]
 
 function SectionLanes({ tasks, sections, date, onChanged }: { tasks: TaskItem[]; sections: Section[]; date: string; onChanged: () => Promise<void> }) {
   const { goals, pushToast, completeAnki, ankiBusy } = useAppStore();
+  const ordered = useDoneLast(tasks);
   const [adding, setAdding] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   if (tasks.length === 0) return null;
@@ -578,7 +550,7 @@ function SectionLanes({ tasks, sections, date, onChanged }: { tasks: TaskItem[];
   const anki = tasks.filter((t) => t.goalId && ankiIds.has(t.goalId));
   const ankiDone = anki.filter((t) => t.status === "done").length;
   const ankiPartial = ankiDone > 0 && ankiDone < anki.length;
-  const separate = anki.length > 1 ? tasks.filter((t) => !anki.includes(t)) : tasks;
+  const separate = anki.length > 1 ? ordered.filter((t) => !anki.includes(t)) : ordered;
   const groups = sections
     .map((s) => ({ section: s, items: separate.filter((t) => t.sectionId === s.id) }))
     .filter((g) => g.items.length > 0);
@@ -654,7 +626,7 @@ function SectionLanes({ tasks, sections, date, onChanged }: { tasks: TaskItem[];
             </div>
             <div className="space-y-1.5">
               {items.map((t) => (
-                <TaskRow key={t.id} task={t} sections={sections} viewDate={date} compact onChanged={onChanged} />
+                <TaskRow key={t.id} task={t} sections={sections} viewDate={date} compact order={items.map((o) => o.id).join()} onChanged={onChanged} />
               ))}
             </div>
             {adding === section.id && (
@@ -697,13 +669,35 @@ function EveningWrap({ date }: { date: string }) {
   const [journal, setJournal] = useState("");
   const [loadedFor, setLoadedFor] = useState("");
   const [drafting, setDrafting] = useState(false);
+  const [saved, setSaved] = useState(false);
+  /** Typed but not saved yet. An AI draft doesn't count until the user edits or saves it. */
+  const unsaved = useRef<string | null>(null);
+
+  const flush = useCallback(async () => {
+    const text = unsaved.current;
+    if (text === null) return;
+    unsaved.current = null;
+    try {
+      await dataClient.saveDailyJournal(date, text, false);
+      setSaved(true);
+    } catch (err) {
+      unsaved.current ??= text;
+      useAppStore.getState().pushToast({ tone: "error", message: `小结没存上：${err instanceof Error ? err.message : String(err)}` });
+    }
+  }, [date]);
+  useEffect(() => {
+    const id = window.setTimeout(() => void flush(), 1200);
+    return () => window.clearTimeout(id);
+  }, [journal, flush]);
+  // Leaving the page (or the day) must not lose what was typed.
+  useEffect(() => () => void flush(), [flush]);
 
   useEffect(() => {
     if (loadedFor === date) return;
     void dataClient
       .getDailyJournal(date)
       .then((j) => {
-        setJournal(j?.contentMd ?? "");
+        if (unsaved.current === null) setJournal(j?.contentMd ?? "");
         setLoadedFor(date);
       })
       .catch(() => undefined);
@@ -720,11 +714,10 @@ function EveningWrap({ date }: { date: string }) {
       if (next) {
         pushToast({ tone: "success", message: `盖上了今天的印章：${FEELING_META[next].emoji} ${FEELING_META[next].label}` });
         if (settings.autoReflect && aiConfig.apiKey.trim()) {
-          void dataClient.agentReflect().then((run) => {
-            if (run.actions.some((a) => a.ok && a.tool === "remember")) {
-              pushToast({ tone: "info", message: `${settings.mascotName}从今天里记住了一点新东西 🧠` });
-            }
-          }).catch(() => undefined);
+          void flush()
+            .then(() => dataClient.agentReflect())
+            .then((run) => useAppStore.getState().announceMemories(run))
+            .catch(() => undefined);
         }
       }
     } catch (err) {
@@ -735,7 +728,9 @@ function EveningWrap({ date }: { date: string }) {
   const draft = async () => {
     setDrafting(true);
     try {
+      await flush();
       setJournal(await dataClient.aiDraftDailyJournal(date));
+      setSaved(false);
     } catch (err) {
       pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -746,6 +741,8 @@ function EveningWrap({ date }: { date: string }) {
   const save = async () => {
     try {
       await dataClient.saveDailyJournal(date, journal, false);
+      unsaved.current = null;
+      setSaved(true);
       pushToast({ tone: "success", message: "今天的小结存好了" });
     } catch (err) {
       pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
@@ -753,7 +750,7 @@ function EveningWrap({ date }: { date: string }) {
   };
 
   return (
-    <section className="paper-card space-y-4 p-5">
+    <section id="evening-wrap" className="paper-card space-y-4 p-5">
       <div>
         <h2 className="font-serif text-lg font-bold text-ink">收尾</h2>
         <p className="text-xs text-ink-muted">盖个体感印章：连续累的时候，{settings.mascotName}会自动减量、换轻量版。</p>
@@ -764,7 +761,7 @@ function EveningWrap({ date }: { date: string }) {
             key={f}
             type="button"
             onClick={() => void stamp(f)}
-            className={`rounded-full border px-3 py-1.5 text-sm ${feeling === f ? FEELING_META[f].toneClass + " font-semibold" : "border-hairline bg-surface text-ink-muted hover:bg-subtle"}`}
+            className={`rounded-full border px-3 py-1.5 text-sm transition active:scale-95 ${feeling === f ? FEELING_META[f].toneClass + " font-semibold" : "border-hairline bg-surface text-ink-muted hover:bg-subtle"}`}
           >
             {FEELING_META[f].emoji} {FEELING_META[f].label}
           </button>
@@ -772,12 +769,17 @@ function EveningWrap({ date }: { date: string }) {
       </div>
       <textarea
         value={journal}
-        onChange={(e) => setJournal(e.target.value)}
+        onChange={(e) => {
+          unsaved.current = e.target.value;
+          setSaved(false);
+          setJournal(e.target.value);
+        }}
         rows={4}
         placeholder="今天的收获与感想…"
         className="w-full rounded-row border border-hairline bg-canvas px-3 py-2 text-sm text-ink focus:border-sage focus:outline-none"
       />
-      <div className="flex flex-wrap justify-end gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {saved && <span className="mr-auto text-xs text-ink-muted">已自动保存</span>}
         <button type="button" disabled={drafting} onClick={() => void draft()} className="rounded-full px-3 py-1.5 text-xs text-ink-muted hover:bg-subtle disabled:opacity-50">
           {drafting ? "写着呢…" : "让 AI 起个草稿"}
         </button>

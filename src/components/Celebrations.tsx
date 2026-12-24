@@ -3,6 +3,9 @@ import confetti from "canvas-confetti";
 import { AnimatePresence, motion } from "framer-motion";
 import { useAppStore, type Celebration } from "../stores/useAppStore";
 import { formatCoins } from "../utils/format";
+import { Pair } from "./duo/Girl";
+import { lineBook } from "./duo/lines";
+import { useCouple, useOutfit } from "./duo/useOutfit";
 
 const WAGASHI = ["#ffb3c4", "#a9dbb4", "#ffc94a", "#8e7cf0", "#6ec6f2", "#fff8ee"];
 
@@ -68,6 +71,49 @@ function AllCoreBanner({ c }: { c: Extract<Celebration, { kind: "allCore" }> }) 
           <p className="text-sm text-ink-muted">今天的主线全部完成，剩下的都是赚到的</p>
         </div>
       </div>
+    </motion.div>
+  );
+}
+
+/** The bond went up a level: both girls, and what that opened. */
+function BondBanner({ c }: { c: Extract<Celebration, { kind: "bond" }> }) {
+  const drop = useAppStore((s) => s.dropCelebration);
+  const companion = useAppStore((s) => s.companion);
+  const openWardrobe = useAppStore((s) => s.setWardrobeOpen);
+  useEffect(() => {
+    burst(window.innerWidth / 2, window.innerHeight * 0.35, true);
+    const t = window.setTimeout(() => drop(c.id), 6000);
+    return () => window.clearTimeout(t);
+  }, [c, drop]);
+  const outfit = useOutfit();
+  const couple = useCouple();
+  const lines = lineBook(couple).filter((b) => b.level === c.level).length;
+  const clothes = companion?.outfits.filter((o) => o.level === c.level && !o.owned).map((o) => `「${o.name}」`) ?? [];
+  const opened = [lines > 0 && `${lines} 段新台词`, clothes.length > 0 && `${clothes.join("")}可以买了`].filter(Boolean).join("，");
+  return (
+    <motion.div
+      className="pointer-events-none fixed inset-x-0 top-[36%] z-[60] flex justify-center px-4"
+      initial={{ opacity: 0, y: -24, scale: 0.92 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, y: -20 }}
+      transition={{ type: "spring", stiffness: 320, damping: 20 }}
+    >
+      <button
+        type="button"
+        onClick={() => {
+          drop(c.id);
+          openWardrobe(true);
+        }}
+        className="hero-card pointer-events-auto flex items-center gap-4 py-3 pl-4 pr-6 text-left"
+      >
+        <Pair couple={couple} outfit={outfit} faces={{ sheena: "soft", mimi: "joy" }} className="w-32 shrink-0" />
+        <span>
+          <span className="block font-serif text-lg font-bold text-ink">
+            羁绊升到 <span className="text-terracotta">Lv.{c.level}</span>
+          </span>
+          {opened && <span className="mt-0.5 block text-sm text-ink-muted">解锁了{opened}</span>}
+        </span>
+      </button>
     </motion.div>
   );
 }
@@ -148,6 +194,14 @@ export function CelebrationLayer() {
           .slice(0, 1)
           .map((c) => (
             <AllCoreBanner key={c.id} c={c} />
+          ))}
+      </AnimatePresence>
+      <AnimatePresence>
+        {celebrations
+          .filter((c): c is Extract<Celebration, { kind: "bond" }> => c.kind === "bond")
+          .slice(0, 1)
+          .map((c) => (
+            <BondBanner key={c.id} c={c} />
           ))}
       </AnimatePresence>
       <AnimatePresence>{sticker && <StickerDrop key={sticker.id} c={sticker} />}</AnimatePresence>

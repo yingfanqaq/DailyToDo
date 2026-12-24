@@ -6,22 +6,24 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use futures_util::future::join_all;
 use parking_lot::Mutex;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
-use super::llm::{ChatMessage, ChatRequest, ToolCall};
+use super::cancel::StopSignal;
+use super::llm::{ChatMessage, ChatRequest, ChatResponse, LlmProvider, StreamDelta, ToolCall};
 use super::prompts::{subagent_system_prompt, system_prompt, turn_context};
 use super::router::{normalize_config, resolve_profile, ProviderFactory, Purpose};
 use super::store;
 use super::tools::{self, ToolSet};
 use super::undo;
 use crate::db::{
-    get_agent_state, get_ai_config, today_date_by_settings, utc_iso_to_local_date, ymd,
+    get_agent_state, get_ai_config, get_kv, parse_date, set_kv, today_date_by_settings, utc_iso_to_local_date, ymd,
 };
-use crate::domain::{briefs, memory, notes, scheduler};
+use crate::domain::{briefs, memory, notes, portrait, scheduler};
 use crate::models::{
     AgentActionSummary, AgentEvent, AgentRunRecord, CmdResult, DayBrief, UndoResult,
 };
@@ -39,6 +41,8 @@ pub struct RunRequest {
     pub message: String,
     pub max_steps: Option<usize>,
 }
+
+const KV_LAST_REFLECTION: &str = "last_reflection_day";
 
 pub type Emit<'a> = &'a (dyn Fn(AgentEvent) + Send + Sync);
 
@@ -58,6 +62,87 @@ fn clip(s: &str, n: usize) -> String {
     }
 }
 
+/// Forwards a reply to the UI while it is generated, batched so that fast models
+/// don't flood the event channel. Also remembers the text, in case the run is stopped.
+struct Relay<'a> {
+    run_id: &'a str,
+    emit: Emit<'a>,
+    state: Mutex<RelayState>,
+}
+
+#[derive(Default)]
+struct RelayState {
+    said: String,
+    text: String,
+    reasoning: String,
+    sent_at: Option<Instant>,
+}
+
+impl<'a> Relay<'a> {
+    const BATCH: Duration = Duration::from_millis(40);
+
+    fn start(run_id: &'a str, emit: Emit<'a>) -> Self {
+        emit(AgentEvent::StepStarted { run_id: run_id.to_string() });
+        Self { run_id, emit, state: Mutex::default() }
+    }
+
+    fn push(&self, delta: StreamDelta) {
+        let mut st = self.state.lock();
+        match delta {
+            StreamDelta::Text(t) => {
+                st.said.push_str(&t);
+                st.text.push_str(&t);
+            }
+            StreamDelta::Reasoning(t) => st.reasoning.push_str(&t),
+            StreamDelta::Restart => {
+                *st = RelayState::default();
+                (self.emit)(AgentEvent::StepStarted { run_id: self.run_id.to_string() });
+                return;
+            }
+        }
+        if st.sent_at.is_none_or(|t| t.elapsed() >= Self::BATCH) {
+            self.send(&mut st);
+        }
+    }
+
+    fn send(&self, st: &mut RelayState) {
+        if st.text.is_empty() && st.reasoning.is_empty() {
+            return;
+        }
+        st.sent_at = Some(Instant::now());
+        (self.emit)(AgentEvent::Delta {
+            run_id: self.run_id.to_string(),
+            text: std::mem::take(&mut st.text),
+            reasoning: std::mem::take(&mut st.reasoning),
+        });
+    }
+
+    /// Sends what is left of the batch.
+    fn flush(&self) {
+        self.send(&mut self.state.lock());
+    }
+
+    fn said(&self) -> String {
+        self.state.lock().said.trim().to_string()
+    }
+}
+
+/// One model call; `None` when the user stopped the run meanwhile.
+async fn ask_model(
+    provider: &dyn LlmProvider,
+    req: ChatRequest,
+    relay: Option<&Relay<'_>>,
+    stop: &StopSignal,
+) -> Option<Result<ChatResponse, String>> {
+    let Some(relay) = relay else {
+        return stop.or_stop(provider.chat(req)).await;
+    };
+    let push = |d: StreamDelta| relay.push(d);
+    let out = stop.or_stop(provider.chat_stream(req, &push)).await;
+    relay.flush();
+    out
+}
+
 struct SubagentResult {
     call_id: String,
     ok: bool,
@@ -69,7 +154,7 @@ struct SubagentResult {
     tokens_out: i64,
 }
 
-async fn run_subagent_once(deps: &AgentDeps, call: &ToolCall) -> SubagentResult {
+async fn run_subagent_once(deps: &AgentDeps, call: &ToolCall, stop: &StopSignal) -> SubagentResult {
     let args: Value = match serde_json::from_str(&call.arguments) {
         Ok(v) => v,
         Err(e) => {
@@ -207,7 +292,8 @@ async fn run_subagent_once(deps: &AgentDeps, call: &ToolCall) -> SubagentResult 
             json_mode: false,
             max_tokens: None,
         };
-        let resp = match provider.chat(req).await {
+        let reply = stop.or_stop(provider.chat(req)).await.unwrap_or_else(|| Err("已停下".to_string()));
+        let resp = match reply {
             Ok(r) => r,
             Err(e) => {
                 return SubagentResult {
@@ -304,7 +390,7 @@ pub async fn run_agent(deps: &AgentDeps, req: RunRequest, emit: Emit<'_>) -> Cmd
         let thread_id = match purpose {
             Purpose::Chat => Some(match req.thread_id.as_deref() {
                 Some(id) if store::get_thread(&conn, id)?.is_some() => id.to_string(),
-                _ => store::create_thread(&conn, "和团子聊聊")?.id,
+                _ => store::create_thread(&conn, store::NEW_THREAD_TITLE)?.id,
             }),
             Purpose::Planning => Some(match req.thread_id.as_deref() {
                 Some(id) if store::get_thread(&conn, id)?.is_some() => id.to_string(),
@@ -342,8 +428,10 @@ pub async fn run_agent(deps: &AgentDeps, req: RunRequest, emit: Emit<'_>) -> Cmd
         (rp, run_id, thread_id, msgs)
     };
 
+    let stop = StopSignal::register(&run_id);
     emit(AgentEvent::RunStarted {
         run_id: run_id.clone(),
+        thread_id: thread_id.clone(),
         purpose: purpose.as_str().to_string(),
         model: rp.profile.model.clone(),
     });
@@ -376,22 +464,22 @@ pub async fn run_agent(deps: &AgentDeps, req: RunRequest, emit: Emit<'_>) -> Cmd
             json_mode: purpose == Purpose::Brief,
             max_tokens: None,
         };
-        let resp = match provider.chat(request.clone()).await {
-            Ok(r) => r,
-            Err(e) if step == 0 && e.contains("400") && messages.len() > 3 => {
-                // Drop the replayed history, keep system prompt + turn context + the new message.
-                let fresh = vec![
-                    messages[0].clone(),
-                    messages[messages.len() - 2].clone(),
-                    messages[messages.len() - 1].clone(),
-                ];
-                messages = fresh.clone();
-                match provider.chat(ChatRequest { messages: fresh, ..request }).await {
-                    Ok(r) => r,
-                    Err(e2) => return fail(deps, &run_id, &actions, &changesets, tin, tout, &e2, emit),
-                }
+        // Runs without a thread (brief, reflection) have nobody watching them.
+        let relay = thread_id.is_some().then(|| Relay::start(&run_id, emit));
+        let mut reply = ask_model(&*provider, request.clone(), relay.as_ref(), &stop).await;
+        if step == 0 && messages.len() > 3 && matches!(&reply, Some(Err(e)) if e.contains("400")) {
+            // Drop the replayed history, keep system prompt + turn context + the new message.
+            let last = messages.len() - 1;
+            messages = vec![messages[0].clone(), messages[last - 1].clone(), messages[last].clone()];
+            reply = ask_model(&*provider, ChatRequest { messages: messages.clone(), ..request }, relay.as_ref(), &stop).await;
+        }
+        let resp = match reply {
+            Some(Ok(r)) => r,
+            Some(Err(e)) => return fail(deps, &run_id, &actions, &changesets, tin, tout, &e, emit),
+            None => {
+                let said = relay.map(|r| r.said()).unwrap_or_default();
+                return finish_stopped(deps, &run_id, thread_id.as_deref(), &said, &actions, &changesets, tin, tout, emit);
             }
-            Err(e) => return fail(deps, &run_id, &actions, &changesets, tin, tout, &e, emit),
         };
         tin += resp.usage.prompt_tokens;
         tout += resp.usage.completion_tokens;
@@ -429,8 +517,11 @@ pub async fn run_agent(deps: &AgentDeps, req: RunRequest, emit: Emit<'_>) -> Cmd
                 }
                 Ok(None) => {}
                 Err(e) => {
-                    drop(conn);
-                    return fail(deps, &run_id, &actions, &changesets, tin, tout, &e, emit);
+                    // A bad id in one call spoils the preview. Nothing was applied, so let the model fix it.
+                    let why = json!({ "ok": false, "error": format!("预览失败，这一轮的工具都没有执行：{e}") }).to_string();
+                    let results: Vec<_> = msg.tool_calls.iter().map(|c| (c, why.clone())).collect();
+                    push_exchange(&conn, thread, &run_id, &mut messages, &msg, &results)?;
+                    continue;
                 }
             }
         }
@@ -532,6 +623,7 @@ pub async fn run_agent(deps: &AgentDeps, req: RunRequest, emit: Emit<'_>) -> Cmd
                 name: call.name.clone(),
                 ok,
                 summary: summary.clone(),
+                changed: ok && tools::is_mutating(&call.name),
             });
             if tools::is_mutating(&call.name) || !ok {
                 actions.push(AgentActionSummary {
@@ -552,10 +644,11 @@ pub async fn run_agent(deps: &AgentDeps, req: RunRequest, emit: Emit<'_>) -> Cmd
                     arguments: clip(&call.arguments, 600),
                 });
             }
-            let sub_results = join_all(sub_calls.iter().map(|c| run_subagent_once(deps, c))).await;
+            let sub_results = join_all(sub_calls.iter().map(|c| run_subagent_once(deps, c, &stop))).await;
             for sr in sub_results {
                 tin += sr.tokens_in;
                 tout += sr.tokens_out;
+                let changed = !sr.changesets.is_empty();
                 actions.extend(sr.actions);
                 changesets.extend(sr.changesets);
                 emit(AgentEvent::ToolResult {
@@ -564,6 +657,7 @@ pub async fn run_agent(deps: &AgentDeps, req: RunRequest, emit: Emit<'_>) -> Cmd
                     name: "run_subagent".into(),
                     ok: sr.ok,
                     summary: sr.summary.clone(),
+                    changed,
                 });
                 if !sr.ok {
                     actions.push(AgentActionSummary {
@@ -611,8 +705,11 @@ pub async fn run_agent(deps: &AgentDeps, req: RunRequest, emit: Emit<'_>) -> Cmd
                     return Ok(run);
                 }
                 Err(e) => {
-                    drop(conn);
-                    return fail(deps, &run_id, &actions, &changesets, tin, tout, &e, emit);
+                    // No card can be built from these arguments. Say why, so the model can look the task up.
+                    let mut asked = if has_other_calls { ChatMessage::assistant("") } else { msg.clone() };
+                    asked.tool_calls = vec![ask.clone()];
+                    let why = json!({ "ok": false, "error": e }).to_string();
+                    push_exchange(&conn, thread, &run_id, &mut messages, &asked, &[(&ask, why)])?;
                 }
             }
         }
@@ -644,6 +741,65 @@ pub async fn run_agent(deps: &AgentDeps, req: RunRequest, emit: Emit<'_>) -> Cmd
             &final_text,
             &actions,
             if blob.is_empty() { None } else { Some(&blob) },
+            tin,
+            tout,
+            None,
+        )?
+    };
+    emit(AgentEvent::Finished { run: run.clone() });
+    Ok(run)
+}
+
+/// Records an assistant message together with the results of its tool calls.
+fn push_exchange(
+    conn: &Connection,
+    thread: &str,
+    run_id: &str,
+    messages: &mut Vec<ChatMessage>,
+    asked: &ChatMessage,
+    results: &[(&ToolCall, String)],
+) -> CmdResult<()> {
+    store::append_message(conn, thread, Some(run_id), asked, None)?;
+    messages.push(asked.clone());
+    for (call, content) in results {
+        let answer = ChatMessage::tool(call.id.clone(), content.clone());
+        store::append_message(conn, thread, Some(run_id), &answer, Some(&call.name))?;
+        messages.push(answer);
+    }
+    Ok(())
+}
+
+/// Ends a run the user stopped. What it already changed stays, and stays undoable.
+#[allow(clippy::too_many_arguments)]
+fn finish_stopped(
+    deps: &AgentDeps,
+    run_id: &str,
+    thread_id: Option<&str>,
+    said: &str,
+    actions: &[AgentActionSummary],
+    changesets: &[Vec<u8>],
+    tin: i64,
+    tout: i64,
+    emit: Emit<'_>,
+) -> CmdResult<AgentRunRecord> {
+    let done = actions.iter().filter(|a| a.ok).count();
+    let mut text = if said.is_empty() { "已停下。".to_string() } else { format!("{said}…\n\n（已停下）") };
+    if done > 0 {
+        text.push_str(&format!("前面改好的 {done} 处保留了，不需要可以撤销。"));
+    }
+    let run = {
+        let conn = deps.db.lock();
+        if let Some(t) = thread_id {
+            store::append_message(&conn, t, Some(run_id), &ChatMessage::assistant(&text), None)?;
+        }
+        let blob = undo::pack(changesets);
+        store::finish_run(
+            &conn,
+            run_id,
+            "cancelled",
+            &text,
+            actions,
+            (!blob.is_empty()).then_some(blob.as_slice()),
             tin,
             tout,
             None,
@@ -741,6 +897,9 @@ pub async fn generate_brief(deps: &AgentDeps, date: &str, emit: Emit<'_>) -> Cmd
         emit,
     )
     .await?;
+    if run.status != "done" {
+        return Err(run.final_message);
+    }
     let parsed: serde_json::Value = serde_json::from_str(crate::ai::extract_json_block(&run.final_message))
         .unwrap_or_else(|_| json!({ "content": run.final_message }));
     let content = parsed["content"]
@@ -762,9 +921,32 @@ pub async fn generate_brief(deps: &AgentDeps, date: &str, emit: Emit<'_>) -> Cmd
 /// Evening reflection: distils patterns, aliases, skills and working notes with full daily context
 /// (tasks + feeling + today's journal + today's chat messages).
 pub async fn reflect_day(deps: &AgentDeps, emit: Emit<'_>) -> CmdResult<AgentRunRecord> {
+    let today = today_date_by_settings(&deps.db.lock())?;
+    reflect_on(deps, today, emit).await
+}
+
+/// Reflects on the last day the user was active, if nobody did so that evening. Knowing
+/// the user must not depend on them remembering to close the day.
+pub async fn catch_up_reflection(deps: &AgentDeps, emit: Emit<'_>) -> CmdResult<Option<AgentRunRecord>> {
+    let day = {
+        let conn = deps.db.lock();
+        let today = today_date_by_settings(&conn)?;
+        let Some(last) = portrait::portrait(&conn, today)?.last_active else { return Ok(None) };
+        let day = parse_date(&last)?;
+        let reflected: Option<String> = get_kv(&conn, KV_LAST_REFLECTION)?;
+        if (today - day).num_days() > 7 || reflected.is_some_and(|r| r >= last) {
+            return Ok(None);
+        }
+        day
+    };
+    reflect_on(deps, day, emit).await.map(Some)
+}
+
+async fn reflect_on(deps: &AgentDeps, day: chrono::NaiveDate, emit: Emit<'_>) -> CmdResult<AgentRunRecord> {
     let message = {
         let conn = deps.db.lock();
-        let today = ymd(today_date_by_settings(&conn)?);
+        let actual_today = today_date_by_settings(&conn)?;
+        let today = ymd(day);
         let tasks = crate::domain::planning::list_tasks_active_on(&conn, &today)?;
         let lines: Vec<String> = tasks
             .iter()
@@ -795,8 +977,7 @@ pub async fn reflect_day(deps: &AgentDeps, emit: Emit<'_>) -> CmdResult<AgentRun
             .map(|j| j.content_md.trim().to_string())
             .filter(|s| !s.is_empty());
 
-        // Pull today's user & assistant chat snippets (in local timezone!) so reflection sees WHY things happened.
-        let today_date = today_date_by_settings(&conn)?;
+        // Pull that day's user & assistant chat snippets (in local timezone!) so reflection sees WHY things happened.
         let mut stmt = conn
             .prepare(
                 "SELECT m.role, m.content, m.created_at FROM agent_messages m
@@ -818,12 +999,12 @@ pub async fn reflect_day(deps: &AgentDeps, emit: Emit<'_>) -> CmdResult<AgentRun
             })
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok)
-            .filter(|(_, _, ts)| utc_iso_to_local_date(&conn, ts) == Some(today_date))
+            .filter(|(_, _, ts)| utc_iso_to_local_date(&conn, ts) == Some(day))
             .take(24)
             .map(|(role, content, _)| {
                 format!(
                     "- {}：{}",
-                    if role == "user" { "用户" } else { "团子" },
+                    if role == "user" { "用户" } else { "助手" },
                     clip(content.trim(), 160)
                 )
             })
@@ -831,10 +1012,14 @@ pub async fn reflect_day(deps: &AgentDeps, emit: Emit<'_>) -> CmdResult<AgentRun
         chat_lines.reverse();
 
         let state = get_agent_state(&conn)?;
-        let mut sections = vec![format!(
-            "今天（{today}）的执行数据：\n{}\n体感：{feeling}",
-            lines.join("\n")
-        )];
+        let mut sections = Vec::new();
+        if day != actual_today {
+            sections.push(format!(
+                "这是补做 {today} 的复盘，下文的「今天」指那一天；现在其实是 {}，写备忘时用具体日期。",
+                ymd(actual_today)
+            ));
+        }
+        sections.push(format!("今天（{today}）的执行数据：\n{}\n体感：{feeling}", lines.join("\n")));
         if let Some(j) = journal {
             sections.push(format!("今日小结：\n{}", clip(&j, 500)));
         }
@@ -846,15 +1031,8 @@ pub async fn reflect_day(deps: &AgentDeps, emit: Emit<'_>) -> CmdResult<AgentRun
         }
         sections.join("\n\n")
     };
-    run_agent(
-        deps,
-        RunRequest {
-            purpose: Purpose::Reflection,
-            thread_id: None,
-            message,
-            max_steps: None,
-        },
-        emit,
-    )
-    .await
+    let request = RunRequest { purpose: Purpose::Reflection, thread_id: None, message, max_steps: None };
+    let run = run_agent(deps, request, emit).await?;
+    set_kv(&deps.db.lock(), KV_LAST_REFLECTION, &ymd(day), "local_only")?;
+    Ok(run)
 }

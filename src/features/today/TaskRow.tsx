@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowRightCircle,
@@ -15,10 +16,12 @@ import {
 } from "lucide-react";
 import { dataClient } from "../../api/tauriTransport";
 import { MarkdownView } from "../../components/PaperUI";
+import { useDismiss } from "../../hooks/useDismiss";
 import { useAppStore } from "../../stores/useAppStore";
 import type { ReviewRating, Section, TaskItem, TaskSlot, TaskTier } from "../../types";
 import { copyText } from "../../utils/clipboard";
 import { addDaysYmd, formatMinutes } from "../../utils/format";
+import { useShallow } from "zustand/react/shallow";
 
 interface TaskRowProps {
   task: TaskItem;
@@ -26,6 +29,8 @@ interface TaskRowProps {
   compact?: boolean;
   /** The day being viewed (for multi-day progress). */
   viewDate?: string;
+  /** Changes when the list is reordered: rows glide then, not whenever the page above them grows. */
+  order?: string;
   onChanged: () => Promise<void>;
 }
 
@@ -59,8 +64,17 @@ function dayIndex(task: TaskItem, viewDate: string): { n: number; total: number 
   return { n, total };
 }
 
-export function TaskRow({ task, sections, compact = false, viewDate, onChanged }: TaskRowProps) {
-  const { completeTask, startTimer, timer, goals, pushToast, todayDate } = useAppStore();
+export function TaskRow({ task, sections, compact = false, viewDate, order, onChanged }: TaskRowProps) {
+  const { completeTask, startTimer, timer, goals, pushToast, todayDate } = useAppStore(
+    useShallow((s) => ({
+      completeTask: s.completeTask,
+      startTimer: s.startTimer,
+      timer: s.timer,
+      goals: s.goals,
+      pushToast: s.pushToast,
+      todayDate: s.todayDate
+    }))
+  );
   const [expanded, setExpanded] = useState(false);
   const [menu, setMenu] = useState(false);
   const [askActual, setAskActual] = useState(false);
@@ -70,6 +84,9 @@ export function TaskRow({ task, sections, compact = false, viewDate, onChanged }
   const [rating, setRating] = useState(false);
   const [editing, setEditing] = useState(false);
   const checkRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const closeMenu = useCallback(() => setMenu(false), []);
+  useDismiss(menuRef, menu, closeMenu);
 
   const isDone = task.status === "done";
   const multipleParts = (task.meta.partKeys?.length ?? 0) > 1;
@@ -135,7 +152,12 @@ export function TaskRow({ task, sections, compact = false, viewDate, onChanged }
   const hasDetail = task.steps.length > 0 || Boolean(task.meta?.detail) || Boolean(task.note) || Boolean(task.meta?.reason) || Boolean(task.meta?.content);
 
   return (
-    <div className={`group rounded-row border transition-colors ${isDone ? "border-transparent bg-subtle/50" : "border-hairline bg-surface hover:border-sage/40"}`}>
+    <motion.div
+      layout="position"
+      layoutDependency={order}
+      transition={{ type: "spring", stiffness: 420, damping: 38 }}
+      className={`group rounded-row border transition-colors ${timing ? "border-terracotta/50 bg-surface" : isDone ? "border-transparent bg-subtle/50" : "border-hairline bg-surface hover:border-sage/40"}`}
+    >
       <div className={`flex items-start gap-3 ${compact ? "px-2.5 py-2" : "px-3 py-2.5"}`}>
         <motion.button
           ref={checkRef}
@@ -157,8 +179,14 @@ export function TaskRow({ task, sections, compact = false, viewDate, onChanged }
         </motion.button>
 
         <div className="min-w-0 flex-1">
-          <button type="button" onClick={() => hasDetail && setExpanded((v) => !v)} className="block w-full text-left">
-            <span className={`text-[0.95rem] leading-snug ${isDone ? "text-ink-muted line-through decoration-ink-muted/40" : "text-ink"} ${task.tier === "core" ? "font-semibold" : ""}`}>
+          <button
+            type="button"
+            onClick={() => hasDetail && setExpanded((v) => !v)}
+            onDoubleClick={() => setEditing(true)}
+            title="双击编辑"
+            className="block w-full text-left"
+          >
+            <span className={`text-[0.95rem] leading-snug transition-colors duration-300 ${isDone ? "text-ink-muted line-through decoration-ink-muted/40" : "text-ink"} ${task.tier === "core" ? "font-semibold" : ""}`}>
               {task.title}
             </span>
           </button>
@@ -215,12 +243,12 @@ export function TaskRow({ task, sections, compact = false, viewDate, onChanged }
               <Play className="h-4 w-4" />
             </button>
           )}
-          <div className="relative">
-            <button type="button" aria-label="更多操作" onClick={() => setMenu((v) => !v)} className="rounded-full p-1.5 text-ink-muted hover:bg-subtle hover:text-ink">
+          <div ref={menuRef} className="relative">
+            <button type="button" aria-label="更多操作" aria-expanded={menu} onClick={() => setMenu((v) => !v)} className="rounded-full p-1.5 text-ink-muted hover:bg-subtle hover:text-ink">
               <MoreHorizontal className="h-4 w-4" />
             </button>
             {menu && (
-              <div className="absolute right-0 z-20 mt-1 w-44 rounded-row border border-hairline bg-surface p-1 text-sm shadow-float" onMouseLeave={() => setMenu(false)}>
+              <div className="absolute right-0 z-20 mt-1 w-44 rounded-row border border-hairline bg-surface p-1 text-sm shadow-float">
                 {!isDone && (
                   <MenuItem icon={Clock} label="填实际用时并完成" onClick={() => {
                     setActual(String(task.actualMinutes ?? task.estMinutes));
@@ -315,46 +343,58 @@ export function TaskRow({ task, sections, compact = false, viewDate, onChanged }
         </form>
       )}
 
-      {expanded && hasDetail && (
-        <div className="space-y-2 border-t border-hairline px-3 py-2.5 pl-12">
-          {task.steps.length > 0 && (
-            <ul className="space-y-1">
-              {task.steps.map((s) => (
-                <li key={s.id}>
-                  <label className="flex cursor-pointer items-start gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={s.done}
-                      onChange={(e) => void act(() => dataClient.toggleTaskStep(task.id, s.id, e.target.checked))}
-                      className="mt-1 accent-[var(--accent-sage)]"
-                    />
-                    <span className={s.done ? "text-ink-muted line-through" : "text-ink"}>
-                      {s.title}
-                      {s.estMinutes ? <span className="ml-1 text-xs text-ink-muted num">{s.estMinutes}m</span> : null}
-                    </span>
-                  </label>
-                </li>
-              ))}
-            </ul>
-          )}
-          {typeof task.meta?.content === "string" && task.meta.content && <MarkdownView content={task.meta.content} className="text-xs" />}
-          {typeof task.meta?.detail === "string" && task.meta.detail && <MarkdownView content={task.meta.detail} className="text-xs text-ink-muted" />}
-          {task.note && <p className="text-xs text-ink">📝 {task.note}</p>}
-          {prompts.length > 1 && (
-            <div className="flex flex-wrap gap-1.5">
-              {prompts.map((p) => (
-                <button key={p.label} type="button" onClick={() => void copyPrompt(p.content, p.label)} className="rounded-full bg-subtle px-2 py-0.5 text-xs text-ink hover:bg-hairline">
-                  📋 {p.label}
-                </button>
-              ))}
+      <AnimatePresence initial={false}>
+        {expanded && hasDetail && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.2, ease: "easeOut" }}
+            className="overflow-hidden"
+          >
+            <div className="space-y-2 border-t border-hairline px-3 py-2.5 pl-12">
+              {task.steps.length > 0 && (
+                <ul className="space-y-1">
+                  {task.steps.map((s) => (
+                    <li key={s.id}>
+                      <label className="flex cursor-pointer items-start gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={s.done}
+                          onChange={(e) => void act(() => dataClient.toggleTaskStep(task.id, s.id, e.target.checked))}
+                          className="mt-1 accent-[var(--accent-sage)]"
+                        />
+                        <span className={s.done ? "text-ink-muted line-through" : "text-ink"}>
+                          {s.title}
+                          {s.estMinutes ? <span className="ml-1 text-xs text-ink-muted num">{s.estMinutes}m</span> : null}
+                        </span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {typeof task.meta?.content === "string" && task.meta.content && <MarkdownView content={task.meta.content} className="text-xs" />}
+              {typeof task.meta?.detail === "string" && task.meta.detail && <MarkdownView content={task.meta.detail} className="text-xs text-ink-muted" />}
+              {task.note && <p className="text-xs text-ink">📝 {task.note}</p>}
+              {prompts.length > 1 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {prompts.map((p) => (
+                    <button key={p.label} type="button" onClick={() => void copyPrompt(p.content, p.label)} className="rounded-full bg-subtle px-2 py-0.5 text-xs text-ink hover:bg-hairline">
+                      📋 {p.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {typeof task.meta?.reason === "string" && task.meta.reason && <p className="text-[11px] text-ink-muted">为什么今天有它：{task.meta.reason}</p>}
             </div>
-          )}
-          {typeof task.meta?.reason === "string" && task.meta.reason && <p className="text-[11px] text-ink-muted">为什么今天有它：{task.meta.reason}</p>}
-        </div>
-      )}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      {editing && <TaskEditSheet task={task} sections={sections} onClose={() => setEditing(false)} onSaved={onChanged} />}
-    </div>
+      <AnimatePresence>
+        {editing && <TaskEditSheet task={task} sections={sections} onClose={() => setEditing(false)} onSaved={onChanged} />}
+      </AnimatePresence>
+    </motion.div>
   );
 }
 
@@ -416,12 +456,39 @@ export function TaskEditSheet({
     }
   };
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
   const field = "w-full rounded-lg border border-hairline bg-canvas px-3 py-1.5 text-sm text-ink focus:border-sage focus:outline-none";
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" onClick={onClose}>
-      <div className="paper-card w-full max-w-md space-y-3 p-5" onClick={(e) => e.stopPropagation()}>
+  // Rendered on <body>: inside an animated row, "fixed" would mean fixed to the row.
+  return createPortal(
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.15 }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4"
+      onClick={onClose}
+    >
+      <motion.form
+        initial={{ y: 14, scale: 0.96 }}
+        animate={{ y: 0, scale: 1 }}
+        exit={{ y: 8, scale: 0.98 }}
+        transition={{ type: "spring", stiffness: 420, damping: 32 }}
+        className="paper-card w-full max-w-md space-y-3 p-5"
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
         <h3 className="font-serif text-lg font-bold text-ink">编辑任务</h3>
-        <input value={title} onChange={(e) => setTitle(e.target.value)} className={field} aria-label="标题" />
+        <input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} className={field} aria-label="标题" />
         <div className="grid grid-cols-2 gap-2">
           <label className="text-xs text-ink-muted">
             板块
@@ -467,12 +534,13 @@ export function TaskEditSheet({
           <button type="button" onClick={onClose} className="rounded-full px-4 py-1.5 text-sm text-ink-muted hover:bg-subtle">
             取消
           </button>
-          <button type="button" onClick={() => void save()} className="rounded-full bg-sage px-4 py-1.5 text-sm font-semibold text-white">
+          <button type="submit" className="rounded-full bg-sage px-4 py-1.5 text-sm font-semibold text-white">
             保存
           </button>
         </div>
-      </div>
-    </div>
+      </motion.form>
+    </motion.div>,
+    document.body
   );
 }
 

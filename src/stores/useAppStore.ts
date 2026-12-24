@@ -7,6 +7,7 @@ import {
   isWebServerMode
 } from "../api/httpTransport";
 import { dataClient } from "../api/tauriTransport";
+import { coupleName, matchingName } from "../components/duo/cast";
 import type {
   ActiveFocusTimer,
   AgentEvent,
@@ -16,6 +17,7 @@ import type {
   AgentThread,
   AiConfig,
   AppSettings,
+  CompanionState,
   CompleteTaskResult,
   DayPlanBundle,
   EbbinghausItem,
@@ -26,9 +28,11 @@ import type {
   MascotMood,
   Memory,
   OverlayState,
+  Portrait,
   QuickNote,
   ReviewQueue,
   RewardItem,
+  RoutineHealth,
   Section,
   ShortcutBinding,
   Sticker,
@@ -38,6 +42,8 @@ import type {
   WeekBudgetOverview
 } from "../types";
 import { formatCoins, todayYmd } from "../utils/format";
+import { playSfx } from "../utils/sfx";
+import { applyAgentEvent, useAgentLive } from "./useAgentLive";
 
 export interface ToastItem {
   id: string;
@@ -49,22 +55,13 @@ export interface ToastItem {
   onAction?: () => void;
 }
 
-/** One visible step of a running agent (thinking, tool call, interim text). */
-export interface LiveStep {
-  id: string;
-  kind: "thinking" | "tool" | "text";
-  name?: string;
-  text: string;
-  ok?: boolean;
-  done?: boolean;
-}
-
 export type FocusTimer = ActiveFocusTimer;
 
 export type Celebration =
   | { id: string; kind: "coins"; amount: number; x: number; y: number }
   | { id: string; kind: "sticker"; sticker: Sticker }
-  | { id: string; kind: "allCore" };
+  | { id: string; kind: "allCore" }
+  | { id: string; kind: "bond"; level: number };
 
 interface AppStoreState {
   initialized: boolean;
@@ -101,18 +98,23 @@ interface AppStoreState {
   threads: AgentThread[];
   activeThreadId: string | null;
   messages: AgentMessageRecord[];
+  messagesLoading: boolean;
   agentRunning: boolean;
-  liveSteps: LiveStep[];
   lastRun: AgentRunRecord | null;
   confirmations: AgentConfirmation[];
   deciding: boolean;
   refreshConfirmations: () => Promise<void>;
   decide: (card: AgentConfirmation, index: number | null, minutes: number | null) => Promise<void>;
-  inlineReply: { text: string; run: AgentRunRecord | null; error?: string } | null;
+  inlineReply: { question: string; text: string; run: AgentRunRecord | null; error?: string } | null;
+  agentTab: "chat" | "memory";
+  portrait: Portrait | null;
+  routineHealth: RoutineHealth[];
 
   timer: FocusTimer | null;
   timerBusy: boolean;
   celebrations: Celebration[];
+  companion: CompanionState | null;
+  wardrobeOpen: boolean;
   moodPulse: { mood: MascotMood; until: number } | null;
 
   toasts: ToastItem[];
@@ -124,6 +126,10 @@ interface AppStoreState {
   openQuickCapture: (mode?: "note" | "code" | "habit") => void;
   closeQuickCapture: () => void;
   setStickerBookOpen: (open: boolean) => void;
+  setWardrobeOpen: (open: boolean) => void;
+  refreshCompanion: () => Promise<void>;
+  dressCompanion: (key: string, buy: boolean) => Promise<boolean>;
+  patCompanion: () => Promise<void>;
   openLightbox: (src: string) => void;
   closeLightbox: () => void;
 
@@ -133,7 +139,8 @@ interface AppStoreState {
   celebrate: (c: Omit<Celebration, "id"> & Record<string, unknown>) => void;
   dropCelebration: (id: string) => void;
 
-  bootstrap: () => Promise<void>;
+  /** `background: false` leaves the AI jobs of a new day to another window. */
+  bootstrap: (opts?: { background?: boolean }) => Promise<void>;
   syncFromServer: () => Promise<void>;
   handleSyncEvent: (ev: SyncEvent) => void;
   refreshDay: (date?: string) => Promise<void>;
@@ -167,6 +174,13 @@ interface AppStoreState {
   selectThread: (id: string | null) => Promise<void>;
   newThread: () => Promise<void>;
   sendToAgent: (message: string, opts?: { inline?: boolean; purpose?: string }) => Promise<AgentRunRecord | null>;
+  /** Weekly planning on request, shown live in its own thread. */
+  planWeek: () => Promise<void>;
+  stopAgent: () => Promise<void>;
+  setAgentTab: (tab: "chat" | "memory") => void;
+  refreshPortrait: () => Promise<void>;
+  /** Tells the user what a reflection run remembered, if anything. */
+  announceMemories: (run: AgentRunRecord) => void;
   handleAgentEvent: (e: AgentEvent) => void;
   undoRun: (runId: string) => Promise<void>;
   clearInlineReply: () => void;
@@ -195,7 +209,12 @@ const DEFAULT_SETTINGS: AppSettings = {
   autoBrief: true,
   autoReflect: true,
   surpriseLevel: 1,
-  mascotName: "团子",
+  mascotName: coupleName(undefined),
+  companionStyle: "roommates",
+  musicQuery: "鹿乃",
+  soundVolume: 45,
+  desktopPet: "both",
+  petChatter: "normal",
   adaptiveCapacity: true,
   dayStartHour: 4
 };
@@ -263,8 +282,61 @@ function pauseAt(t: FocusTimer, zone: string, now: number, dayStartHour = 0): Fo
 const errMsg = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 let syncDebounceTimer: number | null = null;
+let dayRefreshTimer: number | null = null;
+const WEEKLY_THREAD_PREFIX = "每周规划";
 
-export const useAppStore = create<AppStoreState>((set, get) => ({
+export const useAppStore = create<AppStoreState>((set, get) => {
+  /**
+   * Runs the agent while the user watches. When it is done, the live view is swapped
+   * for the saved messages in a single update, so nothing flashes or shows twice.
+   */
+  const runInForeground = async (purpose: string, threadId: string | null, start: () => Promise<AgentRunRecord | null>) => {
+    useAgentLive.getState().begin(purpose, threadId);
+    set({ agentRunning: true });
+    let run: AgentRunRecord | null = null;
+    let error: string | undefined;
+    try {
+      run = await start();
+    } catch (err) {
+      error = errMsg(err);
+    }
+    const ranIn = run?.threadId ?? useAgentLive.getState().threadId ?? threadId;
+    const [messages] = await Promise.all([
+      ranIn ? dataClient.agentMessages(ranIn, 300).catch(() => null) : null,
+      get().refreshConfirmations().catch(() => undefined)
+    ]);
+    // The user may have opened another conversation meanwhile; leave that alone.
+    const watching = get().activeThreadId === ranIn || get().activeThreadId === threadId;
+    set((s) => ({
+      agentRunning: false,
+      lastRun: run ?? s.lastRun,
+      ...(watching ? { activeThreadId: ranIn, messages: messages ?? s.messages } : {})
+    }));
+    useAgentLive.getState().end();
+    playSfx(error ? "deny" : "reply");
+    void get().refreshCompanion();
+    if (error) {
+      get().pushToast({ tone: "error", message: error });
+      get().pulseMood("worried");
+    }
+    void Promise.all([get().refreshDay(), get().refreshGoalsAndSections()]);
+    void dataClient.agentListThreads().then((threads) => set({ threads })).catch(() => undefined);
+    if (get().activeTab === "review") void get().refreshReviews();
+    if (get().activeTab === "blueprint") void get().refreshBlueprint();
+    if (run?.actions.some((a) => a.tool === "remember" || a.tool === "forget")) void get().refreshMemories();
+    return { run, error };
+  };
+
+  /** Takes over a new wardrobe state, and celebrates when it brought a level. */
+  const showCompanion = (next: CompanionState) => {
+    const before = get().companion;
+    const { settings } = get();
+    const mascotName = matchingName(settings.mascotName, settings.companionStyle, next.couple);
+    set(mascotName === settings.mascotName ? { companion: next } : { companion: next, settings: { ...settings, mascotName } });
+    if (before && next.bondLevel > before.bondLevel && get().settings.companionStyle !== "mochi") get().celebrate({ kind: "bond", level: next.bondLevel });
+  };
+
+  return {
   initialized: false,
   authLocked: false,
   activeTab: "today",
@@ -298,16 +370,21 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   threads: [],
   activeThreadId: null,
   messages: [],
+  messagesLoading: false,
   agentRunning: false,
-  liveSteps: [],
   lastRun: null,
   confirmations: [],
   deciding: false,
   inlineReply: null,
+  agentTab: "chat",
+  portrait: null,
+  routineHealth: [],
 
   timer: loadTimer(),
   timerBusy: false,
   celebrations: [],
+  companion: null,
+  wardrobeOpen: false,
   moodPulse: null,
 
   toasts: [],
@@ -323,6 +400,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     else if (tab === "agent") {
       void get().loadThreads();
       void get().refreshMemories();
+      void get().refreshPortrait();
     }
   },
   setAuthLocked: (locked) => set({ authLocked: locked }),
@@ -338,18 +416,46 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set({ stickerBookOpen: open });
     if (open) void get().refreshStickers();
   },
+  setWardrobeOpen: (open) => {
+    set({ wardrobeOpen: open });
+    playSfx(open ? "open" : "tap");
+    if (open) void get().refreshCompanion();
+  },
+  refreshCompanion: async () => {
+    // Only decoration depends on this; a failure is not worth a message.
+    await dataClient.companionState().then(showCompanion).catch(() => undefined);
+  },
+  dressCompanion: async (key, buy) => {
+    try {
+      const next = await (buy ? dataClient.companionBuy(key) : dataClient.companionWear(key));
+      showCompanion(next);
+      set({ coinBalance: next.coinBalance });
+      playSfx(buy ? "unlock" : "open");
+      return true;
+    } catch (err) {
+      playSfx("deny");
+      get().pushToast({ tone: "error", message: errMsg(err) });
+      return false;
+    }
+  },
+  patCompanion: async () => {
+    await dataClient.companionPat().then(showCompanion).catch(() => undefined);
+  },
   openLightbox: (src) => set({ lightboxSrc: src }),
   closeLightbox: () => set({ lightboxSrc: null }),
 
   pushToast: (toast) => {
     const id = uid();
     set((s) => ({ toasts: [...s.toasts.slice(-3), { ...toast, id }] }));
-    window.setTimeout(() => get().dismissToast(id), toast.onUndo || toast.onAction ? 5500 : 3000);
+    window.setTimeout(() => get().dismissToast(id), toast.onUndo || toast.onAction || toast.tone === "error" ? 6000 : 3000);
   },
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
   pulseMood: (mood, ms = 2600) => set({ moodPulse: { mood, until: Date.now() + ms } }),
   celebrate: (c) => {
     if (get().settings.surpriseLevel <= 0 && c.kind !== "sticker") return;
+    if (c.kind === "allCore") playSfx("allDone");
+    if (c.kind === "sticker") playSfx("unlock");
+    if (c.kind === "bond") playSfx("levelUp");
     set((s) => ({ celebrations: [...s.celebrations, { ...(c as Celebration), id: uid() }] }));
   },
   dropCelebration: (id) => set((s) => ({ celebrations: s.celebrations.filter((c) => c.id !== id) })),
@@ -362,7 +468,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setUserProfile: (userProfile) => set({ userProfile }),
   setAiConfig: (aiConfig) => set({ aiConfig }),
 
-  bootstrap: async () => {
+  bootstrap: async (opts) => {
     try {
       if (isWebServerMode()) {
         const auth = await checkServerAuth("", "");
@@ -420,7 +526,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         timer: nextTimer
       });
       void get().loadThreads();
-      void get().backgroundAi();
+      void get().refreshPortrait();
+      void get().refreshCompanion();
+      if (opts?.background !== false) void get().backgroundAi();
     } catch (err) {
       if (err instanceof HttpAuthError) {
         if (isWebServerMode()) {
@@ -445,10 +553,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const state = get();
     if (!state.initialized || state.authLocked) return;
     try {
-      const [bundle, serverTimer] = await Promise.all([
+      const [bundle, serverTimer, saved] = await Promise.all([
         dataClient.getDayPlan(state.planDate),
-        dataClient.getActiveTimer ? dataClient.getActiveTimer().catch(() => undefined) : Promise.resolve(undefined)
+        dataClient.getActiveTimer ? dataClient.getActiveTimer().catch(() => undefined) : Promise.resolve(undefined),
+        dataClient.getSettings()
       ]);
+      const settings = { ...DEFAULT_SETTINGS, ...saved };
       const patch: Partial<AppStoreState> = {
         dayBundle: bundle,
         planDate: bundle.planDate,
@@ -460,7 +570,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         saveTimer(serverTimer);
         patch.timer = serverTimer;
       }
+      if (JSON.stringify(settings) !== JSON.stringify(get().settings)) patch.settings = settings;
       set(patch);
+      void get().refreshCompanion();
       const tab = get().activeTab;
       if (tab === "agent" && !get().agentRunning) {
         void get().loadThreads();
@@ -497,6 +609,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   backgroundAi: async () => {
     const { aiConfig, settings, dayBundle } = get();
     if (!aiConfig.apiKey.trim()) return;
+    // First, so that the brief already knows what the last day taught.
+    if (settings.autoReflect) {
+      try {
+        const run = await dataClient.agentCatchUp();
+        if (run) get().announceMemories(run);
+      } catch {
+        // offline: tried again next launch
+      }
+    }
     if (settings.autoBrief && dayBundle && dayBundle.planDate === dayBundle.todayDate && dayBundle.brief?.source !== "ai") {
       try {
         const brief = await dataClient.refreshBrief(dayBundle.planDate);
@@ -631,6 +752,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
   },
 
+  refreshPortrait: async () => {
+    try {
+      const [portrait, routineHealth] = await Promise.all([dataClient.agentPortrait(), dataClient.routineHealth()]);
+      set({ portrait, routineHealth });
+    } catch {
+      // non-critical: the companion just has less to say
+    }
+  },
+
   refreshStickers: async () => {
     try {
       set({ stickers: await dataClient.listStickers() });
@@ -679,12 +809,21 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   completeTask: async (task, done, opts) => {
+    // Show the tick at once; the server's answer (or the old state, on failure) follows.
+    const showStatus = (status: TaskItem["status"]) =>
+      set(({ dayBundle }) => ({
+        dayBundle: dayBundle && { ...dayBundle, tasks: dayBundle.tasks.map((t) => (t.id === task.id ? { ...t, status } : t)) }
+      }));
+    const before = get().dayBundle?.tasks.find((t) => t.id === task.id)?.status;
     try {
       if (done && get().timer?.taskId === task.id && !(await get().stopTimer(true))) return null;
+      showStatus(done ? "done" : "pending");
+      playSfx(done ? "done" : "tap");
       const res = await dataClient.completeTaskEx(task.id, done, opts?.note ?? null, opts?.actualMinutes ?? null, opts?.makeReview ?? null, opts?.completedParts);
       await get().refreshDay();
       if (res.task.meta.curriculumKey) await get().refreshGoalsAndSections();
       set({ coinBalance: res.coinBalance });
+      void get().refreshCompanion();
       if (done) {
         const origin = opts?.origin ?? { x: window.innerWidth / 2, y: window.innerHeight / 2 };
         if (res.awardedPoints > 0) get().celebrate({ kind: "coins", amount: res.awardedPoints, x: origin.x, y: origin.y });
@@ -711,6 +850,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       }
       return res;
     } catch (err) {
+      if (before) showStatus(before);
       get().pushToast({ tone: "error", message: errMsg(err) });
       return null;
     }
@@ -736,8 +876,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         lastRun: run,
         confirmations: s.confirmations.filter((item) => item.runId !== card.runId),
         inlineReply: s.activeTab === "today" || s.inlineReply?.run?.id === card.runId
-          ? { text: run.finalMessage, run } : s.inlineReply,
-        liveSteps: []
+          ? { question: s.inlineReply?.question ?? "", text: run.finalMessage, run } : s.inlineReply
       }));
       await Promise.all([get().refreshDay(), get().refreshGoalsAndSections(), get().loadThreads(), get().refreshReviews()]);
       if (run.actions.some((a) => a.tool === "remember" || a.tool === "forget")) await get().refreshMemories();
@@ -758,10 +897,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       const [threads] = await Promise.all([dataClient.agentListThreads(), get().refreshConfirmations()]);
       set({ threads });
       const current = get().activeThreadId;
-      // Keep the open thread; otherwise continue today's latest one, or start fresh on a new day.
-      const { settings, todayDate } = get();
-      const latestToday = threads.find((t) => todayYmd(settings.timezone, new Date(t.updatedAt)) === todayDate);
-      const target = current && threads.some((t) => t.id === current) ? current : latestToday?.id ?? null;
+      // Keep the open thread; otherwise pick up the last conversation, whatever day it was.
+      const latest = threads.find((t) => !t.title.startsWith(WEEKLY_THREAD_PREFIX));
+      const target = current && threads.some((t) => t.id === current) ? current : latest?.id ?? null;
       await get().selectThread(target);
     } catch (err) {
       get().pushToast({ tone: "error", message: errMsg(err) });
@@ -769,12 +907,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   selectThread: async (id) => {
-    set({ activeThreadId: id, messages: [] });
+    // Reloading the open thread keeps what is on screen until the new list is there.
+    if (id !== get().activeThreadId) set({ activeThreadId: id, messages: [], messagesLoading: id !== null });
     if (!id) return;
     try {
       const messages = await dataClient.agentMessages(id, 300);
-      if (get().activeThreadId === id) set({ messages });
+      if (get().activeThreadId === id) set({ messages, messagesLoading: false });
     } catch (err) {
+      set({ messagesLoading: false });
       get().pushToast({ tone: "error", message: errMsg(err) });
     }
   },
@@ -787,7 +927,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   sendToAgent: async (message, opts) => {
     const text = message.trim();
-    if (!text || get().agentRunning || get().deciding) return null;
+    if (!text || get().deciding) return null;
+    if (get().agentRunning) {
+      const { queued } = useAgentLive.getState();
+      useAgentLive.setState({ queued: { text: queued ? `${queued.text}\n${text}` : text, inline: opts?.inline ?? false } });
+      return null;
+    }
+    playSfx("send");
     const threadId = get().activeThreadId;
     const pending = get().confirmations.filter((card) => !card.stale && (opts?.inline || card.threadId === threadId));
     if (pending.length && /^(确认|确定|可以|好的?|同意|是的?|取消|算了|不用了)[。！!]*$/.test(text)) {
@@ -811,60 +957,62 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       createdAt: new Date().toISOString()
     };
     set((s) => ({
-      agentRunning: true,
-      liveSteps: [],
       confirmations: threadId ? s.confirmations.filter((c) => c.threadId !== threadId) : s.confirmations,
       messages: [...s.messages, optimistic],
-      inlineReply: opts?.inline ? { text: "", run: null } : s.inlineReply
+      inlineReply: opts?.inline ? { question: text, text: "", run: null } : s.inlineReply
     }));
-    try {
-      const run = await dataClient.agentSend(threadId, text, opts?.purpose);
-      set({ lastRun: run });
-      if (opts?.inline) set({ inlineReply: { text: run.finalMessage, run } });
-      if (run.threadId && run.threadId !== get().activeThreadId) set({ activeThreadId: run.threadId });
-      await Promise.all([get().refreshDay(), get().refreshGoalsAndSections(), get().loadThreads()]);
-      if (get().activeTab === "review") void get().refreshReviews();
-      if (get().activeTab === "blueprint") void get().refreshBlueprint();
-      if (run.actions.some((a) => a.tool === "remember" || a.tool === "forget")) void get().refreshMemories();
-      get().pulseMood(run.actions.some((a) => a.ok && a.tool === "complete_task") ? "celebrate" : "happy");
-      return run;
-    } catch (err) {
-      const msg = errMsg(err);
-      if (opts?.inline) set({ inlineReply: { text: "", run: null, error: msg } });
-      get().pushToast({ tone: "error", message: msg });
-      get().pulseMood("worried");
-      await get().loadThreads();
-      return null;
-    } finally {
-      set({ agentRunning: false });
+    const { run, error } = await runInForeground(opts?.purpose ?? "chat", threadId, () => dataClient.agentSend(threadId, text, opts?.purpose));
+    if (opts?.inline) set({ inlineReply: { question: text, text: run?.finalMessage ?? "", run, error } });
+    if (run) get().pulseMood(run.actions.some((a) => a.ok && a.tool === "complete_task") ? "celebrate" : "happy");
+
+    const { queued } = useAgentLive.getState();
+    if (queued) {
+      useAgentLive.setState({ queued: null });
+      // After a card, an error or a stop the user decides what happens next.
+      if (run?.status === "done") void get().sendToAgent(queued.text, { inline: queued.inline });
+      else useAgentLive.setState(({ draft }) => ({ draft: [queued.text, draft].filter(Boolean).join("\n") }));
     }
+    return run;
+  },
+
+  planWeek: async () => {
+    if (get().agentRunning) return;
+    set({ activeThreadId: null, messages: [], agentTab: "chat" });
+    await runInForeground("planning", null, () => dataClient.agentWeeklyPlan(true));
+  },
+
+  stopAgent: async () => {
+    const { runId, stopping } = useAgentLive.getState();
+    if (!runId || stopping) return;
+    useAgentLive.setState({ stopping: true });
+    await dataClient.agentStop(runId).catch(() => useAgentLive.setState({ stopping: false }));
+  },
+
+  setAgentTab: (agentTab) => set({ agentTab }),
+
+  announceMemories: (run) => {
+    const n = run.actions.filter((a) => a.ok && (a.tool === "remember" || a.tool === "update_agent_state")).length;
+    if (!n) return;
+    void get().refreshMemories();
+    get().pushToast({
+      tone: "info",
+      message: `${get().settings.mascotName}记住了 ${n} 件关于你的事`,
+      actionLabel: "看看",
+      onAction: () => {
+        set({ agentTab: "memory" });
+        get().setActiveTab("agent");
+      }
+    });
   },
 
   handleAgentEvent: (e) => {
-    set((s) => {
-      const steps = [...s.liveSteps];
-      switch (e.kind) {
-        case "runStarted":
-          return { liveSteps: [] };
-        case "thinking":
-          steps.push({ id: uid(), kind: "thinking", text: e.text, done: true });
-          return { liveSteps: steps.slice(-12) };
-        case "assistantMessage":
-          steps.push({ id: uid(), kind: "text", text: e.content, done: true });
-          return { liveSteps: steps.slice(-12) };
-        case "toolCall":
-          steps.push({ id: e.callId, kind: "tool", name: e.name, text: e.arguments });
-          return { liveSteps: steps.slice(-12) };
-        case "toolResult": {
-          const idx = steps.findIndex((x) => x.id === e.callId);
-          if (idx >= 0) steps[idx] = { ...steps[idx], text: e.summary, ok: e.ok, done: true };
-          else steps.push({ id: e.callId, kind: "tool", name: e.name, text: e.summary, ok: e.ok, done: true });
-          return { liveSteps: steps.slice(-12) };
-        }
-        default:
-          return {};
-      }
-    });
+    if (!applyAgentEvent(e)) return;
+    if (e.kind === "runStarted" && e.threadId && !get().activeThreadId) set({ activeThreadId: e.threadId });
+    if (e.kind === "toolResult" && e.changed) {
+      // Let the plan change in front of the user, not only once the whole run is over.
+      if (dayRefreshTimer !== null) window.clearTimeout(dayRefreshTimer);
+      dayRefreshTimer = window.setTimeout(() => void get().refreshDay(), 120);
+    }
   },
 
   undoRun: async (runId) => {
@@ -903,6 +1051,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       saveTimer(t);
       set({ timer: t });
       void dataClient.setActiveTimer?.(t)?.catch(() => undefined);
+      playSfx("start");
       get().pulseMood("focused", 3000);
     } catch (err) {
       get().pushToast({ tone: "error", message: errMsg(err) });
@@ -948,6 +1097,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         total += ms;
       }
       if (minutes > 0) await dataClient.saveFocus(t.taskId, byDay);
+      if (!silent) playSfx("stop");
       saveTimer(null);
       set({ timer: null });
       void dataClient.setActiveTimer?.(null)?.catch(() => undefined);
@@ -964,4 +1114,5 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       set({ timerBusy: false });
     }
   }
-}));
+};
+});

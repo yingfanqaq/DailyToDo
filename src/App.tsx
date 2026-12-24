@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { motion, MotionConfig } from "framer-motion";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { register, unregisterAll } from "@tauri-apps/plugin-global-shortcut";
 import {
@@ -24,7 +25,7 @@ import {
   onSyncEvent,
   onTransportChange
 } from "./api/httpTransport";
-import { dataClient } from "./api/tauriTransport";
+import { dataClient, onLocalChange } from "./api/tauriTransport";
 import { AuthGate } from "./components/AuthGate";
 import { CelebrationLayer } from "./components/Celebrations";
 import { FocusTimerWidget } from "./components/FocusTimer";
@@ -33,24 +34,31 @@ import { Mascot } from "./components/Mascot";
 import { LightboxModal, ToastStack } from "./components/PaperUI";
 import { StickerBook } from "./components/StickerBook";
 import { AgentView } from "./features/agent/AgentView";
+import { focusAsk } from "./features/agent/AskBar";
+import { CompanionDock } from "./features/agent/CompanionDock";
 import { BlueprintView } from "./features/blueprint/BlueprintView";
 import { HabitsMallView } from "./features/habits/HabitsMallView";
 import { InsightsView } from "./features/insights/InsightsView";
 import { NotesReviewView } from "./features/notes/NotesReviewView";
 import { OverlayCard } from "./features/overlay/OverlayCard";
 import { QuickCaptureModal } from "./features/overlay/QuickCaptureModal";
+import { onOpenTab, setPetOpen } from "./features/pet/petWindow";
 import { ReviewView } from "./features/review/ReviewView";
 import { SettingsView } from "./features/settings/SettingsView";
 import { TodayView } from "./features/today/TodayView";
+import { Wardrobe } from "./features/wardrobe/Wardrobe";
+import { useDayRollover } from "./hooks/useDayRollover";
 import { useMascotMood } from "./hooks/useMascotMood";
+import { useAgentLive } from "./stores/useAgentLive";
 import { useAppStore } from "./stores/useAppStore";
 import type { TabKey } from "./types";
-import { formatCoins, isEditableTarget, todayYmd } from "./utils/format";
+import { setSfxVolume } from "./utils/sfx";
+import { formatCoins, isEditableTarget } from "./utils/format";
 import { normalizeGlobalAccelerator, shortcutMatches } from "./utils/shortcuts";
 
 const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: typeof SunMedium }> = [
   { key: "today", label: "今天", icon: SunMedium },
-  { key: "agent", label: "团子", icon: MessageCircleHeart },
+  { key: "agent", label: "对话", icon: MessageCircleHeart },
   { key: "blueprint", label: "蓝图", icon: Map },
   { key: "review", label: "复习", icon: Repeat },
   { key: "habits", label: "习惯与商城", icon: Sparkles },
@@ -60,7 +68,7 @@ const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: typeof SunMedium }> =
 
 const MOBILE_PRIMARY_TABS: Array<{ key: TabKey; label: string; icon: typeof SunMedium }> = [
   { key: "today", label: "今天", icon: SunMedium },
-  { key: "agent", label: "团子", icon: MessageCircleHeart },
+  { key: "agent", label: "对话", icon: MessageCircleHeart },
   { key: "review", label: "复习", icon: Repeat },
   { key: "notes", label: "速记", icon: Feather }
 ];
@@ -95,7 +103,6 @@ export default function App() {
     dismissToast,
     closeLightbox,
     bootstrap,
-    initDay,
     syncFromServer,
     handleAgentEvent,
     handleSyncEvent,
@@ -105,6 +112,11 @@ export default function App() {
   const [mdToggleSignal, setMdToggleSignal] = useState(0);
   const [moreOpen, setMoreOpen] = useState(false);
   const [transportEpoch, setTransportEpoch] = useState(0);
+  const [dockOpen, setDockOpen] = useState(false);
+  const mainRef = useRef<HTMLElement>(null);
+  const agentBusy = useAgentLive((s) => s.purpose !== null || s.background !== null);
+  // Pages with their own ask bar don't need the floating companion.
+  const docked = activeTab !== "today" && activeTab !== "agent";
   const bootStarted = useRef(false);
   const isTauri = isTauriRuntime();
 
@@ -129,17 +141,18 @@ export default function App() {
     if (authLocked) return;
     let offAgent: (() => void) | undefined;
     let cancelled = false;
-    void dataClient.onAgentEvent(handleAgentEvent).then((fn) => {
+    // A function of its own per subscription, so a late unsubscribe can't remove a newer one.
+    void dataClient.onAgentEvent((e) => handleAgentEvent(e)).then((fn) => {
       if (cancelled) fn();
       else offAgent = fn;
     });
-    const offSync = isRemoteHttpMode() ? onSyncEvent(handleSyncEvent) : undefined;
+    const offSync = isRemoteHttpMode() ? onSyncEvent(handleSyncEvent) : isTauri ? onLocalChange(handleSyncEvent) : undefined;
     return () => {
       cancelled = true;
       offAgent?.();
       offSync?.();
     };
-  }, [handleAgentEvent, handleSyncEvent, transportEpoch, authLocked]);
+  }, [handleAgentEvent, handleSyncEvent, transportEpoch, authLocked, isTauri]);
 
   // Refresh state when returning to foreground on iPhone PWA or Mac remote mode.
   useEffect(() => {
@@ -158,33 +171,25 @@ export default function App() {
     document.documentElement.style.setProperty("--font-scale", String(settings.fontScale || 1));
   }, [settings.themeMode, settings.fontScale]);
 
-  // Day rollover at the configured day-start hour (default 04:00): open the new day
-  // (scheduler runs once, stale routine instances expire).
+  // "安静模式" silences sounds as well as confetti.
   useEffect(() => {
-    if (!initialized) return;
-    let pending = false;
-    const checkDay = async () => {
-      const nowDay = todayYmd(settings.timezone, new Date(), settings.dayStartHour);
-      if (pending || !todayDate || nowDay === todayDate) return;
-      pending = true;
-      try {
-        await initDay(nowDay);
-        const state = useAppStore.getState();
-        if (state.todayDate === nowDay) {
-          void state.refreshReviews();
-          void state.backgroundAi();
-        }
-      } finally {
-        pending = false;
-      }
-    };
-    const timer = window.setInterval(checkDay, 60_000);
-    window.addEventListener("focus", checkDay);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", checkDay);
-    };
-  }, [initialized, settings.timezone, settings.dayStartHour, todayDate, initDay]);
+    setSfxVolume(settings.surpriseLevel > 0 ? settings.soundVolume : 0);
+  }, [settings.surpriseLevel, settings.soundVolume]);
+
+  useDayRollover(() => {
+    const state = useAppStore.getState();
+    void state.refreshReviews();
+    void state.refreshPortrait();
+    void state.backgroundAi();
+  });
+
+  // The figures on the desktop come and go with the setting.
+  const petOn = isTauri && settings.desktopPet !== "off";
+  useEffect(() => {
+    if (!isTauri || !initialized) return;
+    void setPetOpen(petOn).catch((err) => pushToast({ tone: "error", message: `桌面小人没能出来：${err instanceof Error ? err.message : String(err)}` }));
+  }, [isTauri, initialized, petOn, pushToast]);
+  useEffect(() => (isTauri ? onOpenTab(setActiveTab) : undefined), [isTauri, setActiveTab]);
 
   useEffect(() => {
     if (!isTauri) return;
@@ -262,6 +267,23 @@ export default function App() {
   }, [shortcuts]);
 
   useEffect(() => {
+    mainRef.current?.scrollTo(0, 0);
+    setDockOpen(false);
+  }, [activeTab]);
+
+  // "/" reaches the companion from any page.
+  useEffect(() => {
+    const onSlash = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey || isEditableTarget(event.target)) return;
+      event.preventDefault();
+      if (docked) setDockOpen(true);
+      focusAsk();
+    };
+    window.addEventListener("keydown", onSlash);
+    return () => window.removeEventListener("keydown", onSlash);
+  }, [docked]);
+
+  useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;
     let cancelled = false;
     const bindGlobals = async () => {
@@ -330,14 +352,14 @@ export default function App() {
 
   if (isTauri && overlay.enabled) {
     return (
-      <>
+      <MotionConfig reducedMotion="user">
         <OverlayCard />
         <FocusTimerWidget />
         <QuickCaptureModal />
         <CelebrationLayer />
         <ToastStack toasts={toasts} onDismiss={dismissToast} />
         <LightboxModal src={lightboxSrc} onClose={closeLightbox} />
-      </>
+      </MotionConfig>
     );
   }
 
@@ -347,14 +369,15 @@ export default function App() {
   };
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="flex h-full flex-col bg-canvas text-ink md:flex-row">
       <aside className="hidden w-60 shrink-0 flex-col justify-between border-r border-hairline bg-surface/70 p-4 backdrop-blur md:flex">
         <div className="space-y-5">
-          <button type="button" onClick={() => setActiveTab("agent")} className="flex w-full items-center gap-2 rounded-panel px-1 text-left" title={`和${settings.mascotName}聊聊`}>
+          <button type="button" onClick={() => setActiveTab("agent")} className="flex w-full items-center gap-2 rounded-panel px-1 text-left" title={`跟${settings.mascotName}聊聊`}>
             <Mascot mood={mood} size={52} />
             <div>
               <p className="font-serif text-lg font-bold leading-tight text-ink">DailyTodo</p>
-              <p className="text-xs text-ink-muted">和{settings.mascotName}一起推进</p>
+              <p className="text-xs text-ink-muted">跟{settings.mascotName}一起推进</p>
             </div>
           </button>
 
@@ -390,13 +413,15 @@ export default function App() {
                   key={key}
                   type="button"
                   onClick={() => setActiveTab(key)}
-                  className={`flex w-full items-center gap-2.5 rounded-row px-3 py-2 text-sm transition-colors ${
-                    active ? "bg-sage-soft font-semibold text-ink" : "text-ink-muted hover:bg-subtle hover:text-ink"
+                  className={`group relative flex w-full items-center gap-2.5 rounded-row px-3 py-2 text-sm transition-colors ${
+                    active ? "font-semibold text-ink" : "text-ink-muted hover:bg-subtle hover:text-ink"
                   }`}
                 >
-                  <Icon className={`h-4 w-4 ${active ? "text-sage" : ""}`} />
-                  <span className="flex-1 text-left">{label}</span>
-                  {n ? <span className="rounded-full bg-lavender-soft px-1.5 font-round text-[11px] font-bold text-lavender num">{n}</span> : null}
+                  {active && <motion.span layoutId="nav-active" className="absolute inset-0 rounded-row bg-sage-soft" transition={{ type: "spring", stiffness: 480, damping: 38 }} />}
+                  <Icon className={`relative h-4 w-4 transition-transform duration-200 group-hover:scale-110 ${active ? "text-sage" : ""}`} />
+                  <span className="relative flex-1 text-left">{label}</span>
+                  {key === "agent" && agentBusy && <span className="relative h-2 w-2 animate-pulse rounded-full bg-sage" title={`${settings.mascotName}正在忙`} />}
+                  {n ? <span className="relative rounded-full bg-lavender-soft px-1.5 font-round text-[11px] font-bold text-lavender num">{n}</span> : null}
                 </button>
               );
             })}
@@ -440,7 +465,14 @@ export default function App() {
         </div>
       </aside>
 
-      <main className="pt-safe flex-1 overflow-y-auto px-4 py-4 pb-24 md:px-8 md:py-7 md:pb-7">
+      <main ref={mainRef} className="pt-safe flex-1 overflow-y-auto px-4 py-4 pb-24 md:px-8 md:py-7 md:pb-7">
+        <motion.div
+          key={activeTab}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.2, ease: "easeOut" }}
+          className={activeTab === "agent" ? "h-full" : ""}
+        >
         {activeTab === "today" && <TodayView mdModeToggleSignal={mdToggleSignal} />}
         {activeTab === "agent" && <AgentView />}
         {activeTab === "blueprint" && <BlueprintView />}
@@ -449,6 +481,7 @@ export default function App() {
         {activeTab === "notes" && <NotesReviewView />}
         {activeTab === "insights" && <InsightsView />}
         {activeTab === "settings" && <SettingsView />}
+        </motion.div>
       </main>
 
       <nav className="pb-safe flex items-center justify-around border-t border-hairline bg-surface/95 px-1 pt-1.5 backdrop-blur md:hidden">
@@ -583,12 +616,15 @@ export default function App() {
         </div>
       )}
 
-      <FocusTimerWidget />
+      {docked && <CompanionDock open={dockOpen} setOpen={setDockOpen} button={!petOn} />}
+      <FocusTimerWidget beside={docked && !petOn ? "dock" : activeTab === "agent" ? "chat" : undefined} />
       <QuickCaptureModal />
       <StickerBook />
+      <Wardrobe />
       <CelebrationLayer />
-      <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      <ToastStack toasts={toasts} onDismiss={dismissToast} raised={docked && !petOn} />
       <LightboxModal src={lightboxSrc} onClose={closeLightbox} />
     </div>
+    </MotionConfig>
   );
 }

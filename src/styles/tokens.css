@@ -170,6 +170,65 @@
   border-bottom-left-radius: 4px;
 }
 
+/* The figures on the desktop: a see-through window, solid only where they are. */
+html.pet-window,
+html.pet-window body,
+html.pet-window #root {
+  background: transparent;
+  overflow: hidden;
+}
+.pet-root {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+.pet-figure {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  transform: translateX(-50%);
+  border-radius: 40px 40px 12px 12px;
+  outline: none;
+  cursor: pointer;
+}
+.pet-figure:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent-sage);
+}
+.pet-bubble {
+  position: relative;
+  border: 1.5px solid var(--border-hairline);
+  border-radius: 20px;
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  box-shadow: 0 10px 30px rgb(20 16 30 / 0.2);
+}
+.pet-bubble::after {
+  content: "";
+  position: absolute;
+  bottom: -8px;
+  left: calc(var(--tail) - 7px);
+  width: 14px;
+  height: 14px;
+  border-right: 1.5px solid var(--border-hairline);
+  border-bottom: 1.5px solid var(--border-hairline);
+  border-bottom-right-radius: 4px;
+  background: var(--bg-surface);
+  transform: rotate(45deg);
+}
+/* On a phone the bubble sits below the picture, so the tail would point at nothing. */
+@media (max-width: 639px) {
+  .speech::before {
+    display: none;
+  }
+}
+/* Where the girls stand in the wardrobe. */
+.wardrobe-stage {
+  background: radial-gradient(circle at 50% 38%, var(--bg-surface), transparent 62%), linear-gradient(var(--accent-lavender-soft), var(--accent-terracotta-soft));
+}
+
 /* Mascot idle life: a slow breath and a swaying sprout. */
 @keyframes mochi-breathe {
   0%,
@@ -228,6 +287,179 @@
 }
 .mochi-zzz {
   animation: zzz 2.4s ease-out infinite;
+}
+
+/* The two girls at their window. Layers follow --gx / --gy, see components/duo. */
+.duo-scene {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 300 / 240;
+  overflow: hidden;
+  border-radius: 10% / 12.5%;
+  container-type: inline-size;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.duo-touch {
+  cursor: pointer;
+  outline: none;
+}
+.duo-touch:focus-visible path {
+  stroke: var(--accent-sage);
+  stroke-width: 3;
+}
+.duo-gaze {
+  transition: transform 0.18s ease-out;
+}
+/* Her eyes are moved along with the rest of her, frame by frame. */
+.duo-puppet .duo-gaze {
+  transition: none;
+}
+.duo-blush {
+  transition: opacity 0.6s;
+}
+[data-resting] .duo-blush {
+  opacity: 0.95 !important;
+}
+.duo-blink {
+  transform-box: fill-box;
+  transform-origin: 50% 60%;
+}
+.duo-talk {
+  transform-box: fill-box;
+  transform-origin: 50% 0;
+  animation: duo-talk 0.26s ease-in-out 5;
+}
+.duo-sweat {
+  animation: duo-sweat 1.8s ease-in infinite;
+}
+.duo-line {
+  line-height: 2;
+}
+.duo-line rt {
+  font-size: 0.58em;
+  color: var(--ink-muted);
+}
+.duo-float {
+  pointer-events: none;
+  animation: duo-float 1.25s ease-out forwards;
+}
+.duo-mark {
+  opacity: 0;
+  animation: duo-float 2.6s ease-out infinite;
+}
+.duo-fall {
+  animation: duo-fall linear infinite;
+}
+.duo-firefly {
+  animation: duo-twinkle ease-in-out infinite;
+}
+@keyframes duo-talk {
+  50% {
+    transform: scale(0.86, 0.45);
+  }
+}
+@keyframes duo-sweat {
+  0% {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(9px);
+  }
+}
+@keyframes duo-float {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-30px);
+  }
+}
+@keyframes duo-twinkle {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes duo-fall {
+  from {
+    transform: translate(0, -4cqw);
+  }
+  50% {
+    transform: translate(-4cqw, 40cqw);
+  }
+  to {
+    transform: translate(1.3cqw, 86cqw);
+  }
+}
+
+/* The companion at work: bouncing dots while it thinks, a caret while it talks. */
+@keyframes thinking-hop {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  30% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+.thinking-dots {
+  display: inline-flex;
+  gap: 3px;
+}
+.thinking-dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--accent-sage);
+  animation: thinking-hop 1.2s ease-in-out infinite;
+}
+.thinking-dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.thinking-dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes caret {
+  50% {
+    opacity: 0;
+  }
+}
+.live-text .journal-prose > :last-child::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 1em;
+  margin-left: 3px;
+  vertical-align: -0.15em;
+  border-radius: 3px;
+  background: var(--accent-sage);
+  animation: caret 1s steps(2) infinite;
+}
+.ask-bar {
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+.ask-bar:focus-within {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent-sage) 14%, transparent);
+}
+.ask-bar input:focus-visible {
+  outline: none;
 }
 
 /* Markdown rendered content */

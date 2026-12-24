@@ -86,9 +86,25 @@ pub struct ChatResponse {
     pub usage: Usage,
 }
 
+/// A piece of a reply that is still being generated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StreamDelta {
+    Text(String),
+    Reasoning(String),
+    /// The connection dropped and the call starts over: forget everything sent so far.
+    Restart,
+}
+
+pub type OnDelta<'a> = &'a (dyn Fn(StreamDelta) + Send + Sync);
+
 #[async_trait]
 pub trait LlmProvider: Send + Sync {
     /// Short identifier for logs / run records, e.g. "openai_compat:deepseek-flash".
     fn describe(&self) -> String;
     async fn chat(&self, req: ChatRequest) -> Result<ChatResponse, String>;
+    /// Same result as [`LlmProvider::chat`], but reports the reply while it is being
+    /// generated. Backends without streaming simply answer in one piece.
+    async fn chat_stream(&self, req: ChatRequest, _on_delta: OnDelta<'_>) -> Result<ChatResponse, String> {
+        self.chat(req).await
+    }
 }

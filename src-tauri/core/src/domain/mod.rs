@@ -1,5 +1,6 @@
 pub mod briefs;
 pub mod budget;
+pub mod companion;
 pub mod habits;
 pub mod insights;
 pub mod ledger;
@@ -7,6 +8,7 @@ pub mod markdown_plan;
 pub mod memory;
 pub mod notes;
 pub mod planning;
+pub mod portrait;
 pub mod presets;
 pub mod reviews;
 pub mod routines;

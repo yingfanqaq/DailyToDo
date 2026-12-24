@@ -3,7 +3,7 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::llm::{ChatMessage, Role, ToolCall};
-use crate::db::{new_id, now_utc};
+use crate::db::{new_id, now_utc, utc_iso_to_local_hm};
 use crate::models::{AgentActionSummary, AgentMessageRecord, AgentRunRecord, AgentThread, AgentToolCallRecord, CmdResult};
 
 fn role_str(r: &Role) -> &'static str {
@@ -15,10 +15,13 @@ fn role_str(r: &Role) -> &'static str {
     }
 }
 
+/// Until the first message names it. Threads from before v3.4 may still be called 和团子聊聊.
+pub const NEW_THREAD_TITLE: &str = "新对话";
+
 pub fn create_thread(conn: &Connection, title: &str) -> CmdResult<AgentThread> {
     let id = new_id();
     let ts = now_utc();
-    let title = if title.trim().is_empty() { "和团子聊聊".to_string() } else { title.trim().chars().take(40).collect() };
+    let title = if title.trim().is_empty() { NEW_THREAD_TITLE.to_string() } else { title.trim().chars().take(40).collect() };
     conn.execute(
         "INSERT INTO agent_threads(id, title, created_at, updated_at) VALUES(?1, ?2, ?3, ?3)",
         params![id, title, ts],
@@ -60,8 +63,8 @@ pub fn touch_thread(conn: &Connection, id: &str, title_if_new: Option<&str>) -> 
     conn.execute("UPDATE agent_threads SET updated_at = ?2 WHERE id = ?1", params![id, now_utc()]).map_err(|e| e.to_string())?;
     if let Some(t) = title_if_new {
         conn.execute(
-            "UPDATE agent_threads SET title = ?2 WHERE id = ?1 AND title = '和团子聊聊'",
-            params![id, t.chars().take(24).collect::<String>()],
+            "UPDATE agent_threads SET title = ?2 WHERE id = ?1 AND title IN (?3, '和团子聊聊')",
+            params![id, t.chars().take(24).collect::<String>(), NEW_THREAD_TITLE],
         )
         .map_err(|e| e.to_string())?;
     }
@@ -136,8 +139,6 @@ pub fn list_messages(conn: &Connection, thread_id: &str, limit: i64) -> CmdResul
     Ok(rows)
 }
 
-/// Recent history as LLM messages. Starts at a user message so that no tool
-/// result is orphaned from its assistant call.
 /// Shortens a replayed tool result from an earlier turn.
 fn compact_tool_result(content: &str) -> String {
     const KEEP: usize = 360;
@@ -148,10 +149,37 @@ fn compact_tool_result(content: &str) -> String {
     format!("{head}…（早先的查询结果，已截断；需要细节请重新调用工具）")
 }
 
+/// A run cut short by a crash can leave tool calls without results. Providers reject
+/// such a history, so keep only what was said.
+fn drop_unanswered_calls(msgs: Vec<ChatMessage>) -> Vec<ChatMessage> {
+    let mut out: Vec<ChatMessage> = Vec::with_capacity(msgs.len());
+    let mut rest = msgs.into_iter().peekable();
+    while let Some(mut m) = rest.next() {
+        let mut results = Vec::new();
+        while let Some(r) = rest.next_if(|n| n.role == Role::Tool) {
+            results.push(r);
+        }
+        let answered = |c: &ToolCall| results.iter().any(|r| r.tool_call_id.as_deref() == Some(c.id.as_str()));
+        if !m.tool_calls.iter().all(answered) {
+            m.tool_calls.clear();
+            results.clear();
+            if m.content.trim().is_empty() {
+                continue;
+            }
+        }
+        out.push(m);
+        out.append(&mut results);
+    }
+    out
+}
+
+/// Recent history as LLM messages. Starts at a user message so that no tool
+/// result is orphaned from its assistant call. The conversation runs on for days,
+/// so what the user said carries the time it was said.
 pub fn history_for_llm(conn: &Connection, thread_id: &str, max_msgs: i64) -> CmdResult<Vec<ChatMessage>> {
     let recs = list_messages(conn, thread_id, max_msgs)?;
     let start = recs.iter().position(|m| m.role == "user").unwrap_or(recs.len());
-    Ok(recs[start..]
+    let msgs = recs[start..]
         .iter()
         .map(|m| ChatMessage {
             role: match m.role.as_str() {
@@ -161,7 +189,11 @@ pub fn history_for_llm(conn: &Connection, thread_id: &str, max_msgs: i64) -> Cmd
                 _ => Role::User,
             },
             // Old tool results are only background now; the model can re-query if needed.
-            content: if m.role == "tool" { compact_tool_result(&m.content) } else { m.content.clone() },
+            content: match m.role.as_str() {
+                "tool" => compact_tool_result(&m.content),
+                "user" => format!("〔{}〕{}", utc_iso_to_local_hm(conn, &m.created_at), m.content),
+                _ => m.content.clone(),
+            },
             reasoning: m.reasoning.clone(),
             tool_calls: m
                 .tool_calls
@@ -170,7 +202,8 @@ pub fn history_for_llm(conn: &Connection, thread_id: &str, max_msgs: i64) -> Cmd
                 .collect(),
             tool_call_id: m.tool_call_id.clone(),
         })
-        .collect())
+        .collect();
+    Ok(drop_unanswered_calls(msgs))
 }
 
 pub fn create_run(conn: &Connection, thread_id: Option<&str>, purpose: &str, model: &str) -> CmdResult<String> {
@@ -182,6 +215,15 @@ pub fn create_run(conn: &Connection, thread_id: Option<&str>, purpose: &str, mod
     )
     .map_err(|e| e.to_string())?;
     Ok(id)
+}
+
+/// Call once at startup: nothing can still be running, so these were cut off by a quit.
+pub fn close_interrupted_runs(conn: &Connection) -> CmdResult<usize> {
+    conn.execute(
+        "UPDATE agent_runs SET status = 'error', error = '应用中途退出，这次没有跑完', updated_at = ?1 WHERE status = 'running'",
+        params![now_utc()],
+    )
+    .map_err(|e| e.to_string())
 }
 
 #[allow(clippy::too_many_arguments)]

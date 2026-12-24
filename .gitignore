@@ -29,3 +29,6 @@ backups/
 *.sqlite-wal
 *.sqlite-shm
 *.sqlite.part
+
+# 鹿乃まほろ 的 3D 模型：作者不允许二次分发，只留在本机
+src/assets/duo/mahoro/

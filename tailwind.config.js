@@ -1,3 +1,10 @@
+// Tailwind can't add transparency to a plain var(): without this, classes like
+// bg-canvas/70 produce no CSS at all.
+const color = (name) => ({ opacityValue }) =>
+  opacityValue === undefined || opacityValue.startsWith("var(")
+    ? `var(${name})`
+    : `color-mix(in srgb, var(${name}) calc(${opacityValue} * 100%), transparent)`;
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
@@ -5,38 +12,38 @@ export default {
   theme: {
     extend: {
       colors: {
-        canvas: "var(--bg-canvas)",
-        surface: "var(--bg-surface)",
-        subtle: "var(--bg-subtle)",
-        hairline: "var(--border-hairline)",
+        canvas: color("--bg-canvas"),
+        surface: color("--bg-surface"),
+        subtle: color("--bg-subtle"),
+        hairline: color("--border-hairline"),
         ink: {
-          DEFAULT: "var(--ink-primary)",
-          muted: "var(--ink-muted)"
+          DEFAULT: color("--ink-primary"),
+          muted: color("--ink-muted")
         },
         sage: {
-          DEFAULT: "var(--accent-sage)",
-          soft: "var(--accent-sage-soft)"
+          DEFAULT: color("--accent-sage"),
+          soft: color("--accent-sage-soft")
         },
         terracotta: {
-          DEFAULT: "var(--accent-terracotta)",
-          soft: "var(--accent-terracotta-soft)"
+          DEFAULT: color("--accent-terracotta"),
+          soft: color("--accent-terracotta-soft")
         },
         amberink: {
-          DEFAULT: "var(--accent-amber)",
-          fill: "var(--accent-amber-fill)",
-          soft: "var(--accent-amber-soft)"
+          DEFAULT: color("--accent-amber"),
+          fill: color("--accent-amber-fill"),
+          soft: color("--accent-amber-soft")
         },
         dangerink: {
-          DEFAULT: "var(--accent-danger)",
-          soft: "var(--accent-danger-soft)"
+          DEFAULT: color("--accent-danger"),
+          soft: color("--accent-danger-soft")
         },
         lavender: {
-          DEFAULT: "var(--accent-lavender)",
-          soft: "var(--accent-lavender-soft)"
+          DEFAULT: color("--accent-lavender"),
+          soft: color("--accent-lavender-soft")
         },
         ramune: {
-          DEFAULT: "var(--accent-ramune)",
-          soft: "var(--accent-ramune-soft)"
+          DEFAULT: color("--accent-ramune"),
+          soft: color("--accent-ramune-soft")
         }
       },
       fontFamily: {

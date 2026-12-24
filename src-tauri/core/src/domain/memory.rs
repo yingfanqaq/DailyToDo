@@ -164,7 +164,8 @@ fn query_overlap(content: &str, query: &str) -> f64 {
 }
 
 /// Memories worth putting into the system prompt: all pinned ones plus the
-/// best-ranked others, within a character budget.
+/// best-ranked others, within a character budget. Oldest first, whatever the query
+/// was: the same memories in the same order keep the provider's prefix cache valid.
 pub fn context_memories(conn: &Connection, query: &str, char_budget: usize) -> CmdResult<Vec<Memory>> {
     let mut all = list_memories(conn)?;
     let score = |m: &Memory| -> f64 {
@@ -191,6 +192,7 @@ pub fn context_memories(conn: &Connection, query: &str, char_budget: usize) -> C
         used += len;
         out.push(m);
     }
+    out.sort_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id)));
     Ok(out)
 }
 

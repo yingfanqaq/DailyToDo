@@ -47,11 +47,25 @@ pub fn run() {
                 .map_err(|e| io_err(e.to_string()))?;
 
             db::init_schema(&conn).map_err(io_err)?;
+            dailytodo_core::agent::store::close_interrupted_runs(&conn).map_err(io_err)?;
 
             app.manage(AppState {
                 conn: Arc::new(Mutex::new(conn)),
             });
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            let app = window.app_handle();
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                // While the figures are on the desktop the app goes on; closing only puts the window away.
+                if window.label() == "main" && app.get_webview_window(desktop::pet::LABEL).is_some() {
+                    if let Some(state) = app.try_state::<AppState>() {
+                        let _ = desktop::save_current_window_metrics(app, &state.conn.lock());
+                    }
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_settings,
@@ -66,6 +80,9 @@ pub fn run() {
             commands::get_overlay_state_cmd,
             commands::toggle_overlay_cmd,
             commands::update_overlay_cmd,
+            commands::set_pet_open_cmd,
+            commands::pet_dropped_cmd,
+            commands::show_main_cmd,
             commands::save_window_metrics_cmd,
             commands::get_launch_on_login,
             commands::set_launch_on_login,
@@ -154,9 +171,16 @@ pub fn run() {
             commands::upsert_memory_cmd,
             commands::delete_memory_cmd,
             commands::list_stickers_cmd,
+            commands::companion_state_cmd,
+            commands::companion_buy_cmd,
+            commands::companion_wear_cmd,
+            commands::companion_pat_cmd,
             commands::get_agent_state_cmd,
             commands::save_agent_state_cmd,
             commands::agent_send_cmd,
+            commands::agent_stop_cmd,
+            commands::agent_portrait_cmd,
+            commands::agent_catch_up_cmd,
             commands::agent_confirmations_cmd,
             commands::agent_decide_cmd,
             commands::agent_undo_cmd,

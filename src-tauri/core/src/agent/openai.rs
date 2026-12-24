@@ -4,14 +4,31 @@
 //! * thinking mode is toggled with `{"thinking": {"type": "enabled" | "disabled"}}`
 //!   plus `reasoning_effort` ("low" | "high" | "max");
 //! * with tools, every earlier assistant message must carry its
-//!   `reasoning_content` back, so we always serialise it when present.
+//!   `reasoning_content` back, so we always serialise it when present;
+//! * while a streamed request is queued, it sends `: keep-alive` comment lines.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use once_cell::sync::Lazy;
 use serde_json::{json, Value};
 
-use super::llm::{ChatMessage, ChatRequest, ChatResponse, LlmProvider, Role, ToolCall, Usage};
+use super::llm::{ChatMessage, ChatRequest, ChatResponse, LlmProvider, OnDelta, Role, StreamDelta, ToolCall, Usage};
+
+/// Longest silence tolerated inside a stream, and the cap for a whole streamed reply.
+/// Deep-thinking replies can legitimately run past the 180 s used for plain calls.
+const STREAM_IDLE: Duration = Duration::from_secs(90);
+const STREAM_TOTAL: Duration = Duration::from_secs(900);
+
+/// One client per process, so the steps of a run (and quick follow-ups) reuse the connection.
+static HTTP: Lazy<Result<reqwest::Client, String>> = Lazy::new(|| {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(180))
+        .connect_timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| format!("初始化 HTTP 客户端失败: {e}"))
+});
 
 pub struct OpenAiCompatProvider {
     base_url: String,
@@ -21,11 +38,7 @@ pub struct OpenAiCompatProvider {
 
 impl OpenAiCompatProvider {
     pub fn new(base_url: &str, api_key: &str) -> Result<Self, String> {
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(180))
-            .connect_timeout(Duration::from_secs(15))
-            .build()
-            .map_err(|e| format!("初始化 HTTP 客户端失败: {e}"))?;
+        let client = HTTP.clone()?;
         Ok(Self { base_url: base_url.trim().to_string(), api_key: api_key.trim().to_string(), client })
     }
 
@@ -131,15 +144,156 @@ impl OpenAiCompatProvider {
                 tool_call_id: None,
             },
             finish_reason: choice["finish_reason"].as_str().map(str::to_string),
-            usage: Usage {
-                prompt_tokens: v["usage"]["prompt_tokens"].as_i64().unwrap_or(0),
-                completion_tokens: v["usage"]["completion_tokens"].as_i64().unwrap_or(0),
-                // DeepSeek reports prompt_cache_hit_tokens; OpenAI-style APIs use prompt_tokens_details.
-                cached_tokens: v["usage"]["prompt_cache_hit_tokens"]
-                    .as_i64()
-                    .or_else(|| v["usage"]["prompt_tokens_details"]["cached_tokens"].as_i64())
-                    .unwrap_or(0),
+            usage: parse_usage(&v["usage"]),
+        })
+    }
+
+    /// One streamed attempt. The error says whether trying again can help.
+    async fn stream_once(&self, body: &Value, on_delta: OnDelta<'_>) -> Result<ChatResponse, StreamError> {
+        let request = self.client.post(self.endpoint()).bearer_auth(&self.api_key).timeout(STREAM_TOTAL).json(body);
+        let mut resp = request.send().await.map_err(|e| StreamError::Retry(format!("网络请求失败: {e}")))?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            let msg = format!("模型接口返回 {status}: {}", truncate(&text, 300));
+            return Err(match status.as_u16() {
+                429 | 500..=599 => StreamError::Retry(msg),
+                400 | 422 => StreamError::Unsupported,
+                _ => StreamError::Fatal(msg),
+            });
+        }
+        let is_json = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with("application/json"));
+        if is_json {
+            // The backend ignored `stream` and answered in one piece.
+            let text = resp.text().await.map_err(|e| StreamError::Retry(format!("读取模型响应失败: {e}")))?;
+            return Self::parse_response(&text).map_err(StreamError::Fatal);
+        }
+        let mut reply = StreamedReply::default();
+        // Split on raw newlines: a chunk may end in the middle of a multi-byte character.
+        let mut buf: Vec<u8> = Vec::new();
+        loop {
+            let chunk = tokio::time::timeout(STREAM_IDLE, resp.chunk())
+                .await
+                .map_err(|_| StreamError::Retry("模型太久没有回应".to_string()))?
+                .map_err(|e| StreamError::Retry(format!("读取模型响应失败: {e}")))?;
+            let ended = chunk.is_none();
+            buf.extend_from_slice(chunk.as_deref().unwrap_or(b"\n"));
+            while let Some(end) = buf.iter().position(|b| *b == b'\n') {
+                let line: Vec<u8> = buf.drain(..=end).collect();
+                reply.push_line(String::from_utf8_lossy(&line).trim(), on_delta).map_err(StreamError::Retry)?;
+            }
+            if ended || reply.done {
+                return reply.finish().map_err(StreamError::Retry);
+            }
+        }
+    }
+}
+
+enum StreamError {
+    Retry(String),
+    /// The request was refused; it may be fine without the streaming options.
+    Unsupported,
+    Fatal(String),
+}
+
+fn parse_usage(u: &Value) -> Usage {
+    Usage {
+        prompt_tokens: u["prompt_tokens"].as_i64().unwrap_or(0),
+        completion_tokens: u["completion_tokens"].as_i64().unwrap_or(0),
+        // DeepSeek reports prompt_cache_hit_tokens; OpenAI-style APIs use prompt_tokens_details.
+        cached_tokens: u["prompt_cache_hit_tokens"]
+            .as_i64()
+            .or_else(|| u["prompt_tokens_details"]["cached_tokens"].as_i64())
+            .unwrap_or(0),
+    }
+}
+
+/// Puts a reply back together from `data:` lines.
+#[derive(Default)]
+pub(crate) struct StreamedReply {
+    content: String,
+    reasoning: String,
+    calls: Vec<ToolCall>,
+    finish_reason: Option<String>,
+    usage: Usage,
+    pub(crate) done: bool,
+}
+
+impl StreamedReply {
+    pub(crate) fn push_line(&mut self, line: &str, on_delta: OnDelta<'_>) -> Result<(), String> {
+        let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+            return Ok(()); // blank separators and keep-alive comments
+        };
+        if data == "[DONE]" {
+            self.done = true;
+            return Ok(());
+        }
+        let v: Value = serde_json::from_str(data).map_err(|e| format!("解析模型响应失败: {e}"))?;
+        if let Some(err) = v.get("error").filter(|e| !e.is_null()) {
+            return Err(format!("模型接口返回错误: {}", truncate(err["message"].as_str().unwrap_or(&err.to_string()), 300)));
+        }
+        if v["usage"].is_object() {
+            self.usage = parse_usage(&v["usage"]);
+        }
+        let choice = &v["choices"][0];
+        let delta = &choice["delta"];
+        if let Some(t) = delta["reasoning_content"].as_str().filter(|t| !t.is_empty()) {
+            self.reasoning.push_str(t);
+            on_delta(StreamDelta::Reasoning(t.to_string()));
+        }
+        if let Some(t) = delta["content"].as_str().filter(|t| !t.is_empty()) {
+            self.content.push_str(t);
+            on_delta(StreamDelta::Text(t.to_string()));
+        }
+        for part in delta["tool_calls"].as_array().into_iter().flatten() {
+            // The id and name come first; the arguments follow in fragments under the same index.
+            let i = part["index"].as_u64().map_or(self.calls.len().saturating_sub(1), |i| i as usize).min(64);
+            while self.calls.len() <= i {
+                self.calls.push(ToolCall { id: String::new(), name: String::new(), arguments: String::new() });
+            }
+            let call = &mut self.calls[i];
+            if let Some(id) = part["id"].as_str().filter(|s| !s.is_empty()) {
+                call.id = id.to_string();
+            }
+            if let Some(name) = part["function"]["name"].as_str().filter(|s| !s.is_empty()) {
+                call.name = name.to_string();
+            }
+            call.arguments.push_str(part["function"]["arguments"].as_str().unwrap_or_default());
+        }
+        if let Some(reason) = choice["finish_reason"].as_str() {
+            self.finish_reason = Some(reason.to_string());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(self) -> Result<ChatResponse, String> {
+        if !self.done && self.finish_reason.is_none() {
+            return Err("模型响应中断了".to_string());
+        }
+        let tool_calls = self
+            .calls
+            .into_iter()
+            .filter(|c| !c.name.is_empty())
+            .map(|c| ToolCall {
+                id: if c.id.is_empty() { format!("call_{}", uuid::Uuid::new_v4().simple()) } else { c.id },
+                name: c.name,
+                arguments: if c.arguments.is_empty() { "{}".to_string() } else { c.arguments },
+            })
+            .collect();
+        Ok(ChatResponse {
+            message: ChatMessage {
+                role: Role::Assistant,
+                content: self.content,
+                reasoning: Some(self.reasoning).filter(|s| !s.is_empty()),
+                tool_calls,
+                tool_call_id: None,
             },
+            finish_reason: self.finish_reason,
+            usage: self.usage,
         })
     }
 }
@@ -181,6 +335,36 @@ impl LlmProvider for OpenAiCompatProvider {
             let retryable = status.as_u16() == 429 || status.is_server_error();
             if !retryable {
                 break;
+            }
+        }
+        Err(last_err)
+    }
+
+    async fn chat_stream(&self, req: ChatRequest, on_delta: OnDelta<'_>) -> Result<ChatResponse, String> {
+        if self.api_key.is_empty() {
+            return self.chat(req).await; // reports the missing key
+        }
+        let mut body = self.build_body(&req);
+        body["stream"] = json!(true);
+        body["stream_options"] = json!({ "include_usage": true });
+        let started = AtomicBool::new(false);
+        let relay = |d: StreamDelta| {
+            started.store(true, Ordering::Relaxed);
+            on_delta(d);
+        };
+        let mut last_err = String::new();
+        for attempt in 0..3u32 {
+            if attempt > 0 {
+                tokio::time::sleep(Duration::from_millis(1200 * 2u64.pow(attempt - 1))).await;
+                if started.swap(false, Ordering::Relaxed) {
+                    on_delta(StreamDelta::Restart);
+                }
+            }
+            match self.stream_once(&body, &relay).await {
+                Ok(resp) => return Ok(resp),
+                Err(StreamError::Retry(e)) => last_err = e,
+                Err(StreamError::Unsupported) => return self.chat(req).await,
+                Err(StreamError::Fatal(e)) => return Err(e),
             }
         }
         Err(last_err)

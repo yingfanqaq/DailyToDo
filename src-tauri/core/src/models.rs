@@ -41,6 +41,21 @@ pub struct AppSettings {
     pub surprise_level: i64,
     #[serde(default = "default_mascot_name")]
     pub mascot_name: String,
+    /// "roommates" = シーナ and ミミ at their window, with short Japanese lines; "mochi" = just the rice cake.
+    #[serde(default = "default_companion_style")]
+    pub companion_style: String,
+    /// Singer or song the window's music button looks up; empty hides the button.
+    #[serde(default = "default_music_query")]
+    pub music_query: String,
+    /// Sound effects, 0 (off) to 100.
+    #[serde(default = "default_sound_volume")]
+    pub sound_volume: i64,
+    /// Who stands on the desktop: "both", "sheena", "mimi" or "off". Only the desktop app shows them.
+    #[serde(default = "default_desktop_pet")]
+    pub desktop_pet: String,
+    /// How often they speak up on their own: "lively", "normal" or "quiet" (never).
+    #[serde(default = "default_pet_chatter")]
+    pub pet_chatter: String,
     /// When recent days finish well under plan, size the day to what actually gets done.
     #[serde(default = "default_true")]
     pub adaptive_capacity: bool,
@@ -66,7 +81,22 @@ fn default_surprise() -> i64 {
     1
 }
 fn default_mascot_name() -> String {
-    "团子".to_string()
+    "鹿乃".to_string()
+}
+fn default_companion_style() -> String {
+    "roommates".to_string()
+}
+fn default_sound_volume() -> i64 {
+    45
+}
+fn default_desktop_pet() -> String {
+    "both".to_string()
+}
+fn default_pet_chatter() -> String {
+    "normal".to_string()
+}
+fn default_music_query() -> String {
+    "鹿乃".to_string()
 }
 
 impl AppSettings {
@@ -124,6 +154,11 @@ impl Default for AppSettings {
             auto_reflect: true,
             surprise_level: default_surprise(),
             mascot_name: default_mascot_name(),
+            companion_style: default_companion_style(),
+            music_query: default_music_query(),
+            sound_volume: default_sound_volume(),
+            desktop_pet: default_desktop_pet(),
+            pet_chatter: default_pet_chatter(),
             adaptive_capacity: true,
             day_start_hour: default_day_start_hour(),
         }
@@ -1183,6 +1218,27 @@ pub struct Throughput {
     pub completion: f64,
 }
 
+/// What the user's own records show about how they work.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Portrait {
+    /// Days with any record in the last four weeks, not counting today.
+    pub active_days: i64,
+    pub last_active: Option<String>,
+    /// Full days without a record since then.
+    pub idle_days: i64,
+    pub facts: Vec<PortraitFact>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortraitFact {
+    pub key: String,
+    pub text: String,
+    /// The records behind it.
+    pub basis: String,
+}
+
 /// How a routine has actually gone over the last two weeks.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1245,6 +1301,35 @@ pub struct Sticker {
     pub rarity: String,
     pub reason: String,
     pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionItem {
+    pub key: String,
+    pub name: String,
+    pub blurb: String,
+    pub cost: f64,
+    /// Bond level needed before it can be bought.
+    pub level: i64,
+    pub owned: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionState {
+    pub outfits: Vec<CompanionItem>,
+    /// Who can keep the user company, and the key of the couple that does.
+    pub couples: Vec<CompanionItem>,
+    pub couple: String,
+    /// An outfit key, or "auto" to dress by hour and season.
+    pub wearing: String,
+    pub bond_points: i64,
+    pub bond_level: i64,
+    /// Points at which the current level began, and at which the next one starts (none at the top).
+    pub level_start: i64,
+    pub next_level: Option<i64>,
+    pub coin_balance: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1331,7 +1416,13 @@ pub struct AgentRunRecord {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum AgentEvent {
     #[serde(rename_all = "camelCase")]
-    RunStarted { run_id: String, purpose: String, model: String },
+    RunStarted { run_id: String, thread_id: Option<String>, purpose: String, model: String },
+    /// A model call begins (or starts over): partial output shown so far is obsolete.
+    #[serde(rename_all = "camelCase")]
+    StepStarted { run_id: String },
+    /// The next piece of the reply being generated.
+    #[serde(rename_all = "camelCase")]
+    Delta { run_id: String, text: String, reasoning: String },
     #[serde(rename_all = "camelCase")]
     Thinking { run_id: String, text: String },
     #[serde(rename_all = "camelCase")]
@@ -1339,7 +1430,7 @@ pub enum AgentEvent {
     #[serde(rename_all = "camelCase")]
     ToolCall { run_id: String, call_id: String, name: String, arguments: String },
     #[serde(rename_all = "camelCase")]
-    ToolResult { run_id: String, call_id: String, name: String, ok: bool, summary: String },
+    ToolResult { run_id: String, call_id: String, name: String, ok: bool, summary: String, changed: bool },
     #[serde(rename_all = "camelCase")]
     Finished { run: AgentRunRecord },
     #[serde(rename_all = "camelCase")]

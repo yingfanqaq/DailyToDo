@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import type { AgentEvent } from "../types";
+import { emit, listen } from "@tauri-apps/api/event";
+import type { AgentEvent, SyncEvent } from "../types";
 import type { DataClient } from "./client";
 
 export const tauriClient: DataClient = {
@@ -140,10 +140,17 @@ export const tauriClient: DataClient = {
   upsertMemory: (input) => invoke("upsert_memory_cmd", { input }),
   deleteMemory: (id) => invoke("delete_memory_cmd", { id }),
   listStickers: () => invoke("list_stickers_cmd"),
+  companionState: () => invoke("companion_state_cmd"),
+  companionBuy: (key) => invoke("companion_buy_cmd", { key }),
+  companionWear: (key) => invoke("companion_wear_cmd", { key }),
+  companionPat: () => invoke("companion_pat_cmd"),
   getAgentState: () => invoke("get_agent_state_cmd"),
   saveAgentState: (input) => invoke("save_agent_state_cmd", { input }),
 
   agentSend: (threadId, message, purpose) => invoke("agent_send_cmd", { threadId, message, purpose }),
+  agentStop: (runId) => invoke("agent_stop_cmd", { runId }),
+  agentPortrait: () => invoke("agent_portrait_cmd"),
+  agentCatchUp: () => invoke("agent_catch_up_cmd"),
   agentConfirmations: () => invoke("agent_confirmations_cmd"),
   agentDecide: (runId, index, minutes) => invoke("agent_decide_cmd", { runId, index, minutes }),
   agentUndo: (runId) => invoke("agent_undo_cmd", { runId }),
@@ -162,6 +169,7 @@ export const tauriClient: DataClient = {
 };
 
 import {
+  CLIENT_ID,
   httpClient,
   isRemoteHttpMode,
   isTauriRuntime,
@@ -180,6 +188,27 @@ const DESKTOP_ONLY_METHODS = new Set<keyof DataClient>([
   "setLaunchOnLogin"
 ]);
 
+const LOCAL_CHANGE = "app://changed";
+/** Calls that leave the data as it is. */
+const READS = /^(get|list|test|preview|export|on[A-Z])|^(agent(Portrait|Confirmations|Messages|Runs|ListThreads)|reviewQueue|routineHealth|weekBudget|companionState)$/;
+
+/** The app has two windows (the planner and the figures): after a change, one tells the other. */
+function announced(key: keyof DataClient) {
+  const call = tauriClient[key] as ((...args: unknown[]) => Promise<unknown>) | undefined;
+  if (!call || READS.test(key) || DESKTOP_ONLY_METHODS.has(key)) return call;
+  return async (...args: unknown[]) => {
+    const result = await call(...args);
+    void emit(LOCAL_CHANGE, { method: key, clientId: CLIENT_ID } satisfies SyncEvent);
+    return result;
+  };
+}
+
+/** Changes made in another window while the data is local; with a server, its sync events cover this. */
+export function onLocalChange(handler: (e: SyncEvent) => void): () => void {
+  const listening = listen<SyncEvent>(LOCAL_CHANGE, (e) => handler(e.payload));
+  return () => void listening.then((stop) => stop());
+}
+
 /**
  * Dynamic transport proxy:
  * - Tauri desktop + remote sync enabled: desktop-only window/shortcut/autostart calls stay local,
@@ -195,7 +224,7 @@ export const dataClient: DataClient = new Proxy({} as DataClient, {
       if (isRemoteHttpMode() && !DESKTOP_ONLY_METHODS.has(key)) {
         return httpClient[key];
       }
-      return tauriClient[key];
+      return announced(key);
     }
     return isWebServerMode() ? httpClient[key] : mockClient[key];
   }

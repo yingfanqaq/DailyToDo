@@ -234,7 +234,7 @@ fn defs() -> Vec<Def> {
         },
 
         // ── Read tools (available to main + researcher + writer; selected ones in reflection) ──
-        Def { name: "get_day", desc: "查看某天的全部任务（含备注、步骤、跨天任务）、容量、已排时长、复习积压、体感。", schema: obj(json!({ "date": date("日期，默认今天") }), &[]), mutating: false, main_only: false, writer_write: false, reflection: false },
+        Def { name: "get_day", desc: "查看某天的全部任务（含备注、步骤、跨天任务）、容量、已排时长、复习积压、体感。今天的任务如果已经列在「当前上下文」里，就不用再查。", schema: obj(json!({ "date": date("日期，默认今天") }), &[]), mutating: false, main_only: false, writer_write: false, reflection: false },
         Def { name: "list_routines", desc: "列出所有常规计划（routine）概览：节奏、时长、本周预算、课程进度、简短备注。需要详细细则/步骤/完整课表时再调 get_routine_detail。", schema: obj(json!({}), &[]), mutating: false, main_only: false, writer_write: false, reflection: false },
         Def { name: "get_routine_detail", desc: "查看某个常规计划的完整详情：完整备注 notes、细则 detail、执行步骤 steps、完整课程表与 doneKeys（已完成项）、接下来的待学项、附带的 AI 提示词模板、以及本周时间流水明细。", schema: obj(json!({ "routine_id": id("常规 id") }), &["routine_id"]), mutating: false, main_only: false, writer_write: false, reflection: true },
         Def { name: "get_week_budget", desc: "查看某周每个预算型常规的目标/实际投入/计件折算/剩余、结转余额、暂停或替代原因，以及上周整体完成率。", schema: obj(json!({ "date": date("该周内任意一天，默认今天") }), &[]), mutating: false, main_only: false, writer_write: false, reflection: false },

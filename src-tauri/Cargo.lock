@@ -828,6 +828,7 @@ version = "3.1.0"
 dependencies = [
  "chrono",
  "dailytodo-core",
+ "objc2",
  "parking_lot",
  "rusqlite",
  "serde",

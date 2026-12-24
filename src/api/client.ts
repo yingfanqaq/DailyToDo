@@ -7,6 +7,7 @@ import type {
   AppSettings,
   AttachmentInfo,
   CoinLedgerEntry,
+  CompanionState,
   CompleteTaskResult,
   DailyJournal,
   DayPlan,
@@ -44,6 +45,7 @@ import type {
   DayPlanDraft,
   Memory,
   MemoryInput,
+  Portrait,
   PresetImportResult,
   ReviewItem,
   ReviewQueue,
@@ -212,10 +214,19 @@ export interface DataClient {
   upsertMemory: (input: MemoryInput) => Promise<Memory>;
   deleteMemory: (id: string) => Promise<void>;
   listStickers: () => Promise<Sticker[]>;
+  companionState: () => Promise<CompanionState>;
+  companionBuy: (key: string) => Promise<CompanionState>;
+  companionWear: (key: string) => Promise<CompanionState>;
+  companionPat: () => Promise<CompanionState>;
   getAgentState: () => Promise<AgentState>;
   saveAgentState: (input: AgentState) => Promise<AgentState>;
 
   agentSend: (threadId: string | null, message: string, purpose?: string) => Promise<AgentRunRecord>;
+  /** Stops a run in progress; false if it had already finished. */
+  agentStop: (runId: string) => Promise<boolean>;
+  agentPortrait: () => Promise<Portrait>;
+  /** Reflects on the last active day if that evening was never closed. */
+  agentCatchUp: () => Promise<AgentRunRecord | null>;
   agentConfirmations: () => Promise<AgentConfirmation[]>;
   agentDecide: (runId: string, index: number | null, minutes: number | null) => Promise<AgentRunRecord>;
   agentUndo: (runId: string) => Promise<UndoResult>;

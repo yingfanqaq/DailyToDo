@@ -19,16 +19,16 @@ use dailytodo_core::db::{
 };
 use dailytodo_core::domain::scheduler::{self, PlanOptions};
 use dailytodo_core::domain::{
-    briefs, budget, habits, insights, ledger, markdown_plan, memory, notes, planning, presets,
+    briefs, budget, companion, habits, insights, ledger, markdown_plan, memory, notes, planning, portrait, presets,
     reviews, surprise, timelog,
 };
 use dailytodo_core::models::{
     ActiveFocusTimer, AgentEvent, AgentMessageRecord, AgentRunRecord, AgentState, AgentThread,
     AiConfig, AiHabitBatchResponse, AiPlanResponse, AiReviewRecord, AppSettings, ApplyDraftResult,
-    AttachmentInfo, CmdResult, CoinLedgerEntry, CompleteTaskResult, DailyJournal, DayBrief,
+    AttachmentInfo, CmdResult, CoinLedgerEntry, CompanionState, CompleteTaskResult, DailyJournal, DayBrief,
     DayPlan, DayPlanBundle, DayPlanDraft, EbbinghausItem, Goal, GoalInput, HabitBundle,
     HabitBundleItem, HabitCheckinResult, HabitGroup, HabitGroupInput, HabitLog, InsightsOverview,
-    MarkdownApplySummary, Memory, MemoryInput, OverlayState, PresetImportResult, QuickNote,
+    MarkdownApplySummary, Memory, MemoryInput, OverlayState, Portrait, PresetImportResult, QuickNote,
     RedemptionLog, ReviewItem, ReviewQueue, RewardInput, RewardItem, RoutineWeek, Section,
     SectionInput, ShortcutBinding, Sticker, TaskInput, TaskItem, TimeLog, UndoResult,
     WeekBudgetOverview, WeeklySeason,
@@ -143,6 +143,32 @@ pub fn toggle_overlay_cmd(
     enabled: bool,
 ) -> CmdResult<OverlayState> {
     with_conn(&state, |c| desktop::set_overlay_enabled(&app, c, enabled))
+}
+
+/// Shows or puts away the figures on the desktop.
+#[tauri::command]
+pub fn set_pet_open_cmd(app: AppHandle, state: State<'_, AppState>, open: bool) -> CmdResult<()> {
+    with_conn(&state, |c| desktop::pet::set_open(&app, c, open))
+}
+
+#[tauri::command]
+pub fn pet_dropped_cmd(app: AppHandle, state: State<'_, AppState>) -> CmdResult<desktop::pet::Point> {
+    with_conn(&state, |c| desktop::pet::dropped(&app, c))
+}
+
+/// Brings the main window to the front, on a given page if there is one.
+#[tauri::command]
+pub fn show_main_cmd(app: AppHandle, tab: Option<String>) -> CmdResult<()> {
+    let Some(window) = app.get_webview_window("main") else {
+        return Err("主窗口不在了，请重新打开 DailyTodo".into());
+    };
+    let _ = window.unminimize();
+    window.show().map_err(|e| e.to_string())?;
+    window.set_focus().map_err(|e| e.to_string())?;
+    if let Some(tab) = tab {
+        window.emit("app://open-tab", tab).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1163,6 +1189,37 @@ pub async fn agent_send_cmd(
     .await
 }
 
+/// Stops a run in progress; false if it had already finished.
+#[tauri::command]
+pub fn agent_stop_cmd(run_id: String) -> bool {
+    dailytodo_core::agent::cancel::stop_run(&run_id)
+}
+
+#[tauri::command]
+pub fn companion_state_cmd(state: State<'_, AppState>) -> CmdResult<CompanionState> {
+    with_conn(&state, |c| companion::state(c))
+}
+
+#[tauri::command]
+pub fn companion_buy_cmd(state: State<'_, AppState>, key: String) -> CmdResult<CompanionState> {
+    with_conn(&state, |c| companion::buy(c, &key))
+}
+
+#[tauri::command]
+pub fn companion_wear_cmd(state: State<'_, AppState>, key: String) -> CmdResult<CompanionState> {
+    with_conn(&state, |c| companion::wear(c, &key))
+}
+
+#[tauri::command]
+pub fn companion_pat_cmd(state: State<'_, AppState>) -> CmdResult<CompanionState> {
+    with_conn(&state, |c| companion::pat(c))
+}
+
+#[tauri::command]
+pub fn agent_portrait_cmd(state: State<'_, AppState>) -> CmdResult<Portrait> {
+    with_conn(&state, |c| portrait::portrait(c, today_date_by_settings(c)?))
+}
+
 #[tauri::command]
 pub fn agent_confirmations_cmd(
     state: State<'_, AppState>,
@@ -1279,4 +1336,14 @@ pub async fn agent_reflect_cmd(app: AppHandle, state: State<'_, AppState>) -> Cm
         let _ = emitter.emit(AGENT_EVENT, &e);
     };
     engine::reflect_day(&deps, &emit).await
+}
+
+/// Reflects on the last active day if that evening was never closed.
+#[tauri::command]
+pub async fn agent_catch_up_cmd(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Option<AgentRunRecord>> {
+    let deps = agent_deps(&state);
+    let emit = move |e: AgentEvent| {
+        let _ = app.emit(AGENT_EVENT, &e);
+    };
+    engine::catch_up_reflection(&deps, &emit).await
 }

@@ -1,0 +1,100 @@
+import type { ReactNode } from "react";
+import { EyeOff, Home, Moon, X } from "lucide-react";
+import { girlOf } from "../../components/duo/cast";
+import { type Who, parseRuby } from "../../components/duo/lines";
+import { useCouple } from "../../components/duo/useOutfit";
+import { useAppStore } from "../../stores/useAppStore";
+import type { PetChoice } from "./petBrain";
+
+/** A speech bubble above the figures, with its tail at `tail` pixels from the left. */
+export function PetBubble({ tail, children }: { tail: number; children: ReactNode }) {
+  return (
+    <div data-solid className="pet-bubble" style={{ "--tail": `${tail}px` } as React.CSSProperties}>
+      <div className="max-h-[calc(100vh-224px)] overflow-y-auto px-4 py-3">{children}</div>
+    </div>
+  );
+}
+
+/** Who asks, a few words of Japanese, the question, and answers to tap. */
+export function PetAsk({ who, ja, text, choices, onChoose }: { who: Who; ja: string; text: string; choices: PetChoice[]; onChoose: (choice: PetChoice) => void }) {
+  const couple = useCouple();
+  return (
+    <div aria-live="polite">
+      <p className="flex items-baseline gap-2 pr-20">
+        <span className={`shrink-0 font-round text-xs font-bold ${who === "mimi" ? "text-terracotta" : "text-sage"}`}>{girlOf(couple, who).name}</span>
+        <span lang="ja" className="duo-line text-sm text-ink-muted">
+          {parseRuby(ja).map((part, i) =>
+            part.reading ? (
+              <ruby key={i}>
+                {part.text}
+                <rt>{part.reading}</rt>
+              </ruby>
+            ) : (
+              <span key={i}>{part.text}</span>
+            )
+          )}
+        </span>
+      </p>
+      <p className="mt-0.5 text-sm leading-relaxed text-ink">{text}</p>
+      {choices.length > 0 && (
+        <div className="mt-2.5 flex flex-wrap gap-1.5">
+          {choices.map((c, i) => (
+            <button
+              key={c.label}
+              type="button"
+              onClick={() => onChoose(c)}
+              className={`rounded-full px-3 py-1 text-xs font-semibold transition active:scale-95 ${i === 0 ? "bg-sage text-white hover:brightness-105" : "bg-subtle text-ink hover:bg-sage-soft"}`}
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Window-level controls in the corner of the open bubble. */
+export function PetTools({ onHome, onQuiet, onHide, onClose }: { onHome: () => void; onQuiet: () => void; onHide: () => void; onClose: () => void }) {
+  const tools = [
+    { label: "打开 DailyTodo", icon: Home, run: onHome },
+    { label: "安静一小时", icon: Moon, run: onQuiet },
+    { label: "收起小人（在设置里可以叫回来）", icon: EyeOff, run: onHide },
+    { label: "关闭", icon: X, run: onClose }
+  ];
+  return (
+    <div className="absolute right-2 top-2 flex gap-0.5">
+      {tools.map(({ label, icon: Icon, run }) => (
+        <button key={label} type="button" aria-label={label} title={label} onClick={run} className="rounded-full p-1.5 text-ink-muted hover:bg-subtle hover:text-ink">
+          <Icon className="h-3.5 w-3.5" />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The latest message of the app (what was done, with undo), since there is no room for a stack. */
+export function PetNote() {
+  const toast = useAppStore((s) => s.toasts[s.toasts.length - 1]);
+  const dismiss = useAppStore((s) => s.dismissToast);
+  if (!toast) return null;
+  const act = (run?: () => void | Promise<void>) => () => {
+    void run?.();
+    dismiss(toast.id);
+  };
+  return (
+    <div className="flex items-center gap-2 text-xs">
+      <span className={`min-w-0 flex-1 leading-relaxed ${toast.tone === "error" ? "text-dangerink" : toast.tone === "success" ? "text-sage" : "text-ink"}`}>{toast.message}</span>
+      {toast.onUndo && (
+        <button type="button" onClick={act(toast.onUndo)} className="shrink-0 rounded-full bg-subtle px-2.5 py-1 font-medium text-ink hover:bg-hairline">
+          {toast.undoLabel ?? "撤销"}
+        </button>
+      )}
+      {toast.onAction && (
+        <button type="button" onClick={act(toast.onAction)} className="shrink-0 rounded-full bg-subtle px-2.5 py-1 font-medium text-ink hover:bg-hairline">
+          {toast.actionLabel}
+        </button>
+      )}
+    </div>
+  );
+}

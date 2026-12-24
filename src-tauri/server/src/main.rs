@@ -65,6 +65,10 @@ async fn main() {
         std::process::exit(1);
     }
 
+    if let Err(e) = dailytodo_core::agent::store::close_interrupted_runs(&conn) {
+        eprintln!("清理中断的对话失败（继续启动）: {e}");
+    }
+
     let state = ServerState::new(conn, data_dir.clone(), auth_token);
     if keep > 0 {
         spawn_daily_backups(&state, data_dir.join("backups"), keep);

@@ -5,7 +5,7 @@ export const SHORTCUT_LABELS: Record<string, string> = {
   toggle_md_mode: "切换「手账卡片 / Markdown 编辑」",
   open_today: "前往今日手账",
   open_plan: "前往蓝图",
-  open_agent: "前往团子",
+  open_agent: "前往对话",
   open_review: "前往复习",
   open_habits: "前往习惯与商城",
   open_notes: "前往速记与回顾",

@@ -17,6 +17,7 @@ import { EmptyPaper, PaperCard, StampBadge } from "../../components/PaperUI";
 import { useAppStore } from "../../stores/useAppStore";
 import type { AiHabitBatchResponse, HabitBundleItem, HabitGroup, RedemptionLog, RewardItem } from "../../types";
 import { formatCoins, formatCoinsDelta, formatDateTimeShort } from "../../utils/format";
+import { WardrobeCard } from "../wardrobe/WardrobeCard";
 
 export function HabitsMallView() {
   const {
@@ -538,6 +539,7 @@ export function HabitsMallView() {
 
         {/* Right 5 cols: Points Mall */}
         <div className="space-y-4 lg:col-span-5">
+          <WardrobeCard />
           <PaperCard className="space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="flex items-center gap-1.5 font-serif text-base font-semibold text-ink">

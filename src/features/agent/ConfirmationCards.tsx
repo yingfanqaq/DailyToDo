@@ -23,7 +23,7 @@ function ConfirmationCard({ card }: { card: AgentConfirmation }) {
   const valid = !card.askMinutes || (/^\d+$/.test(minutes) && Number(minutes) >= 1 && Number(minutes) <= 1440);
   const showQuestion = useAppStore((s) => s.activeTab === "today" || s.messages[s.messages.length - 1]?.runId !== card.runId);
   return (
-    <section className="rounded-panel border border-sage/30 bg-surface p-4 shadow-sm" aria-label="团子待确认">
+    <section className="rounded-panel border border-sage/30 bg-surface p-4 shadow-sm" aria-label="等你确认">
       <div className="flex items-center gap-2">
         <CircleHelp size={17} className="text-sage" />
         <h3 className="text-sm font-semibold text-sage">等你确认</h3>

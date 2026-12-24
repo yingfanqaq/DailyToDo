@@ -29,8 +29,11 @@ import {
 import { dataClient } from "../../api/tauriTransport";
 import { TIMEZONE_OPTIONS } from "../../components/LiveClock";
 import { PaperCard, SectionDot } from "../../components/PaperUI";
+import { coupleName, girlOf, matchingName, placesOf, themOf } from "../../components/duo/cast";
+import { useCouple } from "../../components/duo/useOutfit";
 import { useAppStore } from "../../stores/useAppStore";
-import type { AiConfig, AppSettings, RemoteServerConfig, ShortcutBinding } from "../../types";
+import { playSfx, setSfxVolume } from "../../utils/sfx";
+import { type AiConfig, type AppSettings, type RemoteServerConfig, type ShortcutBinding } from "../../types";
 import { SHORTCUT_LABELS } from "../../utils/shortcuts";
 import { todayYmd } from "../../utils/format";
 
@@ -783,7 +786,8 @@ function PlannerSettingsCard({ draft, setDraft, hours, setHours, save }: {
   setHours: (next: string[]) => void;
   save: () => Promise<void>;
 }) {
-  const { pushToast, refreshBlueprint, initDay, todayDate } = useAppStore();
+  const { pushToast, refreshBlueprint, initDay, todayDate, setWardrobeOpen } = useAppStore();
+  const couple = useCouple();
 
   const importPlan = async () => {
     try {
@@ -800,7 +804,7 @@ function PlannerSettingsCard({ draft, setDraft, hours, setHours, save }: {
     <PaperCard className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h3 className="font-serif text-base font-semibold text-ink">排程与团子</h3>
+          <h3 className="font-serif text-base font-semibold text-ink">排程与陪伴</h3>
           <p className="text-xs text-ink-muted">每天能用来专注的时间决定了排多少；碎片时间（通勤、手机）不占这个容量。</p>
         </div>
         <button
@@ -886,11 +890,96 @@ function PlannerSettingsCard({ draft, setDraft, hours, setHours, save }: {
           />
         </label>
         <label className="space-y-1 text-xs text-ink-muted">
-          吉祥物的名字
+          怎么称呼助手
           <input
             value={draft.mascotName}
             onChange={(e) => setDraft((d) => ({ ...d, mascotName: e.target.value }))}
             className="w-full rounded-row border border-hairline bg-canvas px-3 py-1.5 text-sm text-ink"
+          />
+        </label>
+        <label className="space-y-1 text-xs text-ink-muted">
+          陪伴形象
+          <select
+            value={draft.companionStyle}
+            onChange={(e) => {
+              const companionStyle = e.target.value as AppSettings["companionStyle"];
+              // The default name goes with whoever is on screen; a name of the user's own stays.
+              setDraft((d) => ({
+                ...d,
+                companionStyle,
+                mascotName: matchingName(d.mascotName, companionStyle, couple)
+              }));
+            }}
+            className="w-full rounded-row border border-hairline bg-canvas px-3 py-1.5 text-sm text-ink"
+          >
+            <option value="roommates">{coupleName(couple)}（会说一点日语）</option>
+            <option value="mochi">糯米团「团子」</option>
+          </select>
+          {draft.companionStyle !== "mochi" && (
+            <button type="button" onClick={() => setWardrobeOpen(true)} className="block text-[11px] text-sage hover:underline">
+              去衣橱换别的角色 →
+            </button>
+          )}
+        </label>
+        {isTauriRuntime() && (
+          <>
+            <label className="space-y-1 text-xs text-ink-muted">
+              桌面小人
+              <select
+                value={draft.desktopPet !== "off" && placesOf(couple).length === 1 ? "both" : draft.desktopPet}
+                onChange={(e) => setDraft((d) => ({ ...d, desktopPet: e.target.value as AppSettings["desktopPet"] }))}
+                className="w-full rounded-row border border-hairline bg-canvas px-3 py-1.5 text-sm text-ink"
+              >
+                {draft.companionStyle === "mochi" || placesOf(couple).length === 1 ? (
+                  <option value="both">在桌面上</option>
+                ) : (
+                  <>
+                    <option value="both">{coupleName(couple)}</option>
+                    <option value="sheena">只有{girlOf(couple, "sheena").name}</option>
+                    <option value="mimi">只有{girlOf(couple, "mimi").name}</option>
+                  </>
+                )}
+                <option value="off">不要</option>
+              </select>
+              <span className="block text-[11px]">关掉主窗口后{themOf(couple)}还在，点一下就能问。</span>
+            </label>
+            <label className="space-y-1 text-xs text-ink-muted">
+              小人主动搭话
+              <select
+                value={draft.petChatter}
+                onChange={(e) => setDraft((d) => ({ ...d, petChatter: e.target.value as AppSettings["petChatter"] }))}
+                className="w-full rounded-row border border-hairline bg-canvas px-3 py-1.5 text-sm text-ink"
+              >
+                <option value="lively">多一点（约 25 分钟一次）</option>
+                <option value="normal">适中（约 50 分钟一次）</option>
+                <option value="quiet">不主动，只等我点</option>
+              </select>
+              <span className="block text-[11px]">计时的时候不会打扰，连续专注太久才会提醒。</span>
+            </label>
+          </>
+        )}
+        <label className="space-y-1 text-xs text-ink-muted">
+          想听谁的歌（♪ 按钮，留空则不显示）
+          <input
+            value={draft.musicQuery ?? ""}
+            onChange={(e) => setDraft((d) => ({ ...d, musicQuery: e.target.value }))}
+            className="w-full rounded-row border border-hairline bg-canvas px-3 py-1.5 text-sm text-ink"
+          />
+        </label>
+        <label className="space-y-1 text-xs text-ink-muted">
+          音效音量{draft.soundVolume > 0 ? `（${draft.soundVolume}）` : "（关）"}
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={5}
+            value={draft.soundVolume}
+            onChange={(e) => setDraft((d) => ({ ...d, soundVolume: Number(e.target.value) }))}
+            onPointerUp={() => {
+              setSfxVolume(draft.soundVolume);
+              playSfx("done");
+            }}
+            className="w-full accent-sage"
           />
         </label>
         <label className="space-y-1 text-xs text-ink-muted">

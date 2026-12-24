@@ -1,13 +1,20 @@
+import { useRef } from "react";
 import { motion } from "framer-motion";
 import type { MascotMood } from "../types";
+import { useAppStore } from "../stores/useAppStore";
+import { useGaze } from "./duo/gaze";
+import { Portrait } from "./duo/Girl";
+import { useCouple, useOutfit } from "./duo/useOutfit";
 
 /**
- * 团子 — a round mochi with a matcha sprout. Original character drawn in SVG.
- * Mood changes the face; "celebrate" makes it hop.
+ * Whoever keeps the user company, small: the couple of the day, or the mochi if the settings say so.
+ * Mood changes the face; "celebrate" makes them hop.
  */
 export function Mascot({ mood = "happy", size = 96, className = "" }: { mood?: MascotMood | string; size?: number; className?: string }) {
   const m = (["happy", "focused", "worried", "sleepy", "celebrate", "thinking"].includes(mood) ? mood : "happy") as MascotMood;
-  const ink = "var(--ink-primary)";
+  const mochi = useAppStore((s) => s.settings.companionStyle === "mochi");
+  const outfit = useOutfit();
+  const couple = useCouple();
   return (
     <motion.div
       className={`relative inline-block ${className}`}
@@ -16,31 +23,7 @@ export function Mascot({ mood = "happy", size = 96, className = "" }: { mood?: M
       transition={m === "celebrate" ? { duration: 1.1, repeat: 1, ease: "easeOut" } : { duration: 0.2 }}
       aria-hidden
     >
-      <svg viewBox="0 0 120 120" width={size} height={size}>
-        <ellipse cx="60" cy="110" rx="32" ry="4.5" fill="rgb(var(--shadow-color) / 0.12)" />
-        <g className="mochi-breathe">
-          {/* sprout */}
-          <g className="mochi-sprout">
-            <path d="M60 33 C60 26 60 22 61 16" stroke="#4f9a5f" strokeWidth="3" fill="none" strokeLinecap="round" />
-            <path d="M61 18 C52 10 44 13 44 18 C49 22 56 21 61 18 Z" fill="#7cc88a" stroke="#4f9a5f" strokeWidth="2" strokeLinejoin="round" />
-            <path d="M61 17 C68 7 78 9 79 14 C74 19 67 20 61 17 Z" fill="#9ad8a5" stroke="#4f9a5f" strokeWidth="2" strokeLinejoin="round" />
-          </g>
-          {/* body */}
-          <path
-            d="M60 31 C94 31 108 58 104.5 81 C101.5 100 85 107 60 107 C35 107 18.5 100 15.5 81 C12 58 26 31 60 31 Z"
-            fill="var(--mochi-body)"
-            stroke={ink}
-            strokeOpacity="0.85"
-            strokeWidth="2.6"
-          />
-          <path d="M26 92 C36 102 84 102 94 92 C88 101 74 104 60 104 C46 104 32 101 26 92 Z" fill="var(--mochi-shade)" />
-          <ellipse cx="44" cy="47" rx="7" ry="4" fill="#ffffff" opacity="0.7" transform="rotate(-20 44 47)" />
-          {/* blush */}
-          <ellipse cx="37" cy="78" rx="7.5" ry="4.5" fill="var(--dango-pink)" opacity="0.75" />
-          <ellipse cx="83" cy="78" rx="7.5" ry="4.5" fill="var(--dango-pink)" opacity="0.75" />
-          <Face mood={m} ink={ink} />
-        </g>
-      </svg>
+      {mochi ? <Mochi mood={m} size={size} /> : <Portrait mood={m} couple={couple} outfit={outfit} size={size} />}
       {m === "sleepy" && (
         <span className="mochi-zzz pointer-events-none absolute right-0 top-1 font-round text-sm font-bold text-lavender">z</span>
       )}
@@ -48,6 +31,43 @@ export function Mascot({ mood = "happy", size = 96, className = "" }: { mood?: M
         <span className="pointer-events-none absolute -right-1 top-2 rounded-full bg-surface px-1.5 font-round text-xs font-bold text-ink-muted shadow-pop">…</span>
       )}
     </motion.div>
+  );
+}
+
+/** 团子 — a round mochi with a matcha sprout. Original character drawn in SVG. */
+function Mochi({ mood, size }: { mood: MascotMood; size: number }) {
+  const ref = useRef<SVGSVGElement>(null);
+  useGaze(ref);
+  // The body stays light in the dark theme, so the lines have to stay dark.
+  const ink = "#3b2a3f";
+  return (
+    <svg ref={ref} viewBox="0 0 120 120" width={size} height={size}>
+      <ellipse cx="60" cy="110" rx="32" ry="4.5" fill="rgb(var(--shadow-color) / 0.12)" />
+      <g className="mochi-breathe">
+        {/* sprout */}
+        <g className="mochi-sprout">
+          <path d="M60 33 C60 26 60 22 61 16" stroke="#4f9a5f" strokeWidth="3" fill="none" strokeLinecap="round" />
+          <path d="M61 18 C52 10 44 13 44 18 C49 22 56 21 61 18 Z" fill="#7cc88a" stroke="#4f9a5f" strokeWidth="2" strokeLinejoin="round" />
+          <path d="M61 17 C68 7 78 9 79 14 C74 19 67 20 61 17 Z" fill="#9ad8a5" stroke="#4f9a5f" strokeWidth="2" strokeLinejoin="round" />
+        </g>
+        {/* body */}
+        <path
+          d="M60 31 C94 31 108 58 104.5 81 C101.5 100 85 107 60 107 C35 107 18.5 100 15.5 81 C12 58 26 31 60 31 Z"
+          fill="var(--mochi-body)"
+          stroke={ink}
+          strokeOpacity="0.85"
+          strokeWidth="2.6"
+        />
+        <path d="M26 92 C36 102 84 102 94 92 C88 101 74 104 60 104 C46 104 32 101 26 92 Z" fill="var(--mochi-shade)" />
+        <ellipse cx="44" cy="47" rx="7" ry="4" fill="#ffffff" opacity="0.7" transform="rotate(-20 44 47)" />
+        {/* blush */}
+        <ellipse cx="37" cy="78" rx="7.5" ry="4.5" fill="var(--dango-pink)" opacity="0.75" />
+        <ellipse cx="83" cy="78" rx="7.5" ry="4.5" fill="var(--dango-pink)" opacity="0.75" />
+        <g className="duo-gaze" style={{ transform: "translate(calc(var(--gx, 0) * 5px), calc(var(--gy, 0) * 3.5px))" }}>
+          <Face mood={mood} ink={ink} />
+        </g>
+      </g>
+    </svg>
   );
 }
 

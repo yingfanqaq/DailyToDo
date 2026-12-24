@@ -8,9 +8,11 @@ use chrono::NaiveDate;
 use parking_lot::Mutex;
 use rusqlite::Connection;
 
-use super::engine::{reflect_day, run_agent, undo_run, AgentDeps, RunRequest};
-use super::llm::{ChatMessage, ChatRequest, ChatResponse, LlmProvider, Role, ToolCall, Usage};
-use super::openai::OpenAiCompatProvider;
+use super::engine::{catch_up_reflection, reflect_day, run_agent, undo_run, AgentDeps, RunRequest};
+use super::llm::{
+    ChatMessage, ChatRequest, ChatResponse, LlmProvider, OnDelta, Role, StreamDelta, ToolCall, Usage,
+};
+use super::openai::{OpenAiCompatProvider, StreamedReply};
 use super::router::{resolve_profile, ProviderFactory, Purpose, ResolvedProfile};
 use super::store;
 use super::tools::short;
@@ -1205,4 +1207,249 @@ async fn follow_up_turns_keep_a_stable_prefix_and_shrink_old_tool_results() {
     assert!(fresh_tool.content.chars().count() > 400);
     assert!(old_tool.content.contains("已截断"));
     assert!(old_tool.content.chars().count() < 450);
+}
+
+/// Streams a few pieces, then hangs until the run is stopped.
+struct Talker {
+    pieces: Vec<StreamDelta>,
+    hang: bool,
+}
+#[async_trait]
+impl LlmProvider for Talker {
+    fn describe(&self) -> String {
+        "talker".into()
+    }
+    async fn chat(&self, _req: ChatRequest) -> Result<ChatResponse, String> {
+        unreachable!("chat runs are streamed")
+    }
+    async fn chat_stream(&self, _req: ChatRequest, on_delta: OnDelta<'_>) -> Result<ChatResponse, String> {
+        for p in &self.pieces {
+            on_delta(p.clone());
+        }
+        if self.hang {
+            std::future::pending::<()>().await;
+        }
+        Ok(reply("从头再说：好了", None, vec![]))
+    }
+}
+struct TalkerFactory(Arc<Talker>);
+impl ProviderFactory for TalkerFactory {
+    fn make(&self, _rp: &ResolvedProfile) -> Result<Arc<dyn LlmProvider>, String> {
+        Ok(self.0.clone())
+    }
+}
+
+fn chat(message: &str, thread_id: Option<String>) -> RunRequest {
+    RunRequest { purpose: Purpose::Chat, thread_id, message: message.into(), max_steps: None }
+}
+
+#[tokio::test]
+async fn streamed_text_reaches_the_ui_and_restarts_cleanly() {
+    let (deps, _) = setup();
+    let pieces = vec![
+        StreamDelta::Reasoning("想一下".into()),
+        StreamDelta::Text("断掉的半句".into()),
+        StreamDelta::Restart,
+        StreamDelta::Text("从头再说：".into()),
+        StreamDelta::Text("好了".into()),
+    ];
+    let deps = AgentDeps { db: deps.db.clone(), factory: Arc::new(TalkerFactory(Arc::new(Talker { pieces, hang: false }))) };
+    // What a UI following the events would show.
+    let shown = Arc::new(Mutex::new((String::new(), 0)));
+    let ui = shown.clone();
+    let emit = move |e: AgentEvent| match e {
+        AgentEvent::StepStarted { .. } => {
+            let mut s = ui.lock();
+            *s = (String::new(), s.1 + 1);
+        }
+        AgentEvent::Delta { text, .. } => ui.lock().0.push_str(&text),
+        _ => {}
+    };
+    let run = run_agent(&deps, chat("在吗", None), &emit).await.unwrap();
+    assert_eq!(run.final_message, "从头再说：好了");
+    assert_eq!(*shown.lock(), ("从头再说：好了".to_string(), 2));
+}
+
+#[tokio::test]
+async fn a_stopped_run_keeps_its_text_and_leaves_a_usable_conversation() {
+    let (deps, script) = setup();
+    let talker = Talker { pieces: vec![StreamDelta::Text("我先看看".into())], hang: true };
+    let hanging = AgentDeps { db: deps.db.clone(), factory: Arc::new(TalkerFactory(Arc::new(talker))) };
+    let emit = |e: AgentEvent| {
+        if let AgentEvent::Delta { run_id, .. } = e {
+            assert!(super::cancel::stop_run(&run_id));
+        }
+    };
+    let run = run_agent(&hanging, chat("帮我规划", None), &emit).await.unwrap();
+    assert_eq!(run.status, "cancelled");
+    assert!(run.final_message.starts_with("我先看看") && run.final_message.contains("已停下"));
+    assert!(!super::cancel::stop_run(&run.id), "finished runs can't be stopped");
+
+    script.replies.lock().push_back(reply("继续。", None, vec![]));
+    run_agent(&deps, chat("继续", run.thread_id.clone()), &|_| {}).await.unwrap();
+    let seen = script.seen.lock();
+    let roles: Vec<_> = seen[0].messages.iter().map(|m| m.role.clone()).collect();
+    assert_eq!(roles, [Role::System, Role::User, Role::Assistant, Role::System, Role::User]);
+    assert!(seen[0].messages[1].content.starts_with('〔') && seen[0].messages[1].content.ends_with("帮我规划"));
+}
+
+#[tokio::test]
+async fn a_check_in_card_with_a_bad_id_goes_back_to_the_model() {
+    let (deps, script) = setup();
+    let bbc = find_task(&deps, "BBC");
+    let ask = |id: &str| serde_json::json!({"title":"The Daily","task_ids":[id],"replace":true}).to_string();
+    script.replies.lock().extend([
+        reply("", Some("找任务"), vec![("ask_checkin", ask("zzzzzzzz"))]),
+        reply("", None, vec![("ask_checkin", ask(short(&bbc.id).as_str()))]),
+    ]);
+    let run = run_agent(&deps, chat("我听了 The Daily 播客，25 分钟", None), &|_| {}).await.unwrap();
+    assert_eq!(run.status, "pending");
+    let seen = script.seen.lock();
+    let n = seen[1].messages.len();
+    assert_eq!(seen[1].messages[n - 2].reasoning.as_deref(), Some("找任务"));
+    assert!(seen[1].messages[n - 1].content.contains("没有找到对应的今日任务"));
+}
+
+#[tokio::test]
+async fn a_weekly_proposal_with_a_bad_id_is_corrected_instead_of_lost() {
+    let (deps, script) = setup();
+    script.replies.lock().extend([
+        reply("", None, vec![
+            ("get_week_budget", "{}".into()),
+            ("pause_routine", r#"{"routine_id":"zzzzzzzz"}"#.into()),
+        ]),
+        reply("", None, vec![("apply_day_plan", r#"{"date":"2026-12-14","capacity_minutes":180}"#.into())]),
+    ]);
+    let req = RunRequest { purpose: Purpose::Planning, thread_id: None, message: "规划本周".into(), max_steps: None };
+    let run = run_agent(&deps, req, &|_| {}).await.unwrap();
+    assert_eq!(run.status, "pending");
+    let seen = script.seen.lock();
+    let answers: Vec<_> = seen[1].messages.iter().filter(|m| m.role == Role::Tool).collect();
+    assert_eq!(answers.len(), 2, "every call needs an answer");
+    assert!(answers.iter().all(|m| m.content.contains("都没有执行")));
+}
+
+#[test]
+fn history_survives_a_run_that_was_cut_off() {
+    let (deps, _) = setup();
+    let conn = deps.db.lock();
+    let t = store::create_thread(&conn, "t").unwrap().id;
+    let run = store::create_run(&conn, Some(&t), "chat", "m").unwrap();
+    let add = |m: ChatMessage| store::append_message(&conn, &t, Some(&run), &m, None).unwrap();
+    let calling = |text: &str, id: &str| {
+        let mut m = ChatMessage::assistant(text);
+        m.tool_calls = vec![ToolCall { id: id.into(), name: "get_day".into(), arguments: "{}".into() }];
+        m
+    };
+    add(ChatMessage::user("一"));
+    add(calling("", "a"));
+    add(ChatMessage::tool("a", "ok"));
+    add(calling("我查一下", "b"));
+    add(ChatMessage::user("二"));
+    add(calling("", "c"));
+    assert_eq!(store::close_interrupted_runs(&conn).unwrap(), 1);
+    assert_eq!(store::get_run(&conn, &run).unwrap().unwrap().status, "error");
+    let history = store::history_for_llm(&conn, &t, 40).unwrap();
+    let shape: Vec<_> = history.iter().map(|m| (m.role.clone(), m.tool_calls.len())).collect();
+    assert_eq!(shape, [(Role::User, 0), (Role::Assistant, 1), (Role::Tool, 0), (Role::Assistant, 0), (Role::User, 0)]);
+}
+
+#[tokio::test]
+async fn an_unclosed_day_is_reflected_on_once() {
+    let (deps, script) = setup();
+    let bbc = find_task(&deps, "BBC");
+    crate::domain::planning::complete_task_ex(&deps.db.lock(), &bbc.id, true, None, Some(50), None).unwrap();
+    assert!(catch_up_reflection(&deps, &|_| {}).await.unwrap().is_none(), "today is not over yet");
+    set_today_override(Some(NaiveDate::from_ymd_opt(2026, 12, 17).unwrap()));
+    script.replies.lock().push_back(reply("记下了。", None, vec![]));
+    let run = catch_up_reflection(&deps, &|_| {}).await.unwrap().unwrap();
+    assert_eq!(run.purpose, "reflection");
+    {
+        let seen = script.seen.lock();
+        let ask = &seen[0].messages.last().unwrap().content;
+        assert!(ask.contains("补做 2026-12-14") && ask.contains("现在其实是 2026-12-17") && ask.contains("BBC"));
+    }
+    assert!(catch_up_reflection(&deps, &|_| {}).await.unwrap().is_none());
+    set_today_override(None);
+}
+
+#[test]
+fn stream_lines_add_up_to_the_same_reply() {
+    let mut r = StreamedReply::default();
+    let deltas = Mutex::new(Vec::new());
+    let on = |d: StreamDelta| deltas.lock().push(d);
+    for line in [
+        ": keep-alive",
+        "",
+        r#"data: {"choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"查"}}]}"#,
+        r#"data: {"choices":[{"index":0,"delta":{"content":"好"}}]}"#,
+        r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"get_day","arguments":""}}]}}]}"#,
+        r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"date\":"}}]}}]}"#,
+        r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"today\"}"}},{"index":1,"id":"c2","function":{"name":"list_habits"}}]}}]}"#,
+        r#"data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":4,"prompt_cache_hit_tokens":6}}"#,
+        "data: [DONE]",
+    ] {
+        r.push_line(line, &on).unwrap();
+    }
+    assert!(r.done);
+    let resp = r.finish().unwrap();
+    assert_eq!((resp.message.content.as_str(), resp.message.reasoning.as_deref()), ("好", Some("查")));
+    let calls: Vec<_> = resp.message.tool_calls.iter().map(|c| (c.id.as_str(), c.name.as_str(), c.arguments.as_str())).collect();
+    assert_eq!(calls, [("c1", "get_day", r#"{"date":"today"}"#), ("c2", "list_habits", "{}")]);
+    assert_eq!((resp.usage.prompt_tokens, resp.usage.cached_tokens), (10, 6));
+    assert_eq!(*deltas.lock(), [StreamDelta::Reasoning("查".into()), StreamDelta::Text("好".into())]);
+    assert!(StreamedReply::default().finish().is_err(), "a stream that just ends is not an answer");
+    assert!(StreamedReply::default().push_line(r#"data: {"error":{"message":"busy"}}"#, &on).unwrap_err().contains("busy"));
+}
+
+/// Serves each canned response once, on a real socket.
+fn serve(responses: Vec<Vec<Vec<u8>>>) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for chunks in responses {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 65536];
+            let _ = sock.read(&mut buf);
+            for c in chunks {
+                sock.write_all(&c).unwrap();
+                sock.flush().unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+        }
+    });
+    url
+}
+
+#[tokio::test]
+async fn streaming_over_http_handles_split_characters_and_a_dropped_connection() {
+    let head = b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n".to_vec();
+    let line = |t: &str| format!("data: {{\"choices\":[{{\"delta\":{{\"content\":\"{t}\"}}}}]}}\n\n").into_bytes();
+    let whole = line("团子");
+    let cut = whole.iter().position(|b| *b >= 0x80).unwrap() + 1; // inside the first character
+    let url = serve(vec![
+        vec![head.clone(), line("半句")],
+        vec![head, whole[..cut].to_vec(), whole[cut..].to_vec(), b"data: [DONE]\n\n".to_vec()],
+    ]);
+    let provider = OpenAiCompatProvider::new(&url, "k").unwrap();
+    let deltas = Mutex::new(Vec::new());
+    let req = ChatRequest {
+        model: "m".into(), messages: vec![ChatMessage::user("hi")], tools: vec![], thinking: false,
+        effort: "low".into(), temperature: None, json_mode: false, max_tokens: None,
+    };
+    let resp = provider.chat_stream(req, &|d| deltas.lock().push(d)).await.unwrap();
+    assert_eq!(resp.message.content, "团子");
+    assert_eq!(*deltas.lock(), [StreamDelta::Text("半句".into()), StreamDelta::Restart, StreamDelta::Text("团子".into())]);
+}
+
+#[test]
+fn memories_keep_their_order_whatever_is_asked() {
+    let (deps, _) = setup();
+    let conn = deps.db.lock();
+    for (kind, content) in [("fact", "听播客喜欢在通勤路上"), ("alias", "鱼猫是 N1 单词课"), ("fact", "论文要先看图再看公式")] {
+        crate::agent::tools::execute(&conn, "remember", &serde_json::json!({"kind": kind, "content": content}).to_string()).unwrap();
+    }
+    let prompt = |q: &str| super::prompts::system_prompt(&conn, Purpose::Chat, q).unwrap().0;
+    assert_eq!(prompt("播客听完了"), prompt("论文读到哪了"));
 }

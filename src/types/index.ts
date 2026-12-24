@@ -13,6 +13,8 @@ export type TaskSlot = "focus" | "fragment";
 export type MascotMood = "happy" | "focused" | "worried" | "sleepy" | "celebrate" | "thinking";
 export type TaskStatus = "pending" | "done" | "deferred" | "dropped";
 
+/** What the assistant is called unless the user picks a name. */
+
 export interface AppSettings {
   timezone: string;
   mitBonusRate: number;
@@ -30,6 +32,16 @@ export interface AppSettings {
   autoReflect: boolean;
   surpriseLevel: number;
   mascotName: string;
+  /** "roommates": a couple with Japanese lines; "mochi": only the rice cake. */
+  companionStyle: "roommates" | "mochi";
+  /** What the music button searches for; empty hides it. */
+  musicQuery: string;
+  /** Sound effects, 0 (off) to 100. */
+  soundVolume: number;
+  /** Who stands on the desktop (desktop app only). */
+  desktopPet: "both" | "sheena" | "mimi" | "off";
+  /** How often they speak up on their own; "quiet" is never. */
+  petChatter: "lively" | "normal" | "quiet";
   /** Size today to what recent days actually finished (when they fell well short of plan). */
   adaptiveCapacity: boolean;
   /** Hour (0–8) at which a new planner day starts; before it, it's still "yesterday". */
@@ -863,13 +875,51 @@ export interface AgentRunRecord {
 }
 
 export type AgentEvent =
-  | { kind: "runStarted"; runId: string; purpose: string; model: string }
+  | { kind: "runStarted"; runId: string; threadId?: string | null; purpose: string; model: string }
+  /** A model call begins or starts over: partial output shown so far is obsolete. */
+  | { kind: "stepStarted"; runId: string }
+  | { kind: "delta"; runId: string; text: string; reasoning: string }
   | { kind: "thinking"; runId: string; text: string }
   | { kind: "assistantMessage"; runId: string; content: string }
   | { kind: "toolCall"; runId: string; callId: string; name: string; arguments: string }
-  | { kind: "toolResult"; runId: string; callId: string; name: string; ok: boolean; summary: string }
+  | { kind: "toolResult"; runId: string; callId: string; name: string; ok: boolean; summary: string; changed: boolean }
   | { kind: "finished"; run: AgentRunRecord }
   | { kind: "failed"; runId: string; message: string };
+
+/** An outfit, or a couple who can keep the user company. */
+export interface CompanionItem {
+  key: string;
+  name: string;
+  blurb: string;
+  cost: number;
+  /** Bond level needed before it can be bought. */
+  level: number;
+  owned: boolean;
+}
+
+export interface CompanionState {
+  outfits: CompanionItem[];
+  /** Who can come, and the key of the couple that is here. */
+  couples: CompanionItem[];
+  couple: string;
+  /** An outfit key, or "auto" to dress by hour and season. */
+  wearing: string;
+  bondPoints: number;
+  bondLevel: number;
+  levelStart: number;
+  /** null at the top level. */
+  nextLevel: number | null;
+  coinBalance: number;
+}
+
+/** What the user's own records show about how they work. */
+export interface Portrait {
+  activeDays: number;
+  lastActive: string | null;
+  /** Full days without a record since then. */
+  idleDays: number;
+  facts: Array<{ key: string; text: string; basis: string }>;
+}
 
 export interface UndoResult {
   runId: string;

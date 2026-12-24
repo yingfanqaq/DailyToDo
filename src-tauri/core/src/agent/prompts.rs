@@ -9,10 +9,11 @@ use crate::db::{
     get_agent_state, get_app_settings, get_user_context_profile, local_time_hhmm,
     today_date_by_settings, week_start_of, ymd,
 };
+use crate::domain::companion::{self, Couple};
 use crate::domain::insights::compute_load_calibration;
 use crate::domain::planning::{get_day_plan_optional, get_section_by_id, list_tasks_active_on};
 use crate::domain::routines::{cadence_label, curriculum_progress, list_routines};
-use crate::domain::{budget, memory, notes, reviews};
+use crate::domain::{budget, memory, notes, portrait, reviews};
 use crate::models::CmdResult;
 
 const WEEKDAY_CN: [&str; 7] = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
@@ -73,7 +74,13 @@ const CHAT_RULES: &str = r#"## 工作方式
    - 复习：用户说某张复习卡「忘了/模糊/记得/很熟」时调用 `rate_review`。
 
 6. **说话像人，不要 AI 味**：
-   - 直接回应重点，通常 1–4 句即可；改完后说清改了哪几件事和关键数字，不要复述原始 JSON，不要每句都“好的！我已经为您……”，不要说教。没有拿到工具成功结果前，不能声称已经修改。"#;
+   - 直接回应重点，通常 1–4 句即可；改完后说清改了哪几件事和关键数字，不要复述原始 JSON，不要每句都“好的！我已经为您……”，不要说教。没有拿到工具成功结果前，不能声称已经修改。
+
+7. **像认识很久的搭档**：
+   - 这是一段持续的对话。历史消息前的〔日期 时间〕是用户当时说话的时间，「今天」「明天」要按那个时间理解；你自己回复时不要写这种标记。
+   - 回答前先看「行为画像」「近期脉络」和长期记忆里有没有和这句话直接相关的事。有就自然带上一句具体的（比如用时比平时长、前几天提过的打算），没有就不要硬凑，也不要罗列你知道什么。
+   - 发现安排和用户的真实节奏明显对不上时，主动提一次，给一个马上能执行的改法，由用户决定；用户没接话就不再重复。
+   - 用户隔了几天才回来时，不要清算没做的事，先帮忙挑一件容易开始的。"#;
 
 const PLANNING_RULES: &str = r#"## 本次任务：每周规划
 1. 用 `get_week_budget`、`get_history(days=7)`，必要时配合 `get_recent_notes_and_journals` / `get_recent_chats` 或 `run_subagent(role="researcher")` 全面了解上周真实执行与背景原因（区分一次性意外与长期规律）。
@@ -95,8 +102,31 @@ const BRIEF_RULES: &str = r#"## 本次任务：晨间简报
 根据下面的今日计划写一段给用户的晨间小纸条，显示在首页对话气泡里：
 - 2–4 行，每行一句，自然像朋友打招呼，不堆砌客服卖萌腔、不说教；
 - 点出今天的整体节奏（轻 / 适中 / 偏满）和 1–2 件最关键的事；如果有超额抵扣、暂停、替换或跨天跟进事项，顺口提一句；
+- 「行为画像」「近期脉络」或工作备忘里有和今天直接相关的，带一句具体的，让人觉得你记得；没有就不写，不要编；
+- 用户隔了几天才回来时不提欠账，只说今天从哪一件开始；
 - 最多用 1–2 个 emoji。
 只输出 JSON：{"content": "多行文本", "mood": "happy|focused|worried|sleepy|celebrate"}"#;
+
+/// How the assistant carries itself while a couple is shown in the app.
+fn couple_style(couple: &Couple) -> String {
+    let (name, kana) = couple.calm;
+    let from = if matches!(couple.key, "mahoro" | "kano") { String::new() } else { format!("你们出自《{}》，", couple.work) };
+    let (who, friend) = match couple.lively {
+        Some((lively, lively_kana)) => (
+            format!("你以{name}（{kana}）的身份说话，自称「我」；{lively}（{lively_kana}）就在旁边，你们一起陪着用户。"),
+            format!("\n- {lively}偶尔插一句很短的话，单独一行写成「{lively}：……」，一次最多一句，多数回复不需要；"),
+        ),
+        None => (format!("你以{name}（{kana}）的身份说话，自称「我」，一个人陪着用户。"), String::new()),
+    };
+    format!(
+        r#"## 形象与口吻
+{who}{from}{persona}。用户喜欢百合日漫，会一些日语。
+- 语气亲近自然，像日常系番剧里的搭档，性格贴着上面的描述；打招呼、庆祝、安慰时可以带一句很短的日语，紧跟括号写中文意思，一次回复最多一句；{friend}
+- 不编造自己替用户做了什么，不剧透、不提原作里沉重的情节；
+- 日期、时长、任务和改动照常用中文讲清楚，不要为了角色感绕弯子。"#,
+        persona = couple.persona
+    )
+}
 
 pub fn subagent_system_prompt(conn: &Connection, role: &str) -> CmdResult<String> {
     let today = today_date_by_settings(conn)?;
@@ -406,6 +436,9 @@ pub fn system_prompt(conn: &Connection, purpose: Purpose, query_hint: &str) -> C
         settings.mascot_name,
         agent_state.persona.trim()
     )];
+    if settings.companion_style != "mochi" && matches!(purpose, Purpose::Chat | Purpose::Brief) {
+        parts.push(couple_style(companion::couple(conn)?));
+    }
     parts.push(rules_for(purpose).to_string());
     let profile = get_user_context_profile(conn)?;
     if !profile.trim().is_empty() {
@@ -425,7 +458,19 @@ pub fn system_prompt(conn: &Connection, purpose: Purpose, query_hint: &str) -> C
     Ok((parts.join("\n\n"), mems.into_iter().map(|m| m.id).collect()))
 }
 
-/// Volatile per-turn context (time, today's tasks, budgets, working notes).
+/// The user's habits in a few lines, or `None` while there is too little data.
+/// Drifting routines are left out: the snapshot already lists them in detail.
+pub fn portrait_lines(conn: &Connection) -> CmdResult<Option<String>> {
+    let p = portrait::portrait(conn, today_date_by_settings(conn)?)?;
+    let mut lines: Vec<String> =
+        p.facts.iter().filter(|f| f.key != "drifting").map(|f| format!("- {}（{}）", f.text, f.basis)).collect();
+    if let (true, Some(last)) = (p.idle_days >= 2, &p.last_active) {
+        lines.push(format!("- 上一次有记录是 {last}，中间隔了 {} 天", p.idle_days));
+    }
+    Ok((!lines.is_empty()).then(|| format!("## 行为画像（从打卡和计时记录算出来的，仅供参考）\n{}", lines.join("\n"))))
+}
+
+/// Volatile per-turn context (time, today's tasks, budgets, habits, working notes).
 /// Sent as its own message right before the newest user message and never stored.
 pub fn turn_context(conn: &Connection) -> CmdResult<String> {
     let agent_state = get_agent_state(conn)?;
@@ -436,6 +481,7 @@ pub fn turn_context(conn: &Connection) -> CmdResult<String> {
             agent_state.working_notes.trim()
         ));
     }
+    parts.extend(portrait_lines(conn)?);
     parts.push(context_snapshot(conn)?);
     Ok(parts.join("\n\n"))
 }

@@ -4,6 +4,7 @@
  * realistic sample data; nothing is persisted.
  */
 import type { DataClient } from "./client";
+import { COUPLES, coupleName, DEFAULT_COUPLE } from "../components/duo/cast";
 import { todayYmd } from "../utils/format";
 import type {
   ActiveFocusTimer,
@@ -246,7 +247,12 @@ let settings: AppSettings = {
   autoBrief: true,
   autoReflect: true,
   surpriseLevel: 1,
-  mascotName: "团子",
+  mascotName: coupleName(DEFAULT_COUPLE),
+  companionStyle: "roommates",
+  musicQuery: "鹿乃",
+  soundVolume: 45,
+  desktopPet: "both",
+  petChatter: "normal",
   adaptiveCapacity: true,
   dayStartHour: 4
 };
@@ -286,8 +292,42 @@ const threads: AgentThread[] = [{ id: "t1", title: "BBC 听完了", createdAt: n
 const messages: AgentMessageRecord[] = [];
 const runs: AgentRunRecord[] = [];
 const confirmations = new Map<string, AgentConfirmation>();
+const outfits = [
+  { key: "uniform", name: "制服", blurb: "她们自己的那一身", cost: 0, level: 1, owned: true },
+  { key: "pajama", name: "睡衣派对", blurb: "抱着玩偶，准备睡觉", cost: 120, level: 1, owned: false },
+  { key: "winter", name: "冬日围巾", blurb: "毛呢大衣和厚厚的围巾", cost: 160, level: 2, owned: false },
+  { key: "fawn", name: "小鹿斗篷", blurb: "带鹿角的斗篷，胸前挂着耳机，想唱歌", cost: 200, level: 3, owned: false },
+  { key: "tea", name: "兔子茶会", blurb: "蓝裙子和白兔先生的下午茶", cost: 260, level: 5, owned: false },
+  { key: "kimono", name: "新春和服", blurb: "一起去初诣", cost: 320, level: 6, owned: false }
+];
+const couples = Object.entries(COUPLES).map(([key, { work, free }]) => ({ key, name: coupleName(key), blurb: work, cost: free ? 0 : 100, level: 1, owned: Boolean(free) }));
+let couple = DEFAULT_COUPLE;
+let wearing = "uniform";
+/** Puts on an outfit, or calls a couple in. */
+const choose = (key: string) => {
+  if (key in COUPLES) couple = key;
+  else wearing = key;
+};
+let bond = 292;
+const companionNow = () => {
+  const levels = [0, 60, 150, 300, 500, 750, 1050, 1400, 1800, 2300];
+  const level = levels.filter((need) => bond >= need).length;
+  return { outfits: outfits.map((o) => ({ ...o })), couples: couples.map((c) => ({ ...c })), couple, wearing, bondPoints: bond, bondLevel: level, levelStart: levels[level - 1], nextLevel: levels[level] ?? null, coinBalance: coins };
+};
 const listeners = new Set<(e: AgentEvent) => void>();
 const emit = (e: AgentEvent) => listeners.forEach((l) => l(e));
+const stopped = new Set<string>();
+/** Types a reply out the way a streamed one arrives; returns what got through before a stop. */
+const typeOut = async (runId: string, text: string) => {
+  let shown = "";
+  for (let i = 0; i < text.length && !stopped.has(runId); i += 3) {
+    const piece = text.slice(i, i + 3);
+    shown += piece;
+    emit({ kind: "delta", runId, text: piece, reasoning: "" });
+    await sleep(45);
+  }
+  return shown;
+};
 
 const capacity = new Map<string, number>();
 function bundle(date = today): DayPlanBundle {
@@ -458,6 +498,23 @@ const impl: Partial<DataClient> = {
     return memories[0];
   },
   listStickers: async () => stickers,
+  companionState: async () => companionNow(),
+  companionBuy: async (key) => {
+    const item = [...outfits, ...couples].find((o) => o.key === key)!;
+    if (coins < item.cost) throw new Error(`还差 ${item.cost - coins} 金币`);
+    coins -= item.cost;
+    item.owned = true;
+    choose(key);
+    return companionNow();
+  },
+  companionWear: async (key) => {
+    choose(key);
+    return companionNow();
+  },
+  companionPat: async () => {
+    bond += 2;
+    return companionNow();
+  },
   getAgentState: async () => ({ ...agentState }),
   saveAgentState: async (input) => {
     agentState = {
@@ -495,9 +552,22 @@ const impl: Partial<DataClient> = {
     return { ...run };
   },
   agentCreateThread: async () => {
-    const t = { id: id(), title: "和团子聊聊", createdAt: now(), updatedAt: now() };
+    const t = { id: id(), title: "新对话", createdAt: now(), updatedAt: now() };
     threads.unshift(t);
     return t;
+  },
+  upsertTask: async (input) => {
+    const { id: taskId, meta, ...fields } = input;
+    const known = tasks.find((t) => t.id === taskId);
+    if (known) return Object.assign(known, fields);
+    const added = task({ ...fields, source: "manual" } as Partial<TaskItem> & { title: string; sectionId: string });
+    tasks.push(added);
+    return added;
+  },
+  deleteTask: async (taskId) => {
+    const before = tasks.length;
+    tasks = tasks.filter((t) => t.id !== taskId);
+    return before - tasks.length;
   },
   onAgentEvent: async (h) => {
     listeners.add(h);
@@ -507,7 +577,8 @@ const impl: Partial<DataClient> = {
     const runId = id();
     const target = tasks.find((t) => t.status === "pending" && message.includes(t.title.slice(0, 3))) ?? tasks.find((t) => t.status === "pending" && t.tier !== "review");
     messages.push({ id: id(), threadId: threadId ?? "t1", runId, role: "user", content: message, reasoning: null, toolCalls: [], toolCallId: null, toolName: null, createdAt: now() });
-    emit({ kind: "runStarted", runId, purpose: "chat", model: "deepseek-flash" });
+    emit({ kind: "runStarted", runId, threadId: threadId ?? "t1", purpose: "chat", model: "deepseek-flash" });
+    emit({ kind: "stepStarted", runId });
     const podcast = message.match(/听了\s*(.+?)\s*[播博]客/);
     const listening = tasks.find((task) => task.goalId === "g-bsj" && task.status === "pending");
     if (podcast && listening) {
@@ -528,7 +599,7 @@ const impl: Partial<DataClient> = {
     await sleep(500);
     emit({ kind: "toolCall", runId, callId: "c1", name: "get_day", arguments: "{}" });
     await sleep(400);
-    emit({ kind: "toolResult", runId, callId: "c1", name: "get_day", ok: true, summary: "查看今天的计划（3/16 完成）" });
+    emit({ kind: "toolResult", runId, callId: "c1", name: "get_day", ok: true, summary: "查看今天的计划（3/16 完成）", changed: false });
     await sleep(300);
     emit({ kind: "toolCall", runId, callId: "c2", name: "complete_task", arguments: "{}" });
     await sleep(600);
@@ -537,15 +608,18 @@ const impl: Partial<DataClient> = {
       target.actualMinutes = 45;
     }
     const summary = `✅ 完成「${target?.title ?? "任务"}」· 45 分钟 · +15 🪙 · 已加入复习`;
-    emit({ kind: "toolResult", runId, callId: "c2", name: "complete_task", ok: true, summary });
+    emit({ kind: "toolResult", runId, callId: "c2", name: "complete_task", ok: true, summary, changed: true });
+    emit({ kind: "stepStarted", runId });
     await sleep(400);
+    const reply = `搞定！「${target?.title ?? "任务"}」记为 45 分钟，比预计多 5 分钟，我顺手放进明天的复习里了 🎧`;
+    const shown = await typeOut(runId, reply);
     const run: AgentRunRecord = {
       id: runId,
       threadId: threadId ?? "t1",
       purpose: "chat",
       model: "deepseek-flash",
-      status: "done",
-      finalMessage: `搞定！「${target?.title ?? "任务"}」记为 45 分钟，比预计多 5 分钟，我顺手放进明天的复习里了 🎧`,
+      status: stopped.has(runId) ? "cancelled" : "done",
+      finalMessage: shown,
       actions: [{ tool: "complete_task", summary, ok: true }],
       undoable: true,
       tokensIn: 3200,
@@ -560,6 +634,21 @@ const impl: Partial<DataClient> = {
     emit({ kind: "finished", run });
     return run;
   },
+  agentStop: async (runId) => {
+    stopped.add(runId);
+    return true;
+  },
+  agentPortrait: async () => ({
+    activeDays: 19,
+    lastActive: addDays(today, -1),
+    idleDays: 0,
+    facts: [
+      { key: "rhythm", text: "最近 28 天里有 19 天留下了记录", basis: "按有完成或计时的日子算" },
+      { key: "checkin_hours", text: "习惯在 22–1 点集中打勾", basis: "41 次打勾里有 33 次在这个时段" },
+      { key: "duration", text: "论文类任务常比预计多花三成时间", basis: "12 次有预计、有实际用时的记录" }
+    ]
+  }),
+  agentCatchUp: async () => null,
   agentUndo: async (runId) => {
     const r = runs.find((x) => x.id === runId);
     if (r) {

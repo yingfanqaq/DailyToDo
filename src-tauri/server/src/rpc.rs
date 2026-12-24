@@ -21,8 +21,8 @@ use dailytodo_core::db::{
 };
 use dailytodo_core::domain::scheduler::{self, PlanOptions};
 use dailytodo_core::domain::{
-    briefs, budget, habits, insights, ledger, markdown_plan, memory, notes, planning, presets,
-    reviews, surprise, timelog,
+    briefs, budget, companion, habits, insights, ledger, markdown_plan, memory, notes, planning,
+    presets, reviews, surprise, timelog,
 };
 use dailytodo_core::models::{
     ActiveFocusTimer, AgentEvent, AgentState, AiConfig, AppSettings, CmdResult, GoalInput,
@@ -119,8 +119,11 @@ pub fn is_mutating_method(method: &str) -> bool {
             | "list_review_items_cmd"
             | "list_memories_cmd"
             | "list_stickers_cmd"
+            | "companion_state_cmd"
             | "get_agent_state_cmd"
             | "agent_confirmations_cmd"
+            | "agent_stop_cmd"
+            | "agent_portrait_cmd"
             | "agent_list_threads_cmd"
             | "agent_messages_cmd"
             | "agent_runs_cmd"
@@ -1358,6 +1361,17 @@ pub async fn dispatch(ctx: &RpcContext, method: &str, params: Value) -> CmdResul
             })
         }
         "list_stickers_cmd" => ctx.with_conn(|c| to_val(surprise::list(c)?)),
+        "companion_state_cmd" => ctx.with_conn(|c| to_val(companion::state(c)?)),
+        "companion_pat_cmd" => ctx.with_conn(|c| to_val(companion::pat(c)?)),
+        "companion_buy_cmd" | "companion_wear_cmd" => {
+            #[derive(Deserialize)]
+            struct P {
+                key: String,
+            }
+            let p: P = de(params)?;
+            let buying = method == "companion_buy_cmd";
+            ctx.with_conn(|c| to_val(if buying { companion::buy(c, &p.key)? } else { companion::wear(c, &p.key)? }))
+        }
         "get_agent_state_cmd" => ctx.with_conn(|c| to_val(get_agent_state(c)?)),
         "save_agent_state_cmd" => {
             #[derive(Deserialize)]
@@ -1392,6 +1406,23 @@ pub async fn dispatch(ctx: &RpcContext, method: &str, params: Value) -> CmdResul
             )
             .await?;
             to_val(run)
+        }
+        "agent_stop_cmd" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                run_id: String,
+            }
+            let p: P = de(params)?;
+            to_val(dailytodo_core::agent::cancel::stop_run(&p.run_id))
+        }
+        "agent_portrait_cmd" => {
+            ctx.with_conn(|c| to_val(dailytodo_core::domain::portrait::portrait(c, today_date_by_settings(c)?)?))
+        }
+        "agent_catch_up_cmd" => {
+            let deps = ctx.agent_deps();
+            let emit = ctx.emit_agent.clone();
+            to_val(engine::catch_up_reflection(&deps, &*emit).await?)
         }
         "agent_confirmations_cmd" => ctx.with_conn(|c| to_val(confirmation::list(c)?)),
         "agent_decide_cmd" => {

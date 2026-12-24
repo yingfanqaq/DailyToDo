@@ -266,7 +266,7 @@ function WeekBudgetPanel({
                 <p className="mt-1 text-[11px] text-ink-muted">
                   基础 {formatMinutes(b.baseMinutes)}，保底 {formatMinutes(b.floorMinutes)}
                   {b.carryInMinutes !== 0 && `，结转 ${b.carryInMinutes > 0 ? "+" : ""}${b.carryInMinutes} 分钟`}。{b.reason}
-                  {b.decidedBy !== "system" && `（${b.decidedBy === "agent" ? "团子" : "你"}调整过）`}
+                  {b.decidedBy !== "system" && `（${b.decidedBy === "agent" ? "AI " : "你"}调整过）`}
                 </p>
                 {edit === b.goalId && (
                   <form
@@ -419,7 +419,7 @@ function HealthBadge({ h }: { h?: RoutineHealth }) {
     : `两周做了 ${h.done}/${h.planned} 次`;
   return (
     <span
-      title="可以降频、改成碎片版、暂停一阵，或者跟团子说说怎么调"
+      title="可以降频、改成碎片版、暂停一阵，或者在对话里说说怎么调"
       className={`rounded-full px-2 py-px ${stalled ? "bg-terracotta-soft text-terracotta" : "bg-amberink-soft text-amberink"}`}
     >
       {text}

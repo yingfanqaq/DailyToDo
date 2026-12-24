@@ -733,7 +733,7 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let body = json_body(res).await;
-        assert_eq!(body["data"]["mascotName"], "团子");
+        assert_eq!(body["data"]["mascotName"], "鹿乃");
 
         // Bearer also authorizes RPC
         let res = app

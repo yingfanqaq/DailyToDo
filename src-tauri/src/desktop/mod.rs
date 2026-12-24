@@ -1,3 +1,5 @@
+pub mod pet;
+
 use rusqlite::Connection;
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Position, Size};
 

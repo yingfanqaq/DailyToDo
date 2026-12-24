@@ -1,8 +1,9 @@
 import React from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { X } from "lucide-react";
-import type { ToastItem } from "../stores/useAppStore";
+import { type ToastItem, useAppStore } from "../stores/useAppStore";
 import { CodeBlock } from "./CodeBlock";
 
 export function PaperCard({
@@ -108,14 +109,18 @@ export function EmptyPaper({
 
 export function ToastStack({
   toasts,
-  onDismiss
+  onDismiss,
+  raised = false
 }: {
   toasts: ToastItem[];
   onDismiss: (id: string) => void;
+  /** Something else sits in the corner: stay above it. */
+  raised?: boolean;
 }) {
-  if (toasts.length === 0) return null;
+  const timing = useAppStore((s) => s.timer !== null);
   return (
-    <div className="pointer-events-none fixed bottom-4 right-4 z-50 flex max-w-sm flex-col gap-2">
+    <div className={`pointer-events-none fixed right-4 z-50 flex max-w-sm flex-col gap-2 ${timing ? "bottom-36" : "bottom-20"} ${raised || timing ? "md:bottom-24" : "md:bottom-4"}`}>
+      <AnimatePresence initial={false}>
       {toasts.map((t) => {
         const tone =
           t.tone === "error"
@@ -124,8 +129,13 @@ export function ToastStack({
               ? "border-sage/40 bg-surface text-sage"
               : "border-hairline bg-surface text-ink";
         return (
-          <div
+          <motion.div
             key={t.id}
+            layout="position"
+            initial={{ opacity: 0, x: 40, scale: 0.95 }}
+            animate={{ opacity: 1, x: 0, scale: 1 }}
+            exit={{ opacity: 0, x: 40 }}
+            transition={{ type: "spring", stiffness: 460, damping: 34 }}
             className={`pointer-events-auto flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-sm shadow-float ${tone}`}
           >
             <span className="leading-snug">{t.message}</span>
@@ -142,6 +152,18 @@ export function ToastStack({
                   {t.undoLabel ?? "撤销"}
                 </button>
               )}
+              {t.onAction && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    t.onAction?.();
+                    onDismiss(t.id);
+                  }}
+                  className="rounded-md bg-subtle px-2 py-0.5 text-xs font-medium text-ink hover:bg-hairline"
+                >
+                  {t.actionLabel ?? "查看"}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onDismiss(t.id)}
@@ -150,9 +172,10 @@ export function ToastStack({
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
-          </div>
+          </motion.div>
         );
       })}
+      </AnimatePresence>
     </div>
   );
 }

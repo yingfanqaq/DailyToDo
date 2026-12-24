@@ -1,0 +1,606 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion, MotionConfig } from "framer-motion";
+import { dataClient, onLocalChange } from "../../api/tauriTransport";
+import { isRemoteHttpMode, isTauriRuntime, onSyncEvent, onTransportChange } from "../../api/httpTransport";
+import { Mascot } from "../../components/Mascot";
+import type { Expression } from "../../components/duo/Face";
+import { MOOD_FACES } from "../../components/duo/Girl";
+import { type Cue, type Line, linesFor, type Who } from "../../components/duo/lines";
+import { SpokenLine } from "../../components/duo/SpokenLine";
+import { useCouple, useMoment, useOutfit } from "../../components/duo/useOutfit";
+import { isModel, placed, placesOf } from "../../components/duo/cast";
+import { movesFor } from "../../components/duo/rig/cues";
+import type { MotionName } from "../../components/duo/rig/motions";
+import type { Performer } from "../../components/duo/rig/performer";
+import { Director } from "../../components/duo/rig/stage";
+import { castOf } from "../../components/duo/rig/troupe";
+import { useDayRollover } from "../../hooks/useDayRollover";
+import { useMascotMood } from "../../hooks/useMascotMood";
+import { useNudge } from "../../hooks/useNudge";
+import { useAgentLive } from "../../stores/useAgentLive";
+import { timerElapsedMs, useAppStore } from "../../stores/useAppStore";
+import { localClock } from "../../utils/format";
+import { playSfx, setSfxVolume } from "../../utils/sfx";
+import { AskBar, focusAsk, useAsk } from "../agent/AskBar";
+import { ConfirmationCards } from "../agent/ConfirmationCards";
+import { maySpeak, type PetChoice, petQuestion } from "./petBrain";
+import { PetAsk, PetBubble, PetNote, PetTools } from "./PetBubble";
+import { PetFigure } from "./PetFigure";
+import { dragWindow, onWindowMove, setPetOpen, showMain, useDesktopPointer, windowDropped } from "./petWindow";
+
+/** Screen pixels per pixel of the drawings, which are 1536 high. */
+const SCALE = 0.135;
+/** From the window's edge to the middle of a girl, and from one to the other. */
+const MARGIN = 58;
+/** A model is as tall as a grown-up and wears her hair wide. */
+const MODEL_MARGIN = 104;
+/** How high the bubble is over their feet. */
+const HEADROOM = { drawn: 200, model: 304 };
+const APART = 104;
+const EDGE = 8;
+const BUBBLE = 348;
+const LINE_MS = 4600;
+/** How long a question nobody asked for stays up. */
+const PLAN_MS = 25_000;
+const HOUR = 3_600_000;
+const DOZE_AFTER = 5 * 60_000;
+const QUIET_KEY = "dailytodo.petQuietUntil";
+const ENERGY_KEY = "dailytodo.petEnergyAsked";
+
+const remembered = (key: string) => {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+const remember = (key: string, value: string) => {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Asking once more after a restart is no harm.
+  }
+};
+const between = (min: number, max: number) => min + Math.random() * (max - min);
+
+/** The girls and whoever tells them what to do; they live as long as the window. */
+function makeTroupe(couple: string, who: Who[]) {
+  const two = who.length === 2;
+  const margin = isModel(couple) ? MODEL_MARGIN : MARGIN;
+  const right = window.innerWidth - margin;
+  const home: Record<Who, number> = { sheena: two ? right - APART : right, mimi: right };
+  const cast = castOf(couple, who);
+  const reach = (w: Who): [number, number] => [(margin - home[w]) / SCALE, (right - home[w]) / SCALE];
+  return { cast, home, director: new Director({ cast, room: { sheena: reach("sheena"), mimi: reach("mimi") }, apart: APART / SCALE, close: 610 }) };
+}
+
+/** What is in the bubble: a passing remark, a question of their own, or the whole panel. */
+type Talk = { kind: "line"; line: Line } | { kind: "plan" } | { kind: "panel" };
+
+/**
+ * The two girls on the desktop, in a window of their own. They look after the pointer, keep
+ * themselves busy, ask what is next when clicked, and speak up about the plan now and then.
+ */
+export function PetApp() {
+  const initialized = useAppStore((s) => s.initialized);
+  const settings = useAppStore((s) => s.settings);
+  const bundle = useAppStore((s) => s.dayBundle);
+  const timer = useAppStore((s) => s.timer);
+  const canAsk = useAppStore((s) => Boolean(s.aiConfig.apiKey.trim()));
+  const waiting = useAppStore((s) => s.confirmations.filter((c) => !c.stale).length);
+  const answering = useAppStore((s) => s.agentRunning || s.inlineReply !== null);
+  const noted = useAppStore((s) => s.toasts.length > 0);
+  const celebrations = useAppStore((s) => s.celebrations);
+  const mood = useMascotMood();
+  const moment = useMoment();
+  const outfit = useOutfit();
+  const couple = useCouple();
+  const { nudge, dismiss } = useNudge();
+  const ask = useAsk(true);
+
+  const only = settings.desktopPet === "sheena" || settings.desktopPet === "mimi" ? settings.desktopPet : null;
+  const who: Who[] = only ? [placed(couple, only)] : placesOf(couple);
+  const mochi = settings.companionStyle === "mochi";
+  const cast = who.join();
+  const troupe = useMemo(() => makeTroupe(couple, cast.split(",") as Who[]), [couple, cast]);
+  const { director } = troupe;
+
+  const [talk, setTalk] = useState<Talk | null>(null);
+  const [speaker, setSpeaker] = useState<Who | null>(null);
+  const [faces, setFaces] = useState<Partial<Record<Who, Expression>>>({});
+  /** Set while they are off their feet: how far, and whether they are on the way down. */
+  const [offset, setOffset] = useState({ x: 0, y: 0, falling: false });
+  const [dozing, setDozing] = useState(false);
+  const [, setMotions] = useState(0);
+  const [hearts, setHearts] = useState<Array<{ id: number; who: Who; x: number }>>([]);
+  const [skipped, setSkipped] = useState<string[]>([]);
+  const [energyAsked, setEnergyAsked] = useState(() => remembered(ENERGY_KEY));
+  const [now, setNow] = useState(Date.now());
+
+  const dragging = useRef(false);
+  const movedAt = useDesktopPointer(dragging);
+  const timers = useRef<number[]>([]);
+  const planTimer = useRef(0);
+  const hovering = useRef(false);
+  const heartId = useRef(0);
+  const spoken = useRef({ plan: Date.now() - 45 * 60_000, chat: Date.now(), asked: [] as string[], quietUntil: Number(remembered(QUIET_KEY)) || 0 });
+  const live = useRef({ talk, moment });
+  live.current = { talk, moment };
+
+  useAppLife();
+
+  // --- talking ---------------------------------------------------------------------------
+
+  const hush = useCallback(() => {
+    timers.current.forEach((t) => window.clearTimeout(t));
+    timers.current = [];
+    setFaces({});
+    setSpeaker(null);
+    setTalk((t) => (t?.kind === "line" ? null : t));
+  }, []);
+
+  const speak = useCallback(
+    (cue: Cue, about: Who, react: Partial<Record<Who, Expression>> = {}) => {
+      const by = placed(live.current.moment.couple, about);
+      hush();
+      setFaces(react);
+      if (!dragging.current) director.cue(movesFor(cue, by, director.stage.cast));
+      const lines = linesFor(cue, by, live.current.moment);
+      const say = (line: Line) => {
+        // An open question stays; then only their faces answer.
+        setTalk((t) => (t && t.kind !== "line" ? t : { kind: "line", line }));
+        setSpeaker(line.who);
+        timers.current.push(window.setTimeout(() => setSpeaker(null), 1500));
+      };
+      lines.forEach((line, i) => timers.current.push(window.setTimeout(() => say(line), i * 2800)));
+      timers.current.push(window.setTimeout(hush, (lines.length - 1) * 2800 + LINE_MS));
+    },
+    [hush, director]
+  );
+
+  const love = useCallback((by: Who) => {
+    const fresh = [0, 1].map((i) => ({ id: heartId.current++, who: by, x: -26 + i * 26 + Math.random() * 24 }));
+    setHearts((h) => [...h, ...fresh].slice(-8));
+    window.setTimeout(() => setHearts((h) => h.filter((x) => !fresh.includes(x))), 1300);
+    void useAppStore.getState().patCompanion();
+  }, []);
+
+  const question = useMemo(() => {
+    if (nudge && waiting === 0) {
+      return { id: nudge.id, who: "sheena" as Who, ja: "ねえ、ちょっといい？", text: nudge.text, choices: [...nudge.actions, { kind: "another", label: "先不了" }] as PetChoice[] };
+    }
+    const clock = Number(localClock(settings.timezone, new Date(now)).slice(11, 13));
+    return petQuestion({
+      bundle,
+      timer: timer && { taskId: timer.taskId, title: timer.title, minutes: Math.floor(timerElapsedMs(timer, now) / 60_000), running: timer.startedAt > 0 },
+      hour: clock < settings.dayStartHour ? clock + 24 : clock,
+      canAsk,
+      skipped,
+      energyAsked,
+      waiting
+    });
+  }, [nudge, waiting, bundle, timer, now, settings.timezone, settings.dayStartHour, canAsk, skipped, energyAsked]);
+
+  const openPanel = () => {
+    hush();
+    setNow(Date.now());
+    setTalk({ kind: "panel" });
+  };
+  const close = useCallback(() => {
+    setTalk(null);
+    useAppStore.getState().clearInlineReply();
+  }, []);
+
+  const choose = async (choice: PetChoice) => {
+    const store = useAppStore.getState();
+    playSfx("tap");
+    if (nudge && question.id === nudge.id) dismiss(nudge.id);
+    const askInPanel = (text: string) => {
+      setTalk({ kind: "panel" });
+      ask(text);
+    };
+    switch (choice.kind) {
+      case "start":
+        setTalk(null);
+        await store.startTimer(choice.task);
+        return speak("focus", "sheena", { sheena: "soft", mimi: "joy" });
+      case "pause":
+        setTalk(null);
+        return store.pauseTimer();
+      case "resume":
+        setTalk(null);
+        store.resumeTimer();
+        return speak("focus", "mimi", { mimi: "joy" });
+      case "stop":
+        setTalk(null);
+        return void store.stopTimer(true);
+      case "close":
+        setTalk(null);
+        return speak("focus", "mimi", { mimi: "joy" });
+      case "done": {
+        const task = store.dayBundle?.tasks.find((t) => t.id === choice.task.id);
+        if (task) await store.completeTask(task, true);
+        return setNow(Date.now());
+      }
+      case "another":
+        return setSkipped((ids) => (question.id.startsWith("next:") ? [...ids, question.id.slice(5)] : ids));
+      case "energy":
+        setEnergyAsked(store.todayDate);
+        remember(ENERGY_KEY, store.todayDate);
+        return choice.low ? askInPanel("今天有点累，帮我减减负") : undefined;
+      case "lighten":
+        return canAsk ? askInPanel("今天临时只有 3 个小时，帮我重新排一下") : void showMain("today");
+      case "ask":
+        return askInPanel(choice.text);
+      case "fill":
+        setTalk({ kind: "panel" });
+        useAgentLive.getState().setDraft(choice.text);
+        return focusAsk();
+      case "wrap":
+        setTalk(null);
+        return void showMain("today");
+      case "open":
+        setTalk(null);
+        return void showMain(choice.tab);
+    }
+  };
+
+  // --- being touched -----------------------------------------------------------------------
+
+  const touch = (by: Who) => {
+    love(by);
+    if (talk?.kind === "panel") {
+      close();
+      return;
+    }
+    playSfx("pat");
+    openPanel();
+    director.cue({ [by === "mimi" ? "sheena" : "mimi"]: by === "mimi" ? "nod" : "look", [by]: by === "mimi" ? "hop" : "wave" });
+    setFaces(by === "mimi" ? { mimi: "joy", sheena: "smile" } : { sheena: "shy", mimi: "beam" });
+    timers.current.push(window.setTimeout(() => setFaces({}), 1800));
+  };
+
+  const rub = (by: Who) => {
+    love(by);
+    playSfx("pat");
+    if (talk?.kind === "panel") setFaces({ [by]: "soft" });
+    else speak("pat", by, { [by]: "soft" });
+  };
+
+  const drop = useCallback(async () => {
+    if (!dragging.current) return;
+    dragging.current = false;
+    const moved = await windowDropped().catch(() => ({ x: 0, y: 0 }));
+    // If the window was pushed back onto the screen, they stay where they were let go and land from there.
+    setOffset({ x: -moved.x, y: -moved.y, falling: false });
+    window.requestAnimationFrame(() => setOffset({ x: 0, y: 0, falling: true }));
+    for (const actor of Object.values(troupe.cast)) actor.play("land");
+  }, [troupe]);
+
+  const grab = (by: Who) => {
+    dragging.current = true;
+    setTalk(null);
+    setDozing(false);
+    speak("picked", by, { sheena: "surprise", mimi: by === "mimi" ? "surprise" : "joy" });
+    director.cue({ sheena: "lifted", mimi: "lifted" });
+    void dragWindow().catch(() => void drop());
+  };
+
+  // The system swallows the end of a window drag; the next pointer event without a button tells.
+  useEffect(() => {
+    const onPointer = (e: globalThis.PointerEvent) => {
+      if (e.buttons === 0) void drop();
+    };
+    const events = ["pointermove", "pointerup", "pointerenter"] as const;
+    events.forEach((name) => document.addEventListener(name, onPointer));
+    return () => events.forEach((name) => document.removeEventListener(name, onPointer));
+  }, [drop]);
+
+  // Carried around, their hair and legs swing behind.
+  useEffect(
+    () =>
+      onWindowMove((dx, dy) => {
+        if (dragging.current) for (const actor of Object.values(troupe.cast)) actor.nudge(dx * 4, dy * 4);
+      }),
+    [troupe]
+  );
+
+  // --- a life of their own -------------------------------------------------------------------
+
+  // Faces go with movements.
+  useEffect(() => {
+    const actors = Object.values(troupe.cast);
+    for (const actor of actors) actor.onMotion = () => setMotions((n) => n + 1);
+    return () => actors.forEach((actor) => (actor.onMotion = null));
+  }, [troupe]);
+
+  // What they do when nothing else is going on: think along, study along, sit down in the evening.
+  const base: MotionName = answering ? "think" : dozing ? "sleep" : mood === "focused" ? "read" : outfit === "pajama" ? "cuddle" : mood === "sleepy" ? "sit" : "stand";
+  useEffect(() => {
+    for (const actor of Object.values(troupe.cast)) actor.settle(base);
+  }, [troupe, base]);
+
+  useEffect(() => {
+    if (!initialized) return;
+    let timerId = 0;
+    const act = () => {
+      timerId = window.setTimeout(act, between(5000, 14_000));
+      if (live.current.talk || dragging.current || dozing || document.hidden) return;
+      void director.improvise(mood === "focused" ? "focus" : mood === "sleepy" ? "sleepy" : "any");
+    };
+    timerId = window.setTimeout(act, 6000);
+    return () => window.clearTimeout(timerId);
+  }, [initialized, mood, dozing, director]);
+
+  // Nap while nobody is there, and be glad when somebody is back.
+  useEffect(() => {
+    let sleptAt = 0;
+    const id = window.setInterval(() => {
+      const away = Date.now() - movedAt.current;
+      if (!sleptAt && away > DOZE_AFTER && !live.current.talk && !dragging.current) {
+        sleptAt = Date.now() - away;
+        setDozing(true);
+      } else if (sleptAt && away < 2000) {
+        const gone = Date.now() - sleptAt;
+        sleptAt = 0;
+        setDozing(false);
+        if (gone > 20 * 60_000 && Date.now() > spoken.current.quietUntil) speak("welcome", Math.random() < 0.5 ? "mimi" : "sheena", { sheena: "soft", mimi: "joy" });
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [movedAt, speak]);
+
+  // Somebody else has come.
+  const seen = useRef(couple);
+  useEffect(() => {
+    if (seen.current === couple) return;
+    seen.current = couple;
+    speak("welcome", "mimi", { sheena: "soft", mimi: "joy" });
+  }, [couple, speak]);
+
+  // Speaking up unasked: first what matters for the plan, otherwise a little chat.
+  const latest = useRef({ nudge, question, answering });
+  latest.current = { nudge, question, answering };
+  useEffect(() => {
+    if (!initialized) return;
+    speak("talk", "mimi");
+    const id = window.setInterval(() => {
+      const at = Date.now();
+      setNow(at);
+      const s = useAppStore.getState();
+      const { nudge: due, question: q } = latest.current;
+      const state = {
+        now: at,
+        lastPlanAt: spoken.current.plan,
+        lastChatAt: spoken.current.chat,
+        snoozedUntil: spoken.current.quietUntil,
+        awayMs: at - movedAt.current,
+        timing: s.timer !== null && s.timer.startedAt > 0,
+        open: live.current.talk !== null || latest.current.answering || dragging.current,
+        chatter: s.settings.petChatter
+      };
+      const news = !spoken.current.asked.includes(q.id) && !q.id.startsWith("empty");
+      if (news && maySpeak(due?.id.startsWith("long-focus") ? "urgent" : "plan", state)) {
+        spoken.current.plan = at;
+        spoken.current.asked = [...spoken.current.asked, q.id].slice(-60);
+        setTalk({ kind: "plan" });
+        const by = placed(live.current.moment.couple, q.who);
+        director.cue({ [by === "mimi" ? "sheena" : "mimi"]: "nod", [by]: "memo" });
+        playSfx("reply");
+      } else if (maySpeak("chat", state)) {
+        spoken.current.chat = at;
+        speak("talk", "mimi", { sheena: "soft", mimi: "beam" });
+      }
+    }, 20_000);
+    return () => window.clearInterval(id);
+  }, [initialized, movedAt, speak, director]);
+
+  useEffect(() => {
+    if (talk?.kind !== "plan") return;
+    const wait = () => {
+      planTimer.current = window.setTimeout(() => (hovering.current ? wait() : setTalk((t) => (t?.kind === "plan" ? null : t))), PLAN_MS);
+    };
+    wait();
+    return () => window.clearTimeout(planTimer.current);
+  }, [talk?.kind]);
+
+  // There is no room for confetti here: rewards turn into words and faces.
+  useEffect(() => {
+    if (celebrations.length === 0) return;
+    const { dropCelebration, pushToast } = useAppStore.getState();
+    for (const c of celebrations) {
+      if (c.kind === "sticker") pushToast({ tone: "success", message: `掉落了一张贴纸：${c.sticker.emoji} ${c.sticker.name}` });
+      if (c.kind === "bond") speak("levelUp", "mimi", { sheena: "joy", mimi: "joy" });
+      if (c.kind === "allCore") speak("allDone", "mimi", { sheena: "joy", mimi: "joy" });
+      if (c.kind === "coins") speak("done", "mimi", { sheena: "soft", mimi: "joy" });
+      dropCelebration(c.id);
+    }
+  }, [celebrations, speak]);
+
+  if (!initialized) return null;
+
+  const quiet = () => {
+    spoken.current.quietUntil = Date.now() + HOUR;
+    remember(QUIET_KEY, String(spoken.current.quietUntil));
+    close();
+    speak("goodnight", "sheena", { sheena: "soft", mimi: "soft" });
+  };
+  const hide = async () => {
+    const { settings: s, setSettings } = useAppStore.getState();
+    const next = { ...s, desktopPet: "off" as const };
+    setSettings(next);
+    await dataClient.saveSettings(next).catch(() => undefined);
+    await setPetOpen(false);
+  };
+
+  const face = (g: Who): Expression => faces[g] ?? troupe.cast[g]?.face ?? MOOD_FACES[mood][g];
+
+  // The bubble is over whoever speaks.
+  const voice = talk?.kind === "line" ? talk.line.who : question.who;
+  const near = who.includes(voice) ? voice : who[0];
+  const middle = mochi ? window.innerWidth - 63 : troupe.home[near] + (troupe.cast[near]?.x ?? 0) * SCALE;
+  const left = Math.min(window.innerWidth - BUBBLE - EDGE, Math.max(EDGE, middle - BUBBLE / 2));
+  const panel = talk?.kind === "panel";
+  const running = timer && timer.startedAt > 0;
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <div
+        className="pet-root"
+        onPointerEnter={() => {
+          hovering.current = true;
+        }}
+        onPointerLeave={() => {
+          hovering.current = false;
+        }}
+      >
+        <AnimatePresence>
+          {(talk || noted) && (
+            <motion.div
+              key={talk?.kind === "line" ? "line" : "ask"}
+              className="absolute z-10"
+              style={{ left, bottom: 12 + (mochi || !isModel(couple) ? HEADROOM.drawn : HEADROOM.model), width: BUBBLE, transformOrigin: `${middle - left}px 100%` }}
+              initial={{ opacity: 0, y: 12, scale: 0.9 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 6, scale: 0.94 }}
+              transition={{ type: "spring", stiffness: 460, damping: 30 }}
+            >
+              <PetBubble tail={middle - left}>
+                <div className="space-y-3">
+                  {/* On top, where its coming and going moves nothing under the pointer. */}
+                  {noted && (
+                    <div className={panel ? "pr-24" : ""}>
+                      <PetNote />
+                    </div>
+                  )}
+                  {talk?.kind === "line" && <SpokenLine line={talk.line} />}
+                  {talk && talk.kind !== "line" && (!panel || !answering) && <PetAsk {...question} onChoose={(c) => void choose(c)} />}
+                  {panel && (
+                    <>
+                      <ConfirmationCards />
+                      <div className={answering ? "pr-24" : ""}>{answering && <p className="font-round text-xs font-bold text-sage">{settings.mascotName}</p>}</div>
+                      <AskBar date={useAppStore.getState().todayDate} compact />
+                    </>
+                  )}
+                </div>
+              </PetBubble>
+              {panel && <PetTools onHome={() => void showMain()} onQuiet={quiet} onHide={() => void hide()} onClose={close} />}
+              {talk?.kind === "plan" && (
+                <button type="button" onClick={openPanel} className="absolute right-3 top-2 rounded-full px-2 py-0.5 text-[11px] text-ink-muted hover:bg-subtle hover:text-ink">
+                  聊聊
+                </button>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <motion.div
+          className="absolute inset-x-0 bottom-3 h-0"
+          initial={false}
+          animate={{ x: offset.x, y: offset.y }}
+          transition={offset.falling ? { duration: 0.4, ease: [0.5, 0, 0.9, 0.6] } : { duration: 0 }}
+        >
+          {mochi ? (
+            <button type="button" data-solid aria-label={`叫${settings.mascotName}`} className="pet-figure absolute bottom-0 right-2" onClick={() => touch("sheena")}>
+              <Mascot mood={mood} size={110} />
+            </button>
+          ) : (
+            (Object.values(troupe.cast) as Performer[]).map((actor) => (
+              <PetFigure
+                key={actor.who}
+                actor={actor}
+                couple={couple}
+                x={troupe.home[actor.who]}
+                scale={SCALE}
+                outfit={outfit}
+                expression={face(actor.who)}
+                talking={speaker === actor.who}
+                hearts={hearts.filter((h) => h.who === actor.who)}
+                onTouch={() => touch(actor.who)}
+                onGrab={() => grab(actor.who)}
+                onRub={() => rub(actor.who)}
+              />
+            ))
+          )}
+          {timer && (
+            <button
+              type="button"
+              data-solid
+              onClick={openPanel}
+              title={timer.title}
+              style={{ left: mochi ? middle : who.reduce((sum, w) => sum + troupe.home[w], 0) / who.length }}
+              className="absolute -bottom-2.5 -translate-x-1/2 rounded-full border border-hairline bg-surface px-2.5 py-0.5 font-round text-xs font-bold text-ink shadow-pop num"
+            >
+              {running ? <Clock /> : "暂停中"}
+            </button>
+          )}
+        </motion.div>
+      </div>
+    </MotionConfig>
+  );
+}
+
+/** The running session, to the second. */
+function Clock() {
+  const timer = useAppStore((s) => s.timer);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const seconds = Math.floor(timerElapsedMs(timer, now) / 1000);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return <>{seconds >= 3600 ? `${Math.floor(seconds / 3600)}:${two(Math.floor(seconds / 60) % 60)}` : two(Math.floor(seconds / 60))}:{two(seconds % 60)}</>;
+}
+
+/** Loads the data, keeps it in step with the main window, and sends page changes over there. */
+function useAppLife() {
+  const settings = useAppStore((s) => s.settings);
+  const [epoch, setEpoch] = useState(0);
+  const booted = useRef(false);
+
+  useEffect(() => {
+    if (booted.current) return;
+    booted.current = true;
+    // Briefs, weekly plans and reflection are the main window's job.
+    void useAppStore.getState().bootstrap({ background: false });
+  }, []);
+
+  useEffect(() => onTransportChange(() => setEpoch((n) => n + 1)), []);
+  useEffect(() => {
+    const { handleAgentEvent, handleSyncEvent } = useAppStore.getState();
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    void dataClient.onAgentEvent((e) => handleAgentEvent(e)).then((fn) => {
+      if (cancelled) fn();
+      else stop = fn;
+    });
+    const stopSync = isRemoteHttpMode() ? onSyncEvent(handleSyncEvent) : isTauriRuntime() ? onLocalChange(handleSyncEvent) : undefined;
+    return () => {
+      cancelled = true;
+      stop?.();
+      stopSync?.();
+    };
+  }, [epoch]);
+
+  useEffect(() => {
+    document.documentElement.classList.add("pet-window");
+    document.documentElement.setAttribute("data-theme", settings.themeMode || "light");
+  }, [settings.themeMode]);
+  useEffect(() => {
+    setSfxVolume(settings.surpriseLevel > 0 ? settings.soundVolume : 0);
+  }, [settings.surpriseLevel, settings.soundVolume]);
+
+  useDayRollover(() => void useAppStore.getState().refreshPortrait());
+
+  // "Go to settings", "continue in the chat": those pages live in the main window.
+  useEffect(
+    () =>
+      useAppStore.subscribe((s) => {
+        if (s.activeTab === "today") return;
+        void showMain(s.activeTab);
+        useAppStore.setState({ activeTab: "today" });
+      }),
+    []
+  );
+}

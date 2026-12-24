@@ -3,6 +3,8 @@ import { dataClient } from "../../api/tauriTransport";
 import { SectionDot } from "../../components/PaperUI";
 import { useAppStore } from "../../stores/useAppStore";
 import { formatCoins, groupTasksBySection } from "../../utils/format";
+import { AskBar } from "../agent/AskBar";
+import { ConfirmationCards } from "../agent/ConfirmationCards";
 import { TaskRowCard } from "../today/TaskRow";
 
 export function OverlayCard() {
@@ -102,8 +104,15 @@ export function OverlayCard() {
         )}
       </main>
 
+      {dayBundle && (
+        <div className="max-h-[50%] space-y-2 overflow-y-auto border-t border-hairline bg-surface px-3 pt-2.5">
+          <AskBar date={dayBundle.planDate} compact />
+          <ConfirmationCards />
+        </div>
+      )}
+
       {/* Bottom Quick Actions */}
-      <footer className="flex items-center justify-between gap-2 border-t border-hairline bg-surface px-3 py-2 text-xs">
+      <footer className="flex items-center justify-between gap-2 bg-surface px-3 py-2 text-xs">
         <button
           type="button"
           onClick={() => openQuickCapture("note")}

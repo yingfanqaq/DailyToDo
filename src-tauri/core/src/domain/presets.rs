@@ -523,7 +523,7 @@ fn routines() -> Vec<PresetRoutine> {
         est: 330,
         points: 40.0,
         steps: vec![],
-        notes: "一天 1/2～2 篇，算上代码会比较多。读代码的论文可以拆成 2–3 天的多日任务 —— 跟团子说一声就行。",
+        notes: "一天 1/2～2 篇，算上代码会比较多。读代码的论文可以拆成 2–3 天的多日任务 —— 在对话里说一声就行。",
         spec: RoutineSpec {
             cadence: Cadence::Daily,
             min_minutes: Some(180),

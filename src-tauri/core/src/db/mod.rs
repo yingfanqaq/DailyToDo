@@ -3,6 +3,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{de::DeserializeOwned, Serialize};
 use uuid::Uuid;
 
+use crate::domain::companion;
 use crate::models::{
     AgentState, AiConfig, AppSettings, CmdResult, NormalWindowState, OverlayState, ShortcutBinding,
 };
@@ -731,7 +732,9 @@ pub fn set_kv<T: Serialize>(
 }
 
 pub fn get_app_settings(conn: &Connection) -> CmdResult<AppSettings> {
-    Ok(get_kv::<AppSettings>(conn, KV_APP_SETTINGS)?.unwrap_or_default())
+    let mut settings = get_kv::<AppSettings>(conn, KV_APP_SETTINGS)?.unwrap_or_default();
+    companion::match_name(conn, &mut settings)?;
+    Ok(settings)
 }
 
 pub fn get_ai_config(conn: &Connection) -> CmdResult<AiConfig> {

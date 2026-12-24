@@ -1,6 +1,7 @@
 //! The agent engine: a provider-agnostic LLM layer, model routing, a tool
 //! registry over the planning domain, persistent threads, and per-run undo.
 
+pub mod cancel;
 pub mod confirmation;
 pub mod engine;
 pub mod llm;

@@ -1,0 +1,11 @@
+{
+  "identifier": "pet",
+  "description": "The figures on the desktop: let clicks through beside them, and be dragged",
+  "windows": ["pet"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-ignore-cursor-events",
+    "core:window:allow-start-dragging",
+    "opener:default"
+  ]
+}

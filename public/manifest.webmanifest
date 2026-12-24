@@ -1,7 +1,7 @@
 {
-  "name": "DailyTodo · 团子",
-  "short_name": "团子",
-  "description": "和团子一起推进每日学习与科研计划",
+  "name": "DailyTodo",
+  "short_name": "DailyTodo",
+  "description": "一起推进每日学习与科研计划",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
