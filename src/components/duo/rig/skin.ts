@@ -1,4 +1,5 @@
 import type { Who } from "../lines";
+import type { Brows, Lids, Lips, LiveFace } from "./live";
 import { clamp, type Pose, smooth } from "./pose";
 
 /** A piece in an atlas: its corners in the picture (0..1), then where it goes: x, y, width, height. */
@@ -7,10 +8,17 @@ export type Piece = [u0: number, v0: number, u1: number, v1: number, x: number, 
 /** A prop in its atlas, and how wide it is for its height. */
 export type PropPiece = [u0: number, v0: number, u1: number, v1: number, aspect: number];
 
+type Sided<K extends string> = `${K}L` | `${K}R`;
+/** What a head consists of when a finished drawing was taken apart, instead of a face being drawn on it. */
+export type LivePiece = "base" | "blush" | "flush" | Sided<"ball" | "iris" | "brow" | Lids> | Lips;
+/** What not everyone has. */
+type Extra = "ahoge" | Sided<"tail" | "bow">;
+
 /** Hair and face, shared by all outfits; placed as in the 1024×1536 drawing. */
 export interface HeadRig {
-  back: Piece;
+  back?: Piece;
   front: Piece;
+  live?: Record<LivePiece, Piece> & Partial<Record<Extra, Piece>>;
 }
 
 /** A body in one outfit. Arms and legs are drawn hanging straight down from (0, 0), their joint. */
@@ -59,12 +67,16 @@ export interface Loose {
   skirtFlare: number;
   ahoge: number;
   legs: number;
+  /** Twintails from the ribbons to the tips. */
+  tails: { L: number[]; R: number[] };
 }
 
-export const STILL: Loose = { hair: [0, 0, 0, 0], hairFlare: 0, skirt: 0, skirtFlare: 0, ahoge: 0, legs: 0 };
+export const STILL: Loose = { hair: [0, 0, 0, 0], hairFlare: 0, skirt: 0, skirtFlare: 0, ahoge: 0, legs: 0, tails: { L: [0, 0, 0, 0, 0, 0], R: [0, 0, 0, 0, 0, 0] } };
 
 type Grid = { piece: Piece; cols: number; rows: number; first: number; count: number; firstIndex: number; indices: number };
-export type PartName = "back" | "front" | "hat" | "torso" | "armL" | "armR" | "bagL" | "bagR" | "legL" | "legR" | "prop";
+/** Places in a face taken apart; lids and mouth show whichever piece is on. */
+type Slot = "base" | "blush" | "flush" | "ahoge" | "mouth" | Sided<"tail" | "bow" | "ball" | "iris" | "lid" | "brow">;
+export type PartName = "back" | "front" | "hat" | "torso" | "armL" | "armR" | "bagL" | "bagR" | "legL" | "legR" | "prop" | Slot;
 const GRID: Record<PartName, [cols: number, rows: number]> = {
   back: [14, 18],
   front: [18, 20],
@@ -76,8 +88,29 @@ const GRID: Record<PartName, [cols: number, rows: number]> = {
   bagR: [2, 8],
   legL: [4, 18],
   legR: [4, 18],
-  prop: [1, 1]
+  prop: [1, 1],
+  tailL: [8, 30],
+  tailR: [8, 30],
+  bowL: [4, 6],
+  bowR: [4, 6],
+  base: [12, 14],
+  ahoge: [3, 8],
+  blush: [8, 2],
+  flush: [8, 2],
+  ballL: [3, 3],
+  ballR: [3, 3],
+  irisL: [2, 2],
+  irisR: [2, 2],
+  lidL: [6, 4],
+  lidR: [6, 4],
+  browL: [8, 1],
+  browR: [8, 1],
+  mouth: [4, 3]
 };
+/** Where the twintails are tied: outwards from the middle, and as high as in the drawing. */
+const TIE = [226, 440] as const;
+/** How far her irises go to the side, up and down. */
+const ROAM = [11, 6] as const;
 
 /** The head's movement as an SVG matrix, for the face drawn on top of it. */
 export type Matrix = [number, number, number, number, number, number];
@@ -115,6 +148,9 @@ export class Skin {
   /** Where the middle of the head and the hands ended up. */
   readonly spots = { head: { x: 0, y: 0 }, L: { x: 0, y: 0, r: 0 }, R: { x: 0, y: 0, r: 0 } };
   face: Matrix = [1, 0, 0, 1, 0, 0];
+  /** What her face does, if it was taken apart. */
+  live: Pick<LiveFace, "lids" | "lips" | "part" | "iris"> & { brows: Brows } = { lids: { L: "open", R: "open" }, lips: "smile", part: 1, iris: { x: 0, y: 0 }, brows: { y: 0, tilt: 0, arch: 4 } };
+  private readonly roam: [number, number] = [0, 0];
   /** Where a place on her chest or face is now. */
   private carry = (x: number, y: number): [number, number] => [x, y];
 
@@ -130,7 +166,8 @@ export class Skin {
       bagR: body.bagR,
       legL: body.legL,
       legR: body.legR,
-      prop: [0, 0, 1, 1, -0.5, -0.5, 1, 1]
+      prop: [0, 0, 1, 1, -0.5, -0.5, 1, 1],
+      ...(head.live && { ...head.live, lidL: head.live.openL, lidR: head.live.openR, mouth: head.live.smile })
     };
     let points = 0;
     let indices = 0;
@@ -146,13 +183,10 @@ export class Skin {
     this.points = new Float32Array(points * 4);
     this.indices = new Uint16Array(indices);
     for (const g of Object.values(this.parts)) {
-      const [u0, v0, u1, v1] = g.piece;
+      this.cover(g);
       let i = g.firstIndex;
       for (let row = 0; row <= g.rows; row++) {
         for (let col = 0; col <= g.cols; col++) {
-          const at = (g.first + row * (g.cols + 1) + col) * 4;
-          this.points[at + 2] = mix(u0, u1, col / g.cols);
-          this.points[at + 3] = mix(v0, v1, row / g.rows);
           if (row === g.rows || col === g.cols) continue;
           const p = g.first + row * (g.cols + 1) + col;
           this.indices.set([p, p + 1, p + g.cols + 1, p + 1, p + g.cols + 2, p + g.cols + 1], i);
@@ -160,6 +194,36 @@ export class Skin {
         }
       }
     }
+  }
+
+  /** Lays the picture of a part over its points. */
+  private cover({ piece: [u0, v0, u1, v1], cols, rows, first }: Grid) {
+    for (let row = 0; row <= rows; row++) {
+      for (let col = 0; col <= cols; col++) {
+        const at = (first + row * (cols + 1) + col) * 4;
+        this.points[at + 2] = mix(u0, u1, col / cols);
+        this.points[at + 3] = mix(v0, v1, row / rows);
+      }
+    }
+  }
+
+  /** Shows another piece in a place of her face. */
+  private wear(slot: Slot, name: LivePiece) {
+    const g = this.parts[slot];
+    const piece = this.head.live?.[name];
+    if (!g || !piece || g.piece === piece) return;
+    g.piece = piece;
+    this.cover(g);
+  }
+
+  /** What turns places in the picture of an iris into places in that of the white it lies on. */
+  clipOf(side: "L" | "R"): [number, number, number, number] {
+    const [iu0, iv0, iu1, iv1, ix, iy, iw, ih] = (this.parts[`iris${side}`] as Grid).piece;
+    const [bu0, bv0, bu1, bv1, bx, by, bw, bh] = (this.parts[`ball${side}`] as Grid).piece;
+    const [gx, gy] = this.roam;
+    const sx = ((iw / (iu1 - iu0)) * (bu1 - bu0)) / bw;
+    const sy = ((ih / (iv1 - iv0)) * (bv1 - bv0)) / bh;
+    return [sx, sy, bu0 + ((ix + gx - bx) / bw) * (bu1 - bu0) - iu0 * sx, bv0 + ((iy + gy - by) / bh) * (bv1 - bv0) - iv0 * sy];
   }
 
   /** Puts a prop in her hands: its picture and shape, then middle, size and turn in the drawing. */
@@ -285,30 +349,39 @@ export class Skin {
       }
       return [dx + u * loose.hairFlare * depth, dy - Math.abs(loose.hairFlare) * depth * length * 0.16];
     };
-    const [, , , , , backY, , backH] = this.head.back;
+    const [, , , , , backY, , backH] = this.head.back ?? this.head.front;
     const backTop = 330;
     const backLength = backY + backH - backTop;
+    /** The longer it is the heavier it hangs. */
+    const light = clamp(440 / backLength, 0.6, 1);
     if (this.parts.back) {
       put(this.parts.back, (x, y) => {
-        const [dx, dy] = swing((y - backTop) / backLength, backLength, x - MIDDLE);
-        return onHead(x + dx - p.headTurn * 16, y + dy - p.headNod * 8);
+        const [sx, sy] = swing((y - backTop) / backLength, backLength, x - MIDDLE);
+        return onHead(x + sx * light - p.headTurn * 16, y + sy * light - p.headNod * 8);
       });
     }
     const [, , , , , frontY, , frontH] = this.head.front;
     const frontTop = 380;
     const frontLength = frontY + frontH - frontTop;
+    const lockTop = NECK - 44;
+    const lockLength = Math.max(60, frontY + frontH - lockTop);
     const ahoge = loose.ahoge * RAD;
     const onFront = (x: number, y: number, wobble = 1): [number, number] => {
       const d = dome(x, y);
       const u = x - MIDDLE;
       let nx = x + p.headTurn * TURN * d - u * 0.05 * Math.abs(p.headTurn);
       let ny = y + p.headNod * NOD * d;
-      // Hair beside the cheeks and below the chin is loose; the face itself is not.
-      const free = Math.max(smooth((Math.abs(u) - 165) / 90), smooth((y - NECK - 4) / 40));
+      // Hair beside the cheeks is loose, the face itself is not; locks in front of the shoulders hang from the chin.
+      const free = smooth((Math.abs(u) - 165) / 90);
       if (free > 0 && y > frontTop) {
         const [dx, dy] = swing((y - frontTop) / frontLength, frontLength, u);
         nx += dx * free;
         ny += dy * free;
+      }
+      if (free < 1 && y > lockTop) {
+        const [dx, dy] = swing((y - lockTop) / lockLength, lockLength, u);
+        nx += dx * (1 - free);
+        ny += dy * (1 - free);
       }
       if (y < 104) {
         // Whatever sticks out on top wobbles around its root.
@@ -321,6 +394,7 @@ export class Skin {
     };
     if (this.parts.front) put(this.parts.front, (x, y) => onFront(x, y));
     if (this.parts.hat) put(this.parts.hat, (x, y) => onFront(x, y, body.hatSwing));
+    if (this.head.live) this.putLive(p, loose, put, onHead, dome);
 
     const faceDome = dome(MIDDLE, 440);
     const [fx, fy] = place(...onHead(MIDDLE + p.headTurn * TURN * faceDome, 440 + p.headNod * NOD * faceDome));
@@ -479,5 +553,89 @@ export class Skin {
       };
       limb(side === "l" ? this.parts.legL : this.parts.legR, jx, jy, at, half, ankle, 70);
     }
+  }
+
+  /** The layers of a face taken apart. What is further to the front goes further when she turns her head. */
+  private putLive(p: Pose, loose: Loose, put: (g: Grid, bend: (x: number, y: number) => [number, number]) => void, onHead: (x: number, y: number) => [number, number], dome: (x: number, y: number) => number) {
+    const { parts, live, roam } = this;
+    const lay = (slot: Slot, depth: number, bend: (x: number, y: number) => [number, number] = (x, y) => [x, y]) => {
+      const g = parts[slot];
+      if (!g) return;
+      put(g, (x0, y0) => {
+        const [x, y] = bend(x0, y0);
+        const d = dome(x, y) * depth;
+        // The far side gets narrower.
+        const u = x - MIDDLE;
+        return onHead(x + p.headTurn * 50 * d - u * 0.05 * Math.abs(p.headTurn), y + p.headNod * 34 * d);
+      });
+    };
+    lay("base", 0.74);
+    lay("blush", 0.95);
+    lay("flush", 0.95);
+    roam[0] = live.iris.x * ROAM[0];
+    roam[1] = live.iris.y * ROAM[1];
+    for (const side of ["L", "R"] as const) {
+      const out = side === "L" ? -1 : 1;
+      this.wear(`lid${side}`, `${live.lids[side]}${side}`);
+      lay(`ball${side}`, 0.98);
+      lay(`iris${side}`, 0.98, (x, y) => [x + roam[0], y + roam[1]]);
+      lay(`lid${side}`, 0.98);
+      const { y: up, tilt, arch } = live.brows;
+      const [, , , , bx, by, bw, bh] = (parts[`brow${side}`] as Grid).piece;
+      const [cx, cy] = [bx + bw / 2, by + bh / 2];
+      const r = tilt * RAD * out;
+      lay(`brow${side}`, 1.02, (x, y) => {
+        const u = (x - cx) / (bw / 2);
+        const dx = x - cx;
+        const dy = y - cy - arch * (1 - u * u) + arch * 0.4;
+        return [cx + dx * Math.cos(r) - dy * Math.sin(r), cy - up + dx * Math.sin(r) + dy * Math.cos(r)];
+      });
+      // The tail hangs from its ribbon, whatever the head does.
+      const tail = parts[`tail${side}`];
+      if (tail) {
+        const [tx, ty] = [MIDDLE + out * TIE[0], TIE[1]];
+        const length = tail.piece[5] + tail.piece[7] - ty;
+        const angles = loose.tails[side];
+        const joints = angles.length;
+        put(tail, (x, y) => {
+          let [px, py] = [tx, ty];
+          const s = clamp((y - ty) / length, 0, 1) * joints;
+          let r = angles[0] * RAD;
+          for (let i = 0; i < joints; i++) {
+            const part = clamp(s - i, 0, 1);
+            if (part === 0) break;
+            const step = (part * length) / joints;
+            // From one joint to the next the angle changes gradually, so the hair never kinks.
+            r = mix(angles[Math.max(0, i - 1)], angles[i], 0.5 + part / 2) * RAD;
+            px += Math.sin(r) * step;
+            py += Math.cos(r) * step;
+          }
+          const u = x - tx;
+          const over = Math.min(0, y - ty);
+          const [hx, hy] = onHead(px + u * Math.cos(r) + over * Math.sin(-r) - p.headTurn * 14, py - u * Math.sin(r) + over * Math.cos(r) - p.headNod * 5);
+          // When she sits, the ends lie on the floor.
+          const down = Math.max(0, hy - GROUND + 24);
+          return [hx + out * down * 0.5, hy - down * 0.86];
+        });
+      }
+      const flutter = (loose.tails[side][0] * 0.35 + loose.ahoge * 0.06) * RAD;
+      lay(`bow${side}`, 0.5, (x, y) => {
+        const [dx, dy] = [x - (MIDDLE + out * TIE[0]), y - 455];
+        return [x + dy * flutter, y - dx * flutter];
+      });
+    }
+    this.wear("mouth", live.lips);
+    const [, , , , mx, my, mw, mh] = (parts.mouth as Grid).piece;
+    // It opens downwards from the upper lip.
+    lay("mouth", 1, (x, y) => [mx + mw / 2 + (x - mx - mw / 2) * (0.85 + 0.15 * live.part), my + (y - my) * live.part + (mh * (1 - live.part)) * 0.2]);
+    if (!parts.ahoge) return;
+    const [, , , , ax, ay, aw, ah] = parts.ahoge.piece;
+    const root = [ax + aw * 0.42, ay + ah];
+    lay("ahoge", 1, (x, y) => {
+      // Stiff where it grows, loose at the tip.
+      const k = Math.pow(clamp((root[1] - y) / ah, 0, 1), 1.3) * loose.ahoge * RAD;
+      const [dx, dy] = [x - root[0], y - root[1]];
+      return [root[0] + dx * Math.cos(k) - dy * Math.sin(k), root[1] + dx * Math.sin(k) + dy * Math.cos(k)];
+    });
   }
 }

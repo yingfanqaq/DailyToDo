@@ -1,4 +1,4 @@
-import { type MutableRefObject, useEffect, useRef, useState } from "react";
+import { type MutableRefObject, useEffect, useMemo, useRef, useState } from "react";
 import type { Expression } from "../Face";
 import { useGaze } from "../gaze";
 import { join } from "../rig/clock";
@@ -10,9 +10,10 @@ import { PER_METRE } from "./moves";
 
 /** Room for raised arms, jumps and the long tails of her hair. */
 const VIEW: View = [-0.95, -0.12, 0.95, 2.36];
+/** The others are smaller, and have shorter hair. */
+const NARROW: View = [-0.75, -0.12, 0.75, 2.24];
 const RATES: [calm: number, lively: number] = [30, 60];
-/** Where her face is, in metres from where she stands. */
-const EYES = 1.7;
+let canvases = 0;
 const calmly = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export interface ModelPuppetProps {
@@ -24,6 +25,7 @@ export interface ModelPuppetProps {
   shadow?: boolean;
   /** Which part of her to show; the canvas is only as large as that. */
   view?: View;
+  outfit?: string;
   rates?: [calm: number, lively: number];
   /** Runs after each drawn frame, for whatever has to go along with her. */
   frameRef?: MutableRefObject<((actor: Performer) => void) | null>;
@@ -31,12 +33,13 @@ export interface ModelPuppetProps {
 }
 
 /** The girl who was built: stands on the bottom middle of the element around her, like the drawn ones. */
-export default function ModelPuppet({ actor, expression, talking = false, scale, shadow = false, view = VIEW, rates = RATES, frameRef, onReady }: ModelPuppetProps) {
+export default function ModelPuppet({ actor, expression, talking = false, scale, shadow = false, view = actor.art === "mahoro3d" ? VIEW : NARROW, outfit = "uniform", rates = RATES, frameRef, onReady }: ModelPuppetProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const eyes = useRef<SVGSVGElement>(null);
   const shade = useRef<HTMLDivElement>(null);
-  const live = useRef({ expression, talking, rates, onReady });
-  live.current = { expression, talking, rates, onReady };
+  const live = useRef({ expression, talking, rates, outfit, onReady });
+  live.current = { expression, talking, rates, outfit, onReady };
+  const dress = useRef<((outfit: string) => void) | null>(null);
   const [failed, setFailed] = useState(false);
   const still = useRef<(() => void) | null>(null);
 
@@ -48,11 +51,14 @@ export default function ModelPuppet({ actor, expression, talking = false, scale,
   const metre = scale * PER_METRE;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const size = { width: Math.round((right - left) * metre * dpr), height: Math.round((top - bottom) * metre * dpr) };
+  // A canvas gives its context away only once: whatever starts over below needs a new one.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const fresh = useMemo(() => ++canvases, [actor, left, bottom, right, top, size.width, size.height]);
 
   useEffect(() => {
     let gone = false;
     let stop = () => {};
-    void loadModel().then(
+    void loadModel(actor.art).then(
       (model) => {
         if (gone || !canvas.current) return;
         let figure: Figure;
@@ -61,6 +67,8 @@ export default function ModelPuppet({ actor, expression, talking = false, scale,
         } catch {
           return setFailed(true);
         }
+        dress.current = (o) => figure.dress(o);
+        figure.dress(live.current.outfit);
         let high = -1;
         const draw = (dt: number) => {
           actor.step(dt, live.current.expression, live.current.talking);
@@ -110,13 +118,15 @@ export default function ModelPuppet({ actor, expression, talking = false, scale,
     return () => {
       gone = true;
       still.current = null;
+      dress.current = null;
       stop();
     };
     // A canvas that changes its size starts over; that happens when the window does.
   }, [actor, left, bottom, right, top, size.width, size.height, frameRef]);
 
+  useEffect(() => dress.current?.(outfit), [outfit]);
   // With reduced motion nothing runs, so a new face has to be asked for.
-  useEffect(() => still.current?.(), [expression]);
+  useEffect(() => still.current?.(), [expression, outfit]);
 
   if (failed) return null;
   return (
@@ -129,13 +139,13 @@ export default function ModelPuppet({ actor, expression, talking = false, scale,
         />
       )}
       <canvas
-        key={`${size.width}x${size.height}`}
+        key={fresh}
         ref={canvas}
         {...size}
         className="pointer-events-none absolute max-w-none"
         style={{ left: `calc(50% + ${left * metre}px)`, bottom: bottom * metre, width: (right - left) * metre, height: (top - bottom) * metre }}
       />
-      <svg ref={eyes} className="pointer-events-none absolute h-px w-px" style={{ left: "50%", bottom: EYES * metre }} aria-hidden />
+      <svg ref={eyes} className="pointer-events-none absolute h-px w-px" style={{ left: "50%", bottom: actor.eyeline * metre }} aria-hidden />
     </>
   );
 }

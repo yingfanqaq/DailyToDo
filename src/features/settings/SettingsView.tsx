@@ -29,8 +29,8 @@ import {
 import { dataClient } from "../../api/tauriTransport";
 import { TIMEZONE_OPTIONS } from "../../components/LiveClock";
 import { PaperCard, SectionDot } from "../../components/PaperUI";
-import { coupleName, girlOf, matchingName, placesOf, themOf } from "../../components/duo/cast";
-import { useCouple } from "../../components/duo/useOutfit";
+import { coupleName, girlOf, hasTwin, matchingName, placesOf, themOf } from "../../components/duo/cast";
+import { figureSetting, useCouple } from "../../components/duo/useOutfit";
 import { useAppStore } from "../../stores/useAppStore";
 import { playSfx, setSfxVolume } from "../../utils/sfx";
 import { type AiConfig, type AppSettings, type RemoteServerConfig, type ShortcutBinding } from "../../types";
@@ -921,6 +921,26 @@ function PlannerSettingsCard({ draft, setDraft, hours, setHours, save }: {
             </button>
           )}
         </label>
+        {draft.companionStyle !== "mochi" && hasTwin(couple) && (
+          <label className="space-y-1 text-xs text-ink-muted">
+            {coupleName(couple)}的样子
+            <span className="flex gap-2">
+              {(["home", "pet"] as const).map((place) => [figureSetting(couple, place), place === "home" ? "主窗口" : "桌面"] as const).map(([key, name]) => (
+                <select
+                  key={key}
+                  aria-label={`${name}里的形象`}
+                  value={draft[key] ?? "3d"}
+                  onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value as AppSettings["homeFigure"] }))}
+                  className="w-full rounded-row border border-hairline bg-canvas px-3 py-1.5 text-sm text-ink"
+                >
+                  <option value="2d">{name}：2D</option>
+                  <option value="3d">{name}：3D</option>
+                </select>
+              ))}
+            </span>
+            <span className="block text-[11px]">主页小窗、衣橱和桌面气泡里也能随手切换。</span>
+          </label>
+        )}
         {isTauriRuntime() && (
           <>
             <label className="space-y-1 text-xs text-ink-muted">

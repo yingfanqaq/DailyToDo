@@ -9,7 +9,7 @@ export const SHAPES = [
 export type Shape = (typeof SHAPES)[number];
 type Weights = Partial<Record<Shape, number>>;
 
-interface Look {
+export interface Look {
   /** Both eyes: 1 is closed and laughing, and closed and asleep. */
   shut?: number;
   nap?: number;
@@ -19,8 +19,10 @@ interface Look {
   look?: [x: number, y: number];
 }
 
+export type Looks = Record<Expression, Look>;
+
 /** 鹿乃 is all warmth: the corners of her mouth are never quite down. */
-const LOOKS: Record<Expression, Look> = {
+const LOOKS: Looks = {
   smile: { shape: { smile: 0.75 }, blush: 0.45 },
   beam: { shape: { smile: 0.4, laugh: 0.55, browHigh: 0.5 }, blush: 0.6 },
   joy: { shut: 1, shape: { laugh: 0.9, browHigh: 0.9 }, blush: 0.9 },
@@ -52,11 +54,16 @@ export class Mimic {
   private soundLeft = 0;
   private started = false;
 
-  constructor(private readonly roll: () => number = Math.random) {}
+  private readonly looks: Looks;
+
+  /** `own` are the faces she makes in her own way. */
+  constructor(own: Partial<Looks> = {}, private readonly roll: () => number = Math.random) {
+    this.looks = { ...LOOKS, ...own };
+  }
 
   /** `eyes` is where she looks if her expression doesn't say; `wink` closes only one eye. */
   step(dt: number, expression: Expression, eyes: { x: number; y: number }, talking: boolean, wink = 0) {
-    const look = LOOKS[expression];
+    const look = this.looks[expression];
     const goal: Record<Shape, number> = { ...ZERO, ...look.shape };
     const singing = expression === "sing";
     if (talking || singing) {
@@ -112,8 +119,10 @@ export class Mimic {
     put("half", at.half * (1 - eyesShut));
     put("wide", at.wide * (1 - eyesShut));
     // World directions: +x is the right of the picture, +y is up.
-    put("lookX", clamp(this.gaze.x, -1, 1) * 0.85);
-    put("lookY", -clamp(this.gaze.y, -1, 1) * 0.62);
+    // Behind closed lids they rest in the middle, or they would show at the corners.
+    const behind = 1 - eyesShut ** 2;
+    put("lookX", clamp(this.gaze.x, -1, 1) * 0.85 * behind);
+    put("lookY", -clamp(this.gaze.y, -1, 1) * 0.62 * behind);
   }
 }
 

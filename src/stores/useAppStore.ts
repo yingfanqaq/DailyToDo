@@ -214,6 +214,10 @@ const DEFAULT_SETTINGS: AppSettings = {
   musicQuery: "鹿乃",
   soundVolume: 45,
   desktopPet: "both",
+  homeFigure: "3d",
+  petFigure: "2d",
+  homePairFigure: "3d",
+  petPairFigure: "3d",
   petChatter: "normal",
   adaptiveCapacity: true,
   dayStartHour: 4

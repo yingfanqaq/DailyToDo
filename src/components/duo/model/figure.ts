@@ -2,11 +2,12 @@ import { type BufferGeometry, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneG
 import { clamp, smooth } from "../rig/pose";
 import { PROPS, PROPS_PICTURE } from "../rig/rigs";
 import type { ModelActor } from "./actor";
-import type { Model, PartName } from "./asset";
+import type { Model } from "./asset";
+import { Fit } from "./body";
 import { SHAPES } from "./faces";
 import type { Carried } from "./moves";
 import { type Joint, Skeleton } from "./skeleton";
-import { Springs } from "./springs";
+import { SOLID, Springs, STRANDS } from "./springs";
 import { toon } from "./toon";
 
 /** What a canvas shows of the plane she stands on, in metres: left, bottom, right, top. */
@@ -24,7 +25,11 @@ export class Figure {
   private readonly skeleton: Skeleton;
   private readonly springs: Springs;
   private readonly face: SkinnedMesh<BufferGeometry, ShaderMaterial>;
-  private readonly order: number[];
+  /** What comes and goes with an outfit. */
+  private readonly worn: Array<{ mesh: SkinnedMesh; wear: string[] }> = [];
+  private readonly crown: Vector3;
+  /** Everything that has the shapes of her face, and which is which. */
+  private readonly shaped: Array<{ influence: number[]; order: number[] }> = [];
   private readonly materials: ShaderMaterial[] = [];
   private readonly prop: Mesh<PlaneGeometry, MeshBasicMaterial>;
   private held: Carried | null = null;
@@ -37,8 +42,10 @@ export class Figure {
     this.renderer.setSize(canvas.width, canvas.height, false);
     this.scene.add(model.root);
     model.root.updateMatrixWorld(true);
-    this.skeleton = new Skeleton(model.bones);
-    this.springs = new Springs(this.skeleton, model.bones);
+    const { figurine } = model;
+    this.skeleton = new Skeleton(model.bones, figurine ? new Fit(figurine) : null);
+    this.springs = new Springs(this.skeleton, model.bones, figurine?.strands ?? STRANDS, figurine?.solid ?? SOLID);
+    this.crown = new Vector3(0, figurine?.crown ?? 1.935, 0);
 
     const [left, bottom, right, top] = view;
     const { camera } = this;
@@ -50,26 +57,31 @@ export class Figure {
 
     // A line of the same strength whatever the size: thin on a small figure, never gone.
     const line = clamp(2.1 / canvas.height, 0.0016, 0.0046);
-    for (const name of Object.keys(model.parts) as PartName[]) {
-      const part = model.parts[name];
-      const cut = name === "veil";
-      const paint = toon(model.picture, { shade: name === "face" ? 0 : 1, cut, blush: name === "face" });
-      part.material = paint;
-      part.frustumCulled = false;
+    for (const { mesh, kind, wear } of model.parts) {
+      const cut = kind === "veil" || kind === "cut";
+      const clear = kind === "lash";
+      const over = kind === "brow";
+      const paint = toon(model.picture, { shade: kind === "face" || clear || over ? 0 : 1, cut, clear, over, blush: kind === "face" });
+      if (figurine) paint.uniforms.cheek.value.set(...figurine.cheek.slice(0, 4));
+      if (figurine) paint.uniforms.behind.value = figurine.cheek[4];
+      mesh.material = paint;
+      mesh.frustumCulled = false;
       this.materials.push(paint);
-      if (cut) continue;
-      const ink = toon(model.picture, { outline: true });
+      if (wear) this.worn.push({ mesh, wear });
+      const names = mesh.morphTargetDictionary;
+      if (names && mesh.morphTargetInfluences) this.shaped.push({ influence: mesh.morphTargetInfluences, order: SHAPES.map((s) => names[s]) });
+      if (kind === "veil" || clear || over) continue;
+      const ink = toon(model.picture, { outline: true, cut });
       ink.uniforms.line.value = line;
       this.materials.push(ink);
-      const outline = new SkinnedMesh(part.geometry, ink);
-      outline.bind(part.skeleton, part.bindMatrix);
-      outline.morphTargetInfluences = part.morphTargetInfluences;
+      const outline = new SkinnedMesh(mesh.geometry, ink);
+      outline.bind(mesh.skeleton, mesh.bindMatrix);
+      outline.morphTargetInfluences = mesh.morphTargetInfluences;
       outline.frustumCulled = false;
       this.scene.add(outline);
+      if (wear) this.worn.push({ mesh: outline, wear });
     }
-    this.face = model.parts.face as SkinnedMesh<BufferGeometry, ShaderMaterial>;
-    const names = this.face.morphTargetDictionary ?? {};
-    this.order = SHAPES.map((s) => names[s]);
+    this.face = model.parts.find((p) => p.kind === "face")?.mesh as SkinnedMesh<BufferGeometry, ShaderMaterial>;
 
     this.prop = new Mesh(new PlaneGeometry(1, 1), new MeshBasicMaterial({ transparent: true, alphaTest: 0.35, toneMapped: false }));
     this.prop.visible = false;
@@ -77,16 +89,21 @@ export class Figure {
     this.scene.add(this.prop);
   }
 
+  /** Shows what belongs to an outfit; one she doesn't have is her uniform. */
+  dress(outfit: string) {
+    const has = this.worn.some((w) => w.wear.includes(outfit));
+    for (const { mesh, wear } of this.worn) mesh.visible = wear.includes(has ? outfit : "uniform");
+  }
+
   /** Puts the actor's pose and face on the model. */
   step(actor: ModelActor, dt: number) {
     this.skeleton.solve(actor.shown);
     this.springs.step(dt, actor.wind, actor.moved);
     const { weights, blush } = actor.mimic;
-    const influence = this.face.morphTargetInfluences as number[];
-    this.order.forEach((at, i) => (influence[at] = weights[i]));
+    for (const { influence, order } of this.shaped) order.forEach((at, i) => (influence[at] = weights[i]));
     this.face.material.uniforms.blush.value = blush;
     const { head } = this.skeleton.joints;
-    actor.tall = head.bring(CROWN, v).y;
+    actor.tall = head.bring(this.crown, v).y;
     this.carry(actor.carried, dt);
   }
 
@@ -103,17 +120,24 @@ export class Figure {
     const piece = held && PROPS[held.what];
     prop.visible = Boolean(piece) && this.grip > 0;
     if (!held || !piece || !prop.visible) return;
-    const { Lhand, Rhand } = this.skeleton.joints;
-    const palmOf = (hand: Joint, s: number, out: Vector3) => out.set(0.085 * s, -0.02, 0).applyQuaternion(hand.turn).add(hand.at);
-    if (held.hand === "both") palmOf(Lhand, -1, v).add(palmOf(Rhand, 1, w)).multiplyScalar(0.5);
-    else if (held.hand === "L") palmOf(Lhand, -1, v);
-    else palmOf(Rhand, 1, v);
+    const { joints, fit } = this.skeleton;
     const [x, y, z] = held.off ?? [0, 0, 0];
-    prop.position.set(v.x + x, v.y + y, v.z + z);
+    prop.quaternion.identity();
+    if (held.worn) {
+      w.set(x, y, z);
+      joints[held.worn].bring(fit?.bring(w) ?? w, prop.position);
+      prop.quaternion.copy(joints[held.worn].turn);
+    } else {
+      const palmOf = (hand: Joint, s: number, out: Vector3) => out.set(0.085 * s, -0.02, 0).multiplyScalar(fit?.arms ?? 1).applyQuaternion(hand.turn).add(hand.at);
+      if (held.hand === "both") palmOf(joints.Lhand, -1, v).add(palmOf(joints.Rhand, 1, w)).multiplyScalar(0.5);
+      else if (held.hand === "L") palmOf(joints.Lhand, -1, v);
+      else palmOf(joints.Rhand, 1, v);
+      prop.position.set(v.x + x, v.y + y, v.z + z);
+    }
     const [u0, v0, u1, v1, aspect] = piece;
     const size = held.wide * smooth(this.grip);
     prop.scale.set(size, size / aspect, 1);
-    prop.rotation.z = ((held.turn ?? 0) * -Math.PI) / 180;
+    prop.rotateZ(((held.turn ?? 0) * -Math.PI) / 180);
     const { map } = prop.material;
     if (!map) {
       if (propsPicture) {
@@ -140,7 +164,6 @@ export class Figure {
   }
 }
 
-const CROWN = new Vector3(0, 1.935, 0);
 const v = new Vector3();
 const w = new Vector3();
 let propsPicture: Texture | null = null;

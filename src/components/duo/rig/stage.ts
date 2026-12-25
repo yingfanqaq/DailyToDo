@@ -260,14 +260,15 @@ export class Director {
   }
 
   /** One scene of their own choosing. */
-  async improvise(mood: "any" | "focus" | "sleepy" = "any") {
+  async improvise(mood: "any" | "focus" | "sleepy" = "any", month = new Date().getMonth() + 1) {
     if (!this.free) return;
     const { cast } = this.stage;
     const here = Object.keys(cast) as Who[];
     const who = here[Math.floor(this.roll() * here.length)];
     const actor = cast[who] as Performer;
-    const { habits, focus, sleepy } = actor.manner;
-    const own = mood === "focus" ? focus : mood === "sleepy" ? sleepy : habits;
+    const { habits, seasons, focus, sleepy } = actor.manner;
+    const now = seasons?.filter((s) => s.months.includes(month)).flatMap((s) => s.habits) ?? [];
+    const own = mood === "focus" ? focus : mood === "sleepy" ? sleepy : now.length && this.roll() < 0.2 ? now : habits;
     const together = mood === "any" && here.length === 2 && this.roll() < 0.45;
     const scene = together ? pick(SCENES[(cast.sheena as Performer).art] ?? SCENES.sheena, this.roll) : mood === "any" && this.roll() < 0.25 ? stroll(who) : solo(actor, pick(own, this.roll));
     this.busy = true;

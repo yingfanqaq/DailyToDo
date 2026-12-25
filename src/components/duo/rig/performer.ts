@@ -5,6 +5,8 @@ import type { MotionName, Self, Timing } from "./motions";
 
 /** How fast a new movement takes over from the old one (1/s). */
 const TAKEOVER = 9;
+/** Twice around her head and more, without much of a break. */
+const DIZZY = 4 * Math.PI;
 
 /**
  * Pose values that can be sent somewhere else at any moment: what is left of the old movement
@@ -68,6 +70,8 @@ export abstract class Performer<M extends Timing = Timing> {
   eyes: [x: number, y: number] | undefined;
   /** Called when a movement starts, for the face that goes with it. */
   onMotion: (() => void) | null = null;
+  /** Called when someone has led her eyes round and round for a while. */
+  onDizzy: (() => void) | null = null;
 
   protected motion: M;
   protected t: number;
@@ -79,10 +83,13 @@ export abstract class Performer<M extends Timing = Timing> {
   private round = 0;
   private goal: { x: number; name: MotionName; done?: () => void } | null = null;
   private done: (() => void) | undefined;
+  /** Which way she looked last, and how far that has gone around lately (radians). */
+  private bearing = 0;
+  private turned = 0;
 
   /** `art` is whose picture she is. */
   constructor(readonly who: Who, to: -1 | 0 | 1, readonly art: string, readonly manner: Manner, private readonly moves: (name: MotionName) => M) {
-    this.self = selfOf(manner, who, to);
+    this.self = selfOf(manner, who, to, art);
     this.tempo = manner.tempo ?? 1;
     this.motion = moves("stand");
     // Not in step with each other.
@@ -97,12 +104,27 @@ export abstract class Performer<M extends Timing = Timing> {
   get face(): Expression | undefined {
     return this.manner.faces?.[this.name] ?? this.motion.face?.[this.who];
   }
+  /** What her face does by itself during a movement, whatever else it should show. */
+  get mood(): Expression | undefined {
+    return this.motion.mood?.(this.t);
+  }
+  /** Where she looks, if not at the pointer. */
+  get glance(): [x: number, y: number] | undefined {
+    return this.motion.follow?.(this.t) ?? this.eyes;
+  }
+  get wink(): number {
+    return this.motion.wink?.(this.t) ?? 0;
+  }
   get walking() {
     return this.goal !== null;
   }
   /** Between two movements, and free to start another. */
   get idle() {
     return this.name === this.base && !this.goal;
+  }
+  /** Whether she covers her friend instead of the other way round. */
+  get front() {
+    return Boolean(this.motion.front?.(this.self));
   }
   get calm() {
     return Boolean(this.motion.calm);
@@ -144,6 +166,18 @@ export abstract class Performer<M extends Timing = Timing> {
     if (!going) this.start(name);
   }
 
+  private follow(dt: number) {
+    const { x, y } = this.look;
+    const bearing = Math.atan2(y, x);
+    const step = Math.atan2(Math.sin(bearing - this.bearing), Math.cos(bearing - this.bearing));
+    this.bearing = bearing;
+    if (Math.hypot(x, y) > 0.2) this.turned += step;
+    this.turned *= Math.exp(-0.4 * dt);
+    if (Math.abs(this.turned) < DIZZY) return;
+    this.turned = 0;
+    this.onDizzy?.();
+  }
+
   /** Moves time on by `dt` seconds. */
   protected advance(dt: number) {
     this.t += dt * this.tempo;
@@ -168,5 +202,6 @@ export abstract class Performer<M extends Timing = Timing> {
     }
     this.seen.x += (this.look.x - this.seen.x) * Math.min(1, dt * 5);
     this.seen.y += (this.look.y - this.seen.y) * Math.min(1, dt * 5);
+    this.follow(dt);
   }
 }

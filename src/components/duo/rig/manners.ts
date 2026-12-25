@@ -9,6 +9,8 @@ import { HIP, POCKET } from "./signature";
 export interface Manner {
   /** Little things she does when nothing else is going on; each is a few movements in a row. */
   habits: MotionName[][];
+  /** Some of them only make sense in certain months. */
+  seasons?: Array<{ months: number[]; habits: MotionName[][] }>;
   /** While the user works, and late in the evening. */
   focus: MotionName[][];
   sleepy: MotionName[][];
@@ -16,7 +18,7 @@ export interface Manner {
   gait: "walk" | "skip";
   arrive: MotionName[];
   /** What goes with the things that happen, when it is not what everyone does. */
-  cues?: Partial<Record<Cue, MotionName>>;
+  cues?: Partial<Record<Cue, MotionName | MotionName[]>>;
   /** Movements she does in her own way, and the face she makes for one, if not the usual. */
   moves?: Partial<Record<MotionName, Motion>>;
   faces?: Partial<Record<MotionName, Expression>>;
@@ -36,6 +38,43 @@ function rest(t: number, { hz, sway, hip = 0, tip = 0.2 }: { hz: number; sway: n
 }
 
 const own = (gait: Gait): Partial<Record<MotionName, Motion>> => ({ walk: walking(gait) });
+
+/** 鹿乃 on her own. */
+const SINGER_MANNER: Manner = {
+  habits: [
+    // On stage, more or less.
+    ["hum"], ["dance"], ["twirl", "peace"], ["groove"], ["mic"], ["guitar"], ["scales"], ["listen"], ["penlight"], ["countin", "groove"], ["compose"],
+    // For whoever is watching.
+    ["peek", "nod"], ["look", "wave"], ["hug"], ["fingerheart"], ["antlers"], ["selfie"], ["highfive"], ["reach", "star"], ["pose"],
+    // How she looks.
+    ["tuck"], ["curl"], ["ribbon"], ["glance", "nod"],
+    // And everything else.
+    ["rock"], ["bounce"], ["stretch"], ["sneeze"], ["strawberry"], ["tamagoyaki"], ["sushi"], ["fawn"], ["game"], ["compass"]
+  ],
+  seasons: [
+    { months: [11, 12, 1, 2], habits: [["chilly"], ["chilly", "cocoa"], ["cocoa"]] },
+    { months: [3, 4], habits: [["blossom"], ["blossom", "twirl"]] },
+    { months: [6, 7], habits: [["umbrella"], ["umbrella", "rock"]] },
+    { months: [7, 8, 9], habits: [["bug"], ["bug", "sigh"]] }
+  ],
+  focus: [["cocoa"], ["stretch"], ["hum"], ["compose"], ["listen"], ["fists"], ["hush"]],
+  sleepy: [["yawn"], ["hum"], ["radio"], ["fawn"], ["reach", "star"], ["lamp"]],
+  gait: "skip",
+  arrive: ["twirl", "look", "rock", "peace"],
+  cues: {
+    pat: ["shy", "rock", "bounce"],
+    jealous: "pout",
+    talk: "tell",
+    done: ["peace", "fingerheart", "slap"],
+    allDone: "dance",
+    levelUp: ["hug", "fingerheart"],
+    outfit: "pose",
+    song: ["mic", "dance", "guitar"],
+    focus: ["fists", "countin", "hush"],
+    welcome: ["wave", "bounce"],
+    goodnight: "bow"
+  }
+};
 
 const MANNERS: Record<string, Manner> = {
   sheena: {
@@ -294,22 +333,30 @@ const MANNERS: Record<string, Manner> = {
     faces: { peace: "beam", pose: "beam", mic: "sing", selfie: "beam" }
   },
 
-  // The same singer, built instead of drawn: she hums, tries out steps and looks for the camera.
-  mahoro3d: {
-    habits: [["hum"], ["dance"], ["twirl", "peace"], ["tuck"], ["peek", "nod"], ["rock"], ["look", "wave"], ["stretch"], ["eat"], ["pose"], ["hug"]],
-    focus: [["cocoa"], ["stretch"], ["hum"]],
-    sleepy: [["yawn"], ["hum"]],
-    gait: "skip",
-    arrive: ["twirl", "look", "rock"],
-    cues: { pat: "shy", jealous: "pout", talk: "tell", done: "peace", allDone: "dance", levelUp: "hug", outfit: "pose", song: "dance", focus: "cheer", welcome: "wave", goodnight: "bow" }
+  // The same singer as the user's own 鹿乃, built and drawn: she hums, tries out steps, looks for the
+  // camera, and gets hungry in between.
+  mahoro3d: SINGER_MANNER,
+  mahoro2d: {
+    ...SINGER_MANNER,
+    pep: 0.8,
+    stance: (t, me) =>
+      rest(t, { hz: 0.1, sway: 9, tip: 0.24 }, {
+        y: -5 * Math.max(0, wave(t, 0.5)) * smooth(wave(t, 0.05) * 3 - 0.6),
+        turn: 0.1 * wave(t, 0.07, 0.3),
+        L: { k: 0, a: 19 + 3 * wave(t, 0.24), e: -7, w: 8, z: 0 },
+        R: { k: 0, a: 19 + 3 * wave(t, 0.24, 0.1), e: -7, w: 8, z: 0 },
+        [me.to < 0 ? "r" : "l"]: { x: 4, t: 5 }
+      }),
+    moves: own({ length: 0.92, stride: 250, reach: 60, lift: 34, bounce: 19, swing: 24, hips: 15, lean: 1.4, sway: 3.4 })
   }
 };
 
 export const mannerOf = (art: string, who: Who): Manner => MANNERS[art] ?? MANNERS[who];
 
 /** What her movements get to know about her. */
-export const selfOf = (manner: Manner, who: Who, to: -1 | 0 | 1): Self => ({
+export const selfOf = (manner: Manner, who: Who, to: -1 | 0 | 1, art?: string): Self => ({
   who,
+  art,
   to,
   dir: 1,
   pep: manner.pep ?? (who === "mimi" ? 1 : 0),

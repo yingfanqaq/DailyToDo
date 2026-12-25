@@ -53,6 +53,16 @@ pub struct AppSettings {
     /// Who stands on the desktop: "both", "sheena", "mimi" or "off". Only the desktop app shows them.
     #[serde(default = "default_desktop_pet")]
     pub desktop_pet: String,
+    /// 鹿乃 as a model ("3d") or as a drawing ("2d"), in the main window and on the desktop.
+    #[serde(default = "default_home_figure")]
+    pub home_figure: String,
+    #[serde(default = "default_pet_figure")]
+    pub pet_figure: String,
+    /// The same for couples that come as models.
+    #[serde(default = "default_home_figure")]
+    pub home_pair_figure: String,
+    #[serde(default = "default_home_figure")]
+    pub pet_pair_figure: String,
     /// How often they speak up on their own: "lively", "normal" or "quiet" (never).
     #[serde(default = "default_pet_chatter")]
     pub pet_chatter: String,
@@ -91,6 +101,12 @@ fn default_sound_volume() -> i64 {
 }
 fn default_desktop_pet() -> String {
     "both".to_string()
+}
+fn default_home_figure() -> String {
+    "3d".to_string()
+}
+fn default_pet_figure() -> String {
+    "2d".to_string()
 }
 fn default_pet_chatter() -> String {
     "normal".to_string()
@@ -158,6 +174,10 @@ impl Default for AppSettings {
             music_query: default_music_query(),
             sound_volume: default_sound_volume(),
             desktop_pet: default_desktop_pet(),
+            home_figure: default_home_figure(),
+            pet_figure: default_pet_figure(),
+            home_pair_figure: default_home_figure(),
+            pet_pair_figure: default_home_figure(),
             pet_chatter: default_pet_chatter(),
             adaptive_capacity: true,
             day_start_hour: default_day_start_hour(),

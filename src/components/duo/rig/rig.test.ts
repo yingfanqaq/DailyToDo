@@ -9,12 +9,13 @@ import { MOTIONS, type MotionName, motionOf } from "./motions";
 import { curve } from "./pose";
 import { dress, lookOf, PROPS } from "./rigs";
 import { OWN } from "./signature";
+import { SINGER } from "./singer";
 import { GROUND, type Skin } from "./skin";
 
 const GIRLS: Who[] = ["sheena", "mimi"];
-const NAMES = [...Object.keys(MOTIONS), ...Object.keys(OWN)] as MotionName[];
-/** Those who were drawn; the built one has tests of her own. */
-const DRAWN = Object.keys(COUPLES).filter((key) => !COUPLES[key].model);
+const NAMES = [...Object.keys(MOTIONS), ...Object.keys(OWN), ...Object.keys(SINGER)] as MotionName[];
+/** Those who were drawn first; whoever is built has tests of her own as well. */
+const DRAWN = Object.keys(COUPLES).filter((key) => !COUPLES[key].solo);
 const FRAME = 1 / 60;
 
 const run = (actor: Actor, skin: Skin, seconds: number, each?: () => void, frame = FRAME) => {
@@ -56,8 +57,8 @@ it("has a rig for every outfit in the shop, and every prop a movement uses", asy
 describe("a body in motion", () => {
   /** What everyone does, and what only she does. */
   const movesOf = (art: string, who: Who) => {
-    const { habits, focus, sleepy, arrive, cues } = mannerOf(art, who);
-    return new Set([...(Object.keys(MOTIONS) as MotionName[]), ...[...habits, ...focus, ...sleepy].flat(), ...arrive, ...Object.values(cues ?? {})]);
+    const { habits, seasons = [], focus, sleepy, arrive, cues } = mannerOf(art, who);
+    return new Set([...(Object.keys(MOTIONS) as MotionName[]), ...[...habits, ...seasons.flatMap((s) => s.habits), ...focus, ...sleepy, ...Object.values(cues ?? {})].flat(), ...arrive]);
   };
   const inOnePiece = (couple: string, who: Who, outfit: string, names: Iterable<MotionName>) => {
     const { skin } = dress(couple, who, outfit);
@@ -81,6 +82,8 @@ describe("a body in motion", () => {
   it.each(DRAWN.slice(1))("stays in one piece whatever the girls of %s do", (couple) => {
     for (const who of GIRLS) inOnePiece(couple, who, "uniform", movesOf(girlOf(couple, who).art, who));
   });
+
+  it("stays in one piece when she was taken apart into layers", () => inOnePiece("mahoro2d", "mimi", "uniform", movesOf("mahoro2d", "mimi")));
 
   it("keeps the feet on the ground while she stands, and lifts them when she jumps", () => {
     const { skin } = dress("kimishinu", "mimi", "uniform");
@@ -142,6 +145,26 @@ it("goes back to what she was doing after a movement, and says so once", () => {
   expect([actor.name, over]).toEqual(["hum", 1]);
   run(actor, skin, 8);
   expect(actor.name).toBe("read");
+});
+
+it("gets dizzy from a pointer that keeps circling, and from nothing else", () => {
+  const { skin } = dress("mahoro2d", "mimi", "uniform");
+  const lead = (turns: number, seconds: number, way = 1) => {
+    const actor = new Actor("mimi", 0, "mahoro2d");
+    let dizzy = 0;
+    actor.onDizzy = () => dizzy++;
+    let t = 0;
+    run(actor, skin, seconds, () => {
+      t += FRAME;
+      const a = (t / seconds) * turns * Math.PI * 2 * (way || Math.sign(Math.sin(t * 6)));
+      actor.look = { x: 0.8 * Math.cos(a), y: 0.8 * Math.sin(a) };
+    });
+    return dizzy;
+  };
+  expect(lead(4, 3)).toBeGreaterThan(0);
+  expect(lead(-4, 3)).toBeGreaterThan(0);
+  expect(lead(1, 3)).toBe(0);
+  expect(lead(4, 30)).toBe(0);
 });
 
 it("draws curves through their points without shooting past them", () => {

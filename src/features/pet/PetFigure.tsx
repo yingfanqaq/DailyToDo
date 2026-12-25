@@ -2,12 +2,9 @@ import { type PointerEvent, useEffect, useRef } from "react";
 import type { Expression } from "../../components/duo/Face";
 import { girlOf } from "../../components/duo/cast";
 import { Body } from "../../components/duo/Body";
+import { MARKS } from "../../components/duo/marks";
 import type { Performer } from "../../components/duo/rig/performer";
-import type { MotionName } from "../../components/duo/rig/motions";
 import { GROUND } from "../../components/duo/rig/skin";
-
-/** What floats over her head while she does something. */
-const MARKS: Partial<Record<MotionName, string>> = { sleep: "z z", hum: "♪", dance: "♫", think: "…", eat: "♡" };
 
 /** She is there all day, so she makes do with fewer frames when nothing much happens. */
 const RATES: [number, number] = [20, 60];

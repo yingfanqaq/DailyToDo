@@ -4,9 +4,10 @@ import { useGaze } from "../gaze";
 import { Actor } from "./actor";
 import { join } from "./clock";
 import { type Frame, type Layer, onArrival, Painter } from "./gl";
+import { LiveFace } from "./live";
 import type { Performer } from "./performer";
 import { dress, PROPS_PICTURE } from "./rigs";
-import { GROUND, MIDDLE } from "./skin";
+import { GROUND, MIDDLE, type Skin } from "./skin";
 
 /** The area of the drawing a canvas shows: room for raised arms, jumps and swinging hair. */
 const FRAME: Frame = [-120, -190, 1264, 1750];
@@ -15,6 +16,17 @@ const RATES: [calm: number, lively: number] = [30, 60];
 /** How fast her eyes catch up with the pointer (1/s); her head comes after them. */
 const GLANCE = 14;
 const calmly = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** What lies over her hair. */
+const CROWN = ["browL", "browR", "ahoge", "bowL", "bowR"] as const;
+
+/** The layers of a face taken apart, from the skin up. */
+function faceOf(own: LiveFace, skin: Skin, head: string): Layer[] {
+  const eye = (side: "L" | "R"): Layer[] =>
+    own.lids[side] === "open" ? [[`ball${side}`, head], [`iris${side}`, head, 1, skin.clipOf(side)], [`lid${side}`, head]] : [[`lid${side}`, head]];
+  const { blush } = own;
+  return [["base", head], ["blush", head, Math.min(1, blush) * Math.min(1, 2 - blush)], ...(blush > 1 ? ([["flush", head, Math.min(1, blush - 1)]] as Layer[]) : []), ...eye("L"), ...eye("R"), ["mouth", head]];
+}
 
 /** Her movements for as long as the component lives. */
 export function useActor(make: () => Actor): Actor {
@@ -47,8 +59,8 @@ export function Puppet({ actor, couple, outfit, expression, talking = false, sca
   const front = useRef<HTMLCanvasElement>(null);
   const face = useRef<SVGSVGElement>(null);
   const shade = useRef<HTMLDivElement>(null);
-  const live = useRef({ talking, rates, scale });
-  live.current = { talking, rates, scale };
+  const live = useRef({ talking, rates, scale, expression });
+  live.current = { talking, rates, scale, expression };
   const [failed, setFailed] = useState(false);
 
   const eyes = useRef<SVGGElement>(null);
@@ -58,6 +70,9 @@ export function Puppet({ actor, couple, outfit, expression, talking = false, sca
 
   useEffect(() => {
     const { skin, head, body } = worn;
+    /** Her own face, if she was taken apart; everyone else has one drawn in between the canvases. */
+    const own = skin.head.live ? new LiveFace(actor.art) : null;
+    if (own) skin.live = own;
     const f = front.current?.getContext("2d");
     if (!back.current || !f) return;
     const canvas = back.current;
@@ -74,10 +89,18 @@ export function Puppet({ actor, couple, outfit, expression, talking = false, sca
     const gaze = { x: 0, y: 0 };
     /** How far her eyes still have to go. */
     const astray = () => {
-      const [x, y] = actor.eyes ?? [actor.look.x, actor.look.y];
+      const [x, y] = actor.glance ?? [actor.look.x, actor.look.y];
       return { x: x - gaze.x, y: y - gaze.y };
     };
 
+    /** Her shadow stays on the ground and gets smaller when she jumps. */
+    const lower = () => {
+      const up = Math.min(1, Math.max(0, actor.height / -260));
+      if (!shade.current || up === high) return;
+      high = up;
+      shade.current.style.transform = `translateX(-50%) scale(${1 - 0.4 * up})`;
+      shade.current.style.opacity = String(1 - 0.75 * up);
+    };
     const draw = () => {
       const { L, R } = actor.arms;
       const { held } = actor;
@@ -91,6 +114,8 @@ export function Puppet({ actor, couple, outfit, expression, talking = false, sca
       const before = (z: number) => !behind(z) && z < 0.5;
       const under: Layer[] = [
         ["back", head],
+        ["tailL", head],
+        ["tailR", head],
         ...(behind(L) ? arm("L") : []),
         ...(behind(R) ? arm("R") : []),
         ["legL", body],
@@ -99,11 +124,19 @@ export function Puppet({ actor, couple, outfit, expression, talking = false, sca
         ...(held && !held.over ? props : []),
         ...(before(L) ? arm("L") : []),
         ...(before(R) ? arm("R") : []),
+        ...(own ? faceOf(own, skin, head) : []),
         ["front", head],
-        ["hat", body]
+        ["hat", body],
+        ...CROWN.map((part): Layer => [part, head])
       ];
       const over: Layer[] = [...(held?.over ? props : []), ...(L > 0.5 ? arm("L") : []), ...(R > 0.5 ? arm("R") : [])];
       painter.pose();
+      if (own) {
+        painter.paint([...under, ...over]);
+        lower();
+        frameRef?.current?.(actor);
+        return;
+      }
       // What is in front of her face is rare, so it is copied from the same canvas.
       const covering = over.length > 0 && painter.paint(over);
       if (covering || !empty) f.clearRect(0, 0, f.canvas.width, f.canvas.height);
@@ -120,18 +153,14 @@ export function Puppet({ actor, couple, outfit, expression, talking = false, sca
         eyes.current?.style.setProperty("--gx", gaze.x.toFixed(2));
         eyes.current?.style.setProperty("--gy", gaze.y.toFixed(2));
       }
-      const up = Math.min(1, Math.max(0, actor.height / -260));
-      if (shade.current && up !== high) {
-        high = up;
-        shade.current.style.transform = `translateX(-50%) scale(${1 - 0.4 * up})`;
-        shade.current.style.opacity = String(1 - 0.75 * up);
-      }
+      lower();
       frameRef?.current?.(actor);
     };
 
     if (calmly()) {
       // One still picture, as soon as there is something to draw.
       const still = () => {
+        own?.step(0, live.current.expression, { x: 0, y: 0 }, false);
         actor.step(0, skin, false);
         draw();
       };
@@ -145,6 +174,7 @@ export function Puppet({ actor, couple, outfit, expression, talking = false, sca
     const run = (now: number) => {
       const dt = Math.min(0.1, Math.max(0, now - last) / 1000);
       last = now;
+      own?.step(dt, actor.mood ?? live.current.expression, gaze, live.current.talking, actor.wink);
       actor.step(dt, skin, live.current.talking);
       const { x, y } = astray();
       const catchUp = 1 - Math.exp(-GLANCE * dt);
@@ -170,6 +200,7 @@ export function Puppet({ actor, couple, outfit, expression, talking = false, sca
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const size = { width: Math.round(w * scale * dpr), height: Math.round(h * scale * dpr) };
   const box = { left: `calc(50% + ${(x - MIDDLE) * scale}px)`, bottom: (GROUND - (y + h)) * scale, width: w * scale, height: h * scale } as const;
+  const drawn = !worn.skin.head.live;
   if (failed) return null;
   return (
     <>
@@ -189,10 +220,10 @@ export function Puppet({ actor, couple, outfit, expression, talking = false, sca
         aria-hidden
       >
         <g ref={eyes} className="duo-puppet">
-          <Face couple={couple} who={who} expression={expression} talking={talking} />
+          {drawn && <Face couple={couple} who={who} expression={expression} talking={talking} />}
         </g>
       </svg>
-      <canvas ref={front} {...size} className="pointer-events-none absolute max-w-none" style={box} />
+      <canvas ref={front} {...(drawn ? size : { width: 1, height: 1 })} className="pointer-events-none absolute max-w-none" style={box} />
     </>
   );
 }

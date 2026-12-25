@@ -406,6 +406,103 @@ html.pet-window #root {
   }
 }
 
+/* What a song of hers turns the view into, see SongScene. */
+.song-scene {
+  animation: song-in 0.7s ease-out;
+}
+.song-second {
+  transform-origin: 150px 106px;
+  animation: song-turn 60s steps(60) infinite;
+}
+.song-beam {
+  transform-origin: 50% 0;
+  animation: song-sway 6.4s ease-in-out infinite;
+}
+.song-sway {
+  animation: song-sway 1.25s ease-in-out infinite;
+}
+.song-ripple {
+  animation: song-ripple 1.8s ease-out infinite;
+}
+.song-rain {
+  animation: song-rain 1s linear infinite;
+}
+.song-shoot {
+  opacity: 0;
+  animation: song-shoot 6.8s ease-in infinite;
+}
+.song-sweep {
+  transform-origin: 252px 95px;
+  animation: song-sweep 7s ease-in-out infinite;
+}
+.song-wave {
+  animation: song-wave 5s ease-in-out infinite;
+}
+@keyframes song-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes song-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes song-sway {
+  0%,
+  100% {
+    transform: rotate(-7deg);
+  }
+  50% {
+    transform: rotate(7deg);
+  }
+}
+@keyframes song-ripple {
+  from {
+    opacity: 0.9;
+    transform: scale(0.2);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.15);
+  }
+}
+@keyframes song-rain {
+  to {
+    transform: translate(-64px, 290px);
+  }
+}
+@keyframes song-shoot {
+  0%,
+  82% {
+    opacity: 0;
+    transform: translate(40px, -20px);
+  }
+  86% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-90px, 46px);
+  }
+}
+@keyframes song-sweep {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: rotate(-9deg);
+  }
+  50% {
+    opacity: 1;
+    transform: rotate(13deg);
+  }
+}
+@keyframes song-wave {
+  50% {
+    transform: translateX(20px);
+  }
+}
+
 /* The companion at work: bouncing dots while it thinks, a caret while it talks. */
 @keyframes thinking-hop {
   0%,

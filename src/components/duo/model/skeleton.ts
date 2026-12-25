@@ -1,5 +1,6 @@
 import { type Bone, Matrix4, type Object3D, Quaternion, Vector3 } from "three";
 import { clamp, smooth } from "../rig/pose";
+import type { Fit } from "./body";
 import type { ArmKey, LegKey, Pose, PoseKey } from "./pose";
 
 const DEG = Math.PI / 180;
@@ -133,7 +134,8 @@ export class Skeleton {
   private readonly pelvis: { frame: Matrix4 };
   private readonly body = new Quaternion();
 
-  constructor(bones: Record<string, Bone>) {
+  /** `fit` is for bodies other than the one movements are written for. */
+  constructor(bones: Record<string, Bone>, readonly fit: Fit | null = null) {
     const bone = (name: string) => {
       const found = bones[`ValveBipedBip01_${name}`];
       if (!found) throw new Error(`No bone ${name}`);
@@ -174,12 +176,13 @@ export class Skeleton {
   solve(p: Pose) {
     const j = this.joints;
     const { body } = this;
+    const size = this.fit?.legs ?? 1;
     euler(body, 0, p.yaw, 0);
 
     const { hips, waist, chest, neck, head } = j;
-    hips.at.set(p.hx, p.hy, p.hz).add(hips.rest).applyQuaternion(body);
+    hips.at.set(p.hx, p.hy, p.hz).multiplyScalar(size).add(hips.rest).applyQuaternion(body);
     hips.at.x += p.x;
-    hips.at.y += p.y;
+    hips.at.y += p.y * size;
     hips.at.z += p.z;
     hips.turn.copy(body).multiply(euler(q1, p.hp, p.hw, p.hr));
     waist.carry().turn.copy(hips.turn).multiply(euler(q1, p.bp * 0.45, p.bw * 0.45, p.br * 0.45));
@@ -204,6 +207,7 @@ export class Skeleton {
     const onHead = clamp(v("head"));
     const onHips = clamp(v("hips"));
     a1.set(s * v("x"), v("y"), v("z"));
+    this.fit?.bring(a1);
     chest.bring(a1, goal);
     if (onHead > 0) goal.lerp(head.bring(a1, goal2), onHead);
     if (onHips > 0) goal.lerp(hips.bring(a1, goal2), onHips);
@@ -276,21 +280,22 @@ export class Skeleton {
     const v = (key: LegKey) => p[(side + key) as PoseKey];
     const { [`${side}thigh` as const]: thigh, [`${side}calf` as const]: calf, [`${side}foot` as const]: foot, [`${side}toe` as const]: toe } = this.joints;
     const { body } = this;
+    const size = this.fit?.legs ?? 1;
     foot.turn.copy(body).multiply(euler(q1, v("p"), s * v("t"), 0));
     // The foot turns around its ball.
     goal.copy(toe.rest);
-    goal.x += s * v("x");
-    goal.y += v("y");
-    goal.z += v("z");
+    goal.x += s * v("x") * size;
+    goal.y += v("y") * size;
+    goal.z += v("z") * size;
     goal.applyQuaternion(body);
     goal.x += p.x;
-    goal.y += p.y;
+    goal.y += p.y * size;
     goal.z += p.z;
     goal.add(a1.copy(foot.rest).sub(toe.rest).applyQuaternion(foot.turn));
 
     thigh.carry();
-    // Sitting on the floor her legs are under the skirt, where there is no room for all of them.
-    thigh.bone.scale.setScalar(1 - 0.99 * smooth((-p.hy - 0.55) / 0.2));
+    // Sitting on the floor 鹿乃's legs are under the skirt, where there is no room for all of them.
+    if (!this.fit) thigh.bone.scale.setScalar(1 - 0.99 * smooth((-p.hy - 0.55) / 0.2));
     pole.set(s * (v("k") + 0.5 * sin(v("t") * DEG)), 0, 1).normalize().applyQuaternion(body);
     reach(thigh.at, goal, calf.rest.distanceTo(thigh.rest), foot.rest.distanceTo(calf.rest), pole);
     const straight = (joint: Joint, way: Vector3) => {

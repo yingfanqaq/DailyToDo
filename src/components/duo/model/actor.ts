@@ -6,12 +6,15 @@ import { GROUND } from "../rig/skin";
 import { Mimic } from "./faces";
 import { type Move, moveOf, PER_METRE } from "./moves";
 import { type Pose, POSE_KEYS, type PoseKey, poseOf, REST } from "./pose";
+import { waysOf } from "./ways";
 
 /** Someone who was built instead of drawn. Knows her pose and her face; `Figure` puts them on the model. */
 export class ModelActor extends Performer<Move> {
-  readonly mimic = new Mimic();
+  readonly mimic: Mimic;
   /** How high her head is right now, in metres. */
   tall = 1.93;
+  /** Where her eyes are when she stands. */
+  readonly eyeline: number;
   /** What pushes hair and clothes about, in metres a second. */
   readonly wind = { x: 0, y: 0 };
   /** How far she has walked since the last frame, in metres. */
@@ -20,15 +23,18 @@ export class ModelActor extends Performer<Move> {
   private readonly target: Pose = { ...REST };
   private readonly pose = new Takeover<PoseKey>(POSE_KEYS, REST);
 
-  constructor(who: Who, to: -1 | 0 | 1 = 0) {
-    super(who, to, "mahoro3d", mannerOf("mahoro3d", who), moveOf);
+  constructor(who: Who, to: -1 | 0 | 1, art: string) {
+    super(who, to, art, mannerOf(art, who), (name) => moveOf(name, art));
+    const { looks, eyes } = waysOf(art);
+    this.mimic = new Mimic(looks);
+    this.eyeline = eyes;
   }
 
   get shown(): Pose {
     return this.pose.shown;
   }
   get carried() {
-    return this.motion.carried?.(this.t) ?? null;
+    return this.motion.carried?.(this.t, this.self) ?? null;
   }
   get top() {
     return GROUND - this.tall * PER_METRE;
@@ -67,7 +73,7 @@ export class ModelActor extends Performer<Move> {
     wind.y *= calm;
 
     // Her head is on the way already, so the eyes only go the rest of it.
-    const [x, y] = this.eyes ?? [this.look.x - seen.x * 0.45 * gaze, this.look.y - seen.y * 0.4 * gaze];
-    this.mimic.step(dt, expression, { x, y }, talking, this.motion.wink?.(this.t));
+    const [x, y] = this.glance ?? [this.look.x - seen.x * 0.45 * gaze, this.look.y - seen.y * 0.4 * gaze];
+    this.mimic.step(dt, this.mood ?? expression, { x, y }, talking, this.wink);
   }
 }

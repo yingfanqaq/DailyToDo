@@ -1,27 +1,12 @@
 import { type Bone, Quaternion, Vector3 } from "three";
 import { clamp, smooth } from "../rig/pose";
-import { Joint, type JointName, type Skeleton } from "./skeleton";
-
-/** One strand: what it hangs from, its bones, and where its loose end is in the T-pose. */
-interface Strand {
-  from: JointName;
-  bones: string[];
-  tail: [x: number, y: number, z: number];
-  /** How strongly it goes back into shape, how fast it calms down, and how heavy it is. */
-  stiff: number;
-  drag: number;
-  weight: number;
-  /** How far each bone may bend away, in degrees. */
-  most: number;
-  /** How thick it is where it touches her. */
-  thick?: number;
-  /** Cloth that lies on her legs and goes up with them. */
-  skirt?: boolean;
-}
+import type { Block, Strand } from "./body";
+import { Joint, type Skeleton } from "./skeleton";
 
 const both = (make: (side: "L" | "R", s: 1 | -1) => Strand): Strand[] => [make("L", 1), make("R", -1)];
 
-const STRANDS: Strand[] = [
+/** 鹿乃's own; other models bring theirs along. */
+export const STRANDS: Strand[] = [
   ...both((S, s) => ({ from: "head", bones: [`Twintail_${S}`, `Twintail_002_${S}`, `Twintail_004_${S}`], tail: [s * 0.5, 0.52, -0.37], stiff: 1.5, drag: 0.16, weight: 0.5, most: 55, thick: 0.05 })),
   ...both((S, s) => ({ from: "head", bones: [`SideHair_${S}`, `SideHair1_${S}`], tail: [s * 0.045, 1.53, 0.115], stiff: 2.4, drag: 0.2, weight: 0.3, most: 26 })),
   { from: "head", bones: ["FrontHair"], tail: [0, 1.72, 0.18], stiff: 5, drag: 0.22, weight: 0.1, most: 9 },
@@ -43,8 +28,7 @@ const STRANDS: Strand[] = [
   { from: "lthigh", bones: ["LegasdRibbon_R", "LegadRibbon2_R"], tail: [-0.151, 0.59, 0.05], stiff: 0.8, drag: 0.08, weight: 1, most: 50 }
 ];
 
-/** What hair and skirt cannot go through: from one point of the T-pose to another, and how wide. */
-const SOLID: Array<[from: JointName, a: [number, number, number], b: [number, number, number], wide: number]> = [
+export const SOLID: Block[] = [
   ["head", [0, 1.73, 0.01], [0, 1.73, 0.01], 0.14],
   ["chest", [0, 1.46, 0.03], [0, 1.24, 0.04], 0.13],
   ["hips", [0, 1.12, 0.03], [0, 1.0, 0.03], 0.17],
@@ -90,6 +74,8 @@ class Link {
     const rest = axis.copy(way);
     if (strand.skirt && up === this.skeleton.joints.hips) this.drape(rest);
     rest.applyQuaternion(up.turn);
+    // Below the first fold the cloth hangs down again, whatever holds it up there.
+    if (strand.skirt && up !== this.skeleton.joints.hips) rest.lerp(w.copy(way).applyQuaternion(this.skeleton.joints.hips.turn), 0.8).normalize();
     if (this.fresh) {
       this.fresh = false;
       end.copy(rest).multiplyScalar(long).add(joint.at);
@@ -116,7 +102,7 @@ class Link {
       end.copy(v).multiplyScalar(long).add(joint.at);
     }
     v.copy(end).sub(joint.at).normalize();
-    joint.turn.setFromUnitVectors(rest, v).multiply(up.turn);
+    joint.turn.setFromUnitVectors(w.copy(way).applyQuaternion(up.turn), v).multiply(up.turn);
     joint.write();
   }
 
@@ -182,8 +168,8 @@ export class Springs {
   private readonly push = new Vector3();
   private left = 0;
 
-  constructor(skeleton: Skeleton, bones: Record<string, Bone>) {
-    for (const strand of STRANDS) {
+  constructor(skeleton: Skeleton, bones: Record<string, Bone>, strands: Strand[], solid: Block[]) {
+    for (const strand of strands) {
       let up = skeleton.joints[strand.from];
       strand.bones.forEach((name, i) => {
         const next = strand.bones[i + 1];
@@ -193,7 +179,7 @@ export class Springs {
         up = link.as;
       });
     }
-    this.solid = SOLID.map(([from, a, b, wide]) => new Solid(skeleton.joints[from], a, b, wide));
+    this.solid = solid.map(([from, a, b, wide]) => new Solid(skeleton.joints[from], a, b, wide));
   }
 
   /** `wind` is a push from outside in metres a second; `moved` is how far she has walked, which the hair has yet to notice. */

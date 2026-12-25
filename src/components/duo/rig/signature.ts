@@ -4,7 +4,7 @@ import { type ArmKey, clamp, curve, smooth, wave } from "./pose";
 type Hand = Partial<Record<ArmKey, number>>;
 
 /** A hand at (x, y): outwards from the middle, and in front of the face unless told otherwise. */
-const at = (x: number, y: number, z = 1): Hand => ({ k: 1, a: 16, x, y, z });
+export const at = (x: number, y: number, z = 1): Hand => ({ k: 1, a: 16, x, y, z });
 /** On her hip, elbow out. */
 export const HIP: Hand = { k: 0, a: 56, e: -106, w: -10 };
 /** In the pocket of her skirt. */
@@ -13,7 +13,7 @@ export const POCKET: Hand = { k: 0, a: 25, e: -31, w: 2 };
 const near = (me: Self): "l" | "r" => (sideOf(me) > 0 ? "r" : "l");
 const far = (me: Self): "l" | "r" => (sideOf(me) > 0 ? "l" : "r");
 /** Something that lies in both hands, or in one, and grows out of nowhere in `rise` seconds. */
-const carried = (what: Prop, size: number, place: (t: number, me: Self) => { x: number; y: number; turn?: number; over?: boolean }, length: number) => (t: number, me: Self): Held | null => {
+export const carried = (what: Prop, size: number, place: (t: number, me: Self) => { x: number; y: number; turn?: number; over?: boolean }, length: number) => (t: number, me: Self): Held | null => {
   const k = hold(t, length, 0.4, 0.35);
   return k < 0.05 ? null : { what, size: size * (0.4 + 0.6 * k), ...place(t, me) };
 };
@@ -447,6 +447,7 @@ export const OWN = {
   /** よしよし: a hand on her friend's head. */
   stroke: {
     eyes: (me) => [me.to * 0.9, 0],
+    front: () => true,
     length: 3.2,
     once: true,
     face: { mimi: "soft", sheena: "soft" },

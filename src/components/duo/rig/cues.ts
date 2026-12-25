@@ -24,6 +24,9 @@ export function movesFor(cue: Cue, by: Who, cast: Partial<Record<Who, Performer>
   const moves = MOVES[cue];
   if (!moves) return {};
   const other: Who = by === "mimi" ? "sheena" : "mimi";
-  const own = (who: Who) => cast[who]?.manner.cues?.[cue];
+  const own = (who: Who) => {
+    const way = cast[who]?.manner.cues?.[cue];
+    return Array.isArray(way) ? way[Math.floor(Math.random() * way.length)] : way;
+  };
   return { [by]: own(by) ?? moves.by, [other]: (SHARED.includes(cue) ? own(other) : undefined) ?? moves.other?.[other] };
 }

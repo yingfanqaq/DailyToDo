@@ -32,3 +32,7 @@ backups/
 
 # 鹿乃まほろ 的 3D 模型：作者不允许二次分发，只留在本机
 src/assets/duo/mahoro/
+# 其他角色的 3D 模型：来自不同作者，同样只留在本机
+src/assets/duo/built/
+# 上面这些模型的原始文件副本和转换脚本（同样不能公开）
+/models/

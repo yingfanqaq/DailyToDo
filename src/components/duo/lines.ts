@@ -1,4 +1,6 @@
-import { DEFAULT_COUPLE, placed } from "./cast";
+import { baseOf, placed } from "./cast";
+import type { Expression } from "./Face";
+import type { MotionName } from "./rig/motions";
 import { m, s, SCRIPTS } from "./scripts";
 
 /** The two places in a couple, see `cast.ts`. */
@@ -9,9 +11,16 @@ export interface Line {
   who: Who;
   ja: string;
   zh: string;
+  /** What she does and how she looks while she says it, if not what goes with the occasion. */
+  move?: MotionName;
+  face?: Expression;
+  /** The song that brought it to mind, see `songs.ts`. */
+  song?: string;
 }
 
-export type Cue = "pat" | "jealous" | "talk" | "focus" | "done" | "allDone" | "song" | "outfit" | "levelUp" | "welcome" | "picked" | "goodnight";
+/** What only some can be played with: a hand to hit, circles around her head, changing between drawn and built. */
+export type Play = "slap" | "dizzy" | "flat" | "round";
+export type Cue = "pat" | "jealous" | "talk" | "focus" | "done" | "allDone" | "song" | "outfit" | "levelUp" | "welcome" | "picked" | "goodnight" | Play;
 
 export interface Moment {
   /** Local hour, month and day of the month. */
@@ -34,8 +43,16 @@ export interface Script {
   jealous: Record<Who, Line[]>;
   /** Small exchanges between the two. */
   talks: Talk[];
-  cues: Record<Exclude<Cue, "pat" | "jealous" | "talk">, Leveled[]>;
+  /** Small talk that her songs brought up, see `songs.ts`. */
+  songs?: Talk[];
+  cues: Record<Exclude<Cue, "pat" | "jealous" | "talk" | Play>, Leveled[]>;
+  plays?: Record<Play, Line[]>;
 }
+
+const PLAYS: readonly Cue[] = ["slap", "dizzy", "flat", "round"] satisfies Play[];
+const isPlay = (cue: Cue): cue is Play => PLAYS.includes(cue);
+/** How often small talk is about a song, if there are any. */
+const SINGING = 0.35;
 
 const PAT: Script["pat"] = {
   sheena: [
@@ -69,10 +86,10 @@ const JEALOUS: Script["jealous"] = {
   mimi: [m("シーナばっかり、ずるーい！", "只顾着席那，好狡猾～！"), m("シーナのとなりは、ゆずらないもん！", "席那旁边的位置，我才不让呢！")]
 };
 
-type Hours = "morning" | "day" | "evening" | "late";
+export type Hours = "morning" | "day" | "evening" | "late";
 export const hoursOf = (hour: number): Hours => (hour < 5 ? "late" : hour < 11 ? "morning" : hour < 18 ? "day" : "evening");
 
-interface Talk {
+export interface Talk {
   level: number;
   lines: Line[];
   at?: Hours[];
@@ -139,7 +156,7 @@ const CUES: Script["cues"] = {
   levelUp: [[1, m("もっと{仲良|なかよ}しになった！", "我们变得更要好啦！")], [1, s("これからも、よろしくね。", "以后也请多关照。")]]
 };
 
-const scriptOf = (couple = DEFAULT_COUPLE): Script => SCRIPTS[couple] ?? { pat: PAT, jealous: JEALOUS, talks: TALKS, cues: CUES };
+const scriptOf = (couple?: string): Script => SCRIPTS[baseOf(couple)] ?? { pat: PAT, jealous: JEALOUS, talks: TALKS, cues: CUES };
 
 let recent: string[] = [];
 
@@ -157,11 +174,17 @@ function talksNow(talks: Talk[], { hour, month, day, level }: Moment): Talk[] {
   return today.length ? today : open.filter((t) => !t.dates);
 }
 
-/** What gets said for a cue; `about` is the girl it is about. */
+/** What gets said for a cue; `about` is the girl it is about. Empty for games she does not know. */
 export function linesFor(cue: Cue, about: Who, now: Moment): Line[] {
   const who = placed(now.couple, about);
-  const { pat, jealous, talks, cues } = scriptOf(now.couple);
-  if (cue === "talk") return pick(talksNow(talks, now), (t) => t.lines[0].ja).lines;
+  const { pat, jealous, talks, songs = [], cues, plays } = scriptOf(now.couple);
+  if (isPlay(cue)) return plays ? [pick(plays[cue], (l) => l.ja)] : [];
+  if (cue === "talk") {
+    const small = talksNow(talks, now);
+    // On a holiday that comes first.
+    const sung = small[0].dates || Math.random() > SINGING ? [] : talksNow(songs, now);
+    return pick(sung.length ? sung : small, (t) => t.lines[0].ja).lines;
+  }
   if (cue === "jealous") return [pick(jealous[who], (l) => l.ja)];
   const pool = cue === "pat" ? pat[who] : cues[cue];
   return [pick(pool.filter(([level]) => level <= now.level), ([, l]) => l.ja)[1]];
@@ -177,6 +200,9 @@ export function lineBook(couple?: string): Array<{ level: number; lines: Line[] 
     ...Object.values(cues).flatMap((pool) => pool.map(([level, line]) => ({ level, lines: [line] })))
   ].sort((a, b) => a.level - b.level);
 }
+
+/** Milliseconds until the next line: scenes of a song take their time, so that she can finish her movements. */
+export const pauseAfter = (line: Line) => (line.song ? 4400 : line.move ? 3600 : 2700);
 
 /** Splits "{撫|な}でて" into text and readings. */
 export function parseRuby(ja: string): Array<{ text: string; reading?: string }> {

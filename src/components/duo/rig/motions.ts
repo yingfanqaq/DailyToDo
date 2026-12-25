@@ -1,6 +1,7 @@
 import { type Held, hold, inner, mix, type Motion, on, outer, type Prop, type Self, sideOf, type Timing } from "./making";
 import { clamp, curve, type Sketch, smooth, wave } from "./pose";
 import { OWN, snack } from "./signature";
+import { SINGER } from "./singer";
 
 export type { Held, Motion, Prop, Self, Timing };
 
@@ -676,6 +677,7 @@ export const MOTIONS = {
   /** Arm around her friend, cheek to cheek. */
   hug: {
     eyes: (me) => [me.to * 0.9, 0.05],
+    front: (me) => me.clings,
     length: 4.4,
     once: true,
     face: { mimi: "joy", sheena: "shy" },
@@ -728,5 +730,6 @@ export const MOTIONS = {
   }
 } satisfies Record<string, Motion>;
 
-export type MotionName = keyof typeof MOTIONS | keyof typeof OWN;
-export const motionOf = (name: MotionName): Motion => (name in OWN ? OWN[name as keyof typeof OWN] : MOTIONS[name as keyof typeof MOTIONS]);
+export type MotionName = keyof typeof MOTIONS | keyof typeof OWN | keyof typeof SINGER;
+const ALL: Record<MotionName, Motion> = { ...MOTIONS, ...OWN, ...SINGER };
+export const motionOf = (name: MotionName): Motion => ALL[name];

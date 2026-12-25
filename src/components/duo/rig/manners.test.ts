@@ -1,34 +1,41 @@
 import { describe, expect, it } from "vitest";
-import { COUPLES, girlOf } from "../cast";
+import { COUPLES, type Figure, figureOf, girlOf, isModel, isSolo } from "../cast";
 import type { Who } from "../lines";
-import type { Actor } from "./actor";
+import { ModelActor } from "../model/actor";
+import { Actor } from "./actor";
 import { mannerOf, selfOf } from "./manners";
 import { motionOf } from "./motions";
+import type { Performer } from "./performer";
 import { dress } from "./rigs";
 import { Director } from "./stage";
 import { castOf } from "./troupe";
 
 const GIRLS: Who[] = ["sheena", "mimi"];
-/** Those who were drawn; the built one has tests of her own. */
-const DRAWN = Object.keys(COUPLES).filter((key) => !COUPLES[key].model);
+/** Everyone as she is on stage, built where there is a model, and drawn. */
+const FIGURES = [...new Set(Object.keys(COUPLES).flatMap((key) => (["3d", "2d"] as Figure[]).map((figure) => figureOf(key, figure))))];
+const PAIRS = FIGURES.filter((key) => !isSolo(key));
 
 describe("little scenes", () => {
   const stage = (couple: string) => ({
-    cast: castOf(couple) as Record<Who, Actor>,
-    skins: { sheena: dress(couple, "sheena", "uniform").skin, mimi: dress(couple, "mimi", "uniform").skin },
+    cast: castOf(couple) as Record<Who, Performer>,
+    skins: isModel(couple) ? null : { sheena: dress(couple, "sheena", "uniform").skin, mimi: dress(couple, "mimi", "uniform").skin },
     room: { sheena: [-900, 0], mimi: [-1600, 0] } as Record<Who, [number, number]>,
     apart: 770,
     close: 610
   });
   const play = async (s: ReturnType<typeof stage>, done: () => boolean) => {
     for (let i = 0; i < 30 * 120 && !done(); i++) {
-      for (const who of GIRLS) s.cast[who].step(1 / 30, s.skins[who], false);
+      for (const who of GIRLS) {
+        const actor = s.cast[who];
+        if (actor instanceof ModelActor) actor.step(1 / 30, "soft", false);
+        else if (actor instanceof Actor && s.skins) actor.step(1 / 30, s.skins[who], false);
+      }
       // Scenes go on in promises.
       if (i % 3 === 0) await Promise.resolve().then(() => undefined);
     }
   };
 
-  it.each(DRAWN)("of %s end, and nobody walks through her friend", async (couple) => {
+  it.each(PAIRS)("of %s end, and nobody walks through her friend", async (couple) => {
     for (let roll = 0.02; roll < 1; roll += 0.09) {
       const s = stage(couple);
       const director = new Director(s, () => roll);
@@ -53,7 +60,7 @@ describe("little scenes", () => {
 });
 
 it("gives everyone her own way of standing, walking and passing the time", () => {
-  const girls = DRAWN.flatMap((couple) => GIRLS.map((who) => ({ art: girlOf(couple, who).art, who })));
+  const girls = Object.keys(COUPLES).filter((couple) => !isSolo(couple)).flatMap((couple) => GIRLS.map((who) => ({ art: girlOf(couple, who).art, who })));
   const ways = girls.map(({ art, who }) => {
     const manner = mannerOf(art, who);
     const me = selfOf(manner, who, who === "sheena" ? 1 : -1);

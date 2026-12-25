@@ -8,8 +8,8 @@ const VERTEX = `#version 300 es
 in vec4 p; uniform vec4 frame; out vec2 uv;
 void main() { uv = p.zw; vec2 q = (p.xy - frame.xy) / frame.zw; gl_Position = vec4(q.x * 2. - 1., 1. - q.y * 2., 0, 1); }`;
 const FRAGMENT = `#version 300 es
-precision mediump float; in vec2 uv; uniform sampler2D art; out vec4 color;
-void main() { color = texture(art, uv, -0.6); }`;
+precision highp float; in vec2 uv; uniform sampler2D art; uniform float alpha; uniform vec4 clip; out vec4 color;
+void main() { color = texture(art, uv, -0.6) * alpha; if (clip.x > 0.) color *= texture(art, uv * clip.xy + clip.zw).a; }`;
 
 const images = new Map<string, HTMLImageElement>();
 const arrivals = new Set<() => void>();
@@ -33,7 +33,10 @@ export function onArrival(run: () => void): () => void {
 }
 
 export type Frame = [x: number, y: number, w: number, h: number];
-export type Layer = [part: PartName, picture: string];
+/** `clip` takes places in the picture of the part to places in another piece, which it only shows up on. */
+export type Layer = [part: PartName, picture: string, alpha?: number, clip?: readonly [number, number, number, number]];
+
+const WHOLE = [0, 0, 0, 0] as const;
 
 export class Painter {
   private readonly gl: WebGL2RenderingContext;
@@ -42,6 +45,8 @@ export class Painter {
   private ready = false;
   private program: WebGLProgram | null = null;
   private buffers: Array<WebGLBuffer | null> = [];
+  private alpha: WebGLUniformLocation | null = null;
+  private clip: WebGLUniformLocation | null = null;
 
   /** `frame` is the area of the drawing the canvas shows. */
   constructor(
@@ -79,6 +84,8 @@ export class Painter {
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return;
     gl.useProgram(program);
     gl.uniform4fv(gl.getUniformLocation(program, "frame"), this.frame);
+    this.alpha = gl.getUniformLocation(program, "alpha");
+    this.clip = gl.getUniformLocation(program, "clip");
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.clearColor(0, 0, 0, 0);
@@ -127,10 +134,12 @@ export class Painter {
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT);
     let bound: WebGLTexture | null = null;
-    layers.forEach(([name], i) => {
+    layers.forEach(([name, , alpha = 1, clip = WHOLE], i) => {
       const part = skin.parts[name];
       if (!part) return;
       if (pictures[i] !== bound) gl.bindTexture(gl.TEXTURE_2D, (bound = pictures[i]));
+      gl.uniform1f(this.alpha, alpha);
+      gl.uniform4f(this.clip, ...clip);
       gl.drawElements(gl.TRIANGLES, part.indices, gl.UNSIGNED_SHORT, part.firstIndex * 2);
     });
     return true;

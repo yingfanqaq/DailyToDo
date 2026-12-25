@@ -1,16 +1,18 @@
 import type { ReactNode } from "react";
 import { EyeOff, Home, Moon, X } from "lucide-react";
-import { girlOf } from "../../components/duo/cast";
+import { type Figure, girlOf } from "../../components/duo/cast";
 import { type Who, parseRuby } from "../../components/duo/lines";
 import { useCouple } from "../../components/duo/useOutfit";
 import { useAppStore } from "../../stores/useAppStore";
 import type { PetChoice } from "./petBrain";
 
-/** A speech bubble above the figures, with its tail at `tail` pixels from the left. */
-export function PetBubble({ tail, children }: { tail: number; children: ReactNode }) {
+/** A speech bubble `above` pixels over the window's lower edge, with its tail at `tail` pixels from the left. */
+export function PetBubble({ tail, above, children }: { tail: number; above: number; children: ReactNode }) {
   return (
     <div data-solid className="pet-bubble" style={{ "--tail": `${tail}px` } as React.CSSProperties}>
-      <div className="max-h-[calc(100vh-224px)] overflow-y-auto px-4 py-3">{children}</div>
+      <div className="overflow-y-auto px-4 py-3" style={{ maxHeight: `calc(100vh - ${above + 12}px)` }}>
+        {children}
+      </div>
     </div>
   );
 }
@@ -20,7 +22,7 @@ export function PetAsk({ who, ja, text, choices, onChoose }: { who: Who; ja: str
   const couple = useCouple();
   return (
     <div aria-live="polite">
-      <p className="flex items-baseline gap-2 pr-20">
+      <p className="flex items-baseline gap-2 pr-32">
         <span className={`shrink-0 font-round text-xs font-bold ${who === "mimi" ? "text-terracotta" : "text-sage"}`}>{girlOf(couple, who).name}</span>
         <span lang="ja" className="duo-line text-sm text-ink-muted">
           {parseRuby(ja).map((part, i) =>
@@ -55,7 +57,15 @@ export function PetAsk({ who, ja, text, choices, onChoose }: { who: Who; ja: str
 }
 
 /** Window-level controls in the corner of the open bubble. */
-export function PetTools({ onHome, onQuiet, onHide, onClose }: { onHome: () => void; onQuiet: () => void; onHide: () => void; onClose: () => void }) {
+export function PetTools({ onHome, other, onFigure, onQuiet, onHide, onClose }: {
+  onHome: () => void;
+  /** The figure she could change into, if there is one. */
+  other?: Figure;
+  onFigure: () => void;
+  onQuiet: () => void;
+  onHide: () => void;
+  onClose: () => void;
+}) {
   const tools = [
     { label: "打开 DailyTodo", icon: Home, run: onHome },
     { label: "安静一小时", icon: Moon, run: onQuiet },
@@ -64,6 +74,11 @@ export function PetTools({ onHome, onQuiet, onHide, onClose }: { onHome: () => v
   ];
   return (
     <div className="absolute right-2 top-2 flex gap-0.5">
+      {other && (
+        <button type="button" aria-label={`换成 ${other.toUpperCase()} 形象`} title={`换成 ${other.toUpperCase()} 形象`} onClick={onFigure} className="rounded-full px-1.5 font-round text-[11px] font-bold text-lavender hover:bg-subtle">
+          {other.toUpperCase()}
+        </button>
+      )}
       {tools.map(({ label, icon: Icon, run }) => (
         <button key={label} type="button" aria-label={label} title={label} onClick={run} className="rounded-full p-1.5 text-ink-muted hover:bg-subtle hover:text-ink">
           <Icon className="h-3.5 w-3.5" />

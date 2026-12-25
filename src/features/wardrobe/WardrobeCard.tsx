@@ -1,6 +1,6 @@
 import { Shirt } from "lucide-react";
 import { MOOD_FACES, Pair } from "../../components/duo/Girl";
-import { coupleName, isModel } from "../../components/duo/cast";
+import { coupleName, isSolo } from "../../components/duo/cast";
 import { useCouple, useOutfit } from "../../components/duo/useOutfit";
 import { PaperCard } from "../../components/PaperUI";
 import { useAppStore } from "../../stores/useAppStore";
@@ -23,9 +23,9 @@ export function WardrobeCard() {
       <div className="min-w-0 flex-1">
         <h3 className="font-serif text-base font-semibold text-ink">{coupleName(couple)}的衣橱</h3>
         <p className="mt-0.5 text-xs text-ink-muted num">
-          羁绊 Lv.{companion.bondLevel}｜{isModel(couple) ? `认识了 ${met} / ${companion.couples.length} 组角色` : `${owned} / ${companion.outfits.length} 套`}
+          羁绊 Lv.{companion.bondLevel}｜{isSolo(couple) ? `认识了 ${met} / ${companion.couples.length} 组角色` : `${owned} / ${companion.outfits.length} 套`}
         </p>
-        {next && !isModel(couple) && (
+        {next && !isSolo(couple) && (
           <p className="mt-1 text-xs text-ink-muted num">
             下一套：{next.name}（{companion.bondLevel < next.level ? `羁绊 Lv.${next.level}` : `🪙 ${formatCoins(next.cost)}`}）
           </p>

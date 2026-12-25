@@ -4,10 +4,13 @@ import { type Sketch, smooth } from "./pose";
 
 export type Prop =
   | "onigiri" | "bitten" | "cocoa" | "book" | "memo" | "pencil" | "clock" | "mic" | "puppy" | "rabbit" | "flowers" | "heart"
-  | "guitar" | "bear" | "phone" | "rose" | "gamepad" | "cupcake" | "doughnut" | "blossom" | "lamp" | "boomerang" | "letter" | "script";
+  | "guitar" | "bear" | "phone" | "rose" | "gamepad" | "cupcake" | "doughnut" | "blossom" | "lamp" | "boomerang" | "letter" | "script"
+  | "umbrella" | "strawberry" | "tamagoyaki" | "sushi" | "headphones" | "fawn" | "compass" | "penlight" | "cake" | "star" | "score" | "radio";
 
 export interface Self {
   who: Who;
+  /** Whose picture she is. */
+  art?: string;
   /** Where her friend is: -1 left, 1 right, 0 nowhere. */
   to: -1 | 0 | 1;
   /** Which way she walks. */
@@ -46,8 +49,15 @@ export interface Timing {
   face?: Partial<Record<Who, Expression>>;
   /** Where her eyes go instead of to the pointer, -1..1. */
   eyes?: (me: Self) => [x: number, y: number];
+  /** The same for faces and eyes that change on the way; undefined leaves them as they are. */
+  mood?: (t: number) => Expression | undefined;
+  follow?: (t: number) => [x: number, y: number] | undefined;
+  /** 0..1, closes one eye. */
+  wink?: (t: number) => number;
   /** Can run at half the frames. */
   calm?: boolean;
+  /** Has her arms around her friend, or a hand on her head: she is in front. */
+  front?: (me: Self) => boolean;
 }
 
 export interface Motion extends Timing {

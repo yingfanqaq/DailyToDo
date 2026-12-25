@@ -40,6 +40,12 @@ export interface AppSettings {
   soundVolume: number;
   /** Who stands on the desktop (desktop app only). */
   desktopPet: "both" | "sheena" | "mimi" | "off";
+  /** 鹿乃 as a 3D model or as a 2D drawing, in the main window and on the desktop. */
+  homeFigure: "3d" | "2d";
+  petFigure: "3d" | "2d";
+  /** The same for couples that come as models. */
+  homePairFigure: "3d" | "2d";
+  petPairFigure: "3d" | "2d";
   /** How often they speak up on their own; "quiet" is never. */
   petChatter: "lively" | "normal" | "quiet";
   /** Size today to what recent days actually finished (when they fell well short of plan). */

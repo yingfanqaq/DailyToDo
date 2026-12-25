@@ -28,7 +28,7 @@ export function Body({ actor, couple, outfit, view, frameRef, ...rest }: {
   if (actor instanceof ModelActor) {
     return (
       <Suspense fallback={null}>
-        <ModelPuppet actor={actor} view={view} frameRef={frameRef} {...rest} />
+        <ModelPuppet actor={actor} outfit={outfit} view={view} frameRef={frameRef} {...rest} />
       </Suspense>
     );
   }

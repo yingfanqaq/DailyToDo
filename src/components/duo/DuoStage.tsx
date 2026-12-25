@@ -3,7 +3,9 @@ import { Music, Shirt } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useMascotMood } from "../../hooks/useMascotMood";
 import { useAppStore } from "../../stores/useAppStore";
+import { baseOf, isModel } from "./cast";
 import { DuoScene, type Trigger } from "./DuoScene";
+import { useFigureSwitch } from "./FigureSwitch";
 import type { Cue, Line } from "./lines";
 import { useMoment, useOutfit } from "./useOutfit";
 
@@ -18,6 +20,7 @@ export function DuoStage({ onSay, className = "" }: { onSay: (line: Line | null)
   const doneCount = useAppStore((s) => s.dayBundle?.tasks.filter((t) => t.status === "done").length ?? 0);
   const planDate = useAppStore((s) => s.dayBundle?.planDate);
   const outfit = useOutfit();
+  const figure = useFigureSwitch();
 
   const [trigger, setTrigger] = useState<Trigger>({ n: 0, cue: "talk" });
   const fire = (cue: Cue) => setTrigger((t) => ({ n: t.n + 1, cue }));
@@ -28,7 +31,7 @@ export function DuoStage({ onSay, className = "" }: { onSay: (line: Line | null)
   useEffect(() => {
     const before = seen.current;
     seen.current = { couple, outfit, level, doneCount, planDate };
-    if (couple !== before.couple) fire("welcome");
+    if (couple !== before.couple) fire(baseOf(couple) !== baseOf(before.couple) ? "welcome" : isModel(couple) ? "round" : "flat");
     else if (level > before.level && before.level > 1) fire("levelUp");
     else if (outfit !== before.outfit && companion) fire("outfit");
     else if (doneCount > before.doneCount && planDate === before.planDate) fire("done");
@@ -49,6 +52,11 @@ export function DuoStage({ onSay, className = "" }: { onSay: (line: Line | null)
         <SceneButton label="打开衣橱" onClick={() => setWardrobeOpen(true)}>
           <Shirt className="h-3.5 w-3.5" />
         </SceneButton>
+        {figure && (
+          <SceneButton label={`换成 ${figure.other.toUpperCase()} 形象`} onClick={() => figure.change(figure.other)}>
+            <span className="font-round text-[10px] font-bold">{figure.other.toUpperCase()}</span>
+          </SceneButton>
+        )}
         {query && (
           <SceneButton label={`一起听「${query}」`} onClick={listen}>
             <Music className="h-3.5 w-3.5" />

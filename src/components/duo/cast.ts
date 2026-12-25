@@ -1,21 +1,11 @@
 import type { Who } from "./lines";
 
-/** How a girl's eyes are coloured, from the upper lid down, and the light at the bottom. */
-export interface EyeColors {
-  iris: readonly [string, string, string, string];
-  glow: string;
-  brow: string;
-  /** How far they are open when at ease, 1 = wide; cooler girls look out from under their lids. */
-  open?: number;
-}
-
 export interface Girl {
   /** Name of her pictures: head and uniform. */
   art: string;
   name: string;
-  eyes: EyeColors;
-  /** A little fang shows when she laughs. */
-  fang?: boolean;
+  /** The colour of her brows, where they are not part of her drawing. */
+  brow: string;
 }
 
 /**
@@ -28,86 +18,105 @@ export interface Couple {
   girls: Record<Who, Girl>;
   /** On her own: both places are hers, and she stands on the right one. */
   solo?: true;
-  /** She was built instead of drawn, see `model/`. */
-  model?: true;
+  /** They were built instead of drawn, see `model/`. */
+  model?: boolean;
   /** There from the start. */
   free?: true;
 }
 
-/** 鹿乃まほろ, the model in `assets/duo/mahoro`. */
-const MAHORO: Girl = { art: "mahoro3d", name: "鹿乃", eyes: { iris: ["#3d1424", "#8d2c38", "#d0643f", "#f4ad6b"], glow: "#fdeebd", brow: "#c97f78" } };
+/** 鹿乃まほろ, the model in `assets/duo/mahoro`; those of the others are in `assets/duo/built`, under the names of their pictures. */
+const MAHORO: Girl = { art: "mahoro3d", name: "鹿乃", brow: "#c97f78" };
 
 export const DEFAULT_COUPLE = "mahoro";
 
 /** Keys, names and what is free are also in `core/src/domain/companion.rs`. */
 export const COUPLES: Record<string, Couple> = {
-  mahoro: { work: "歌手・VTuber 鹿乃まほろ", girls: { sheena: MAHORO, mimi: MAHORO }, solo: true, model: true, free: true },
+  mahoro: { work: "歌手・VTuber 鹿乃まほろ", girls: { sheena: MAHORO, mimi: MAHORO }, solo: true, free: true },
   kimishinu: {
     work: "きみが死ぬまで恋をしたい",
     free: true,
     girls: {
-      sheena: { art: "sheena", name: "席那", eyes: { iris: ["#231c48", "#123b52", "#1f7466", "#4db187"], glow: "#dcf0ad", brow: "#7b5b42" } },
-      mimi: { art: "mimi", name: "美美", eyes: { iris: ["#2a174f", "#532069", "#93388f", "#cb63b4"], glow: "#fcdfc6", brow: "#a4535f" }, fang: true }
+      sheena: { art: "sheena", name: "席那", brow: "#7b5b42" },
+      mimi: { art: "mimi", name: "美美", brow: "#a4535f" }
     }
   },
   citrus: {
     work: "citrus",
     girls: {
-      sheena: { art: "mei", name: "芽衣", eyes: { iris: ["#1b1433", "#382364", "#6446a0", "#9b7dd4"], glow: "#e4d8fb", brow: "#3c3245", open: 0.9 } },
-      mimi: { art: "yuzu", name: "柚子", eyes: { iris: ["#17352a", "#22603c", "#4b9b4d", "#9acb62"], glow: "#eef5b4", brow: "#a87a3f" } }
+      sheena: { art: "mei", name: "芽衣", brow: "#3c3245" },
+      mimi: { art: "yuzu", name: "柚子", brow: "#a87a3f" }
     }
   },
   sakura: {
     work: "桜Trick",
     girls: {
-      sheena: { art: "haruka", name: "春香", eyes: { iris: ["#32172e", "#6a2c4c", "#a04e6b", "#d18793"], glow: "#fbdcd6", brow: "#7b4650" } },
-      mimi: { art: "yu", name: "优", eyes: { iris: ["#12302c", "#1b5d51", "#3a9a76", "#86cf9b"], glow: "#e8f8c6", brow: "#b98a25" } }
+      sheena: { art: "haruka", name: "春香", brow: "#7b4650" },
+      mimi: { art: "yu", name: "优", brow: "#b98a25" }
     }
   },
   yagakimi: {
     work: "やがて君になる",
     girls: {
-      sheena: { art: "koito", name: "侑", eyes: { iris: ["#3a1a17", "#7d3a22", "#c26f2f", "#eeb056"], glow: "#fdeeb4", brow: "#b06b43" } },
-      mimi: { art: "touko", name: "灯子", eyes: { iris: ["#151b36", "#293d68", "#5072a2", "#93b3d3"], glow: "#dfedf7", brow: "#2c3145", open: 0.95 } }
+      sheena: { art: "koito", name: "侑", brow: "#b06b43" },
+      mimi: { art: "touko", name: "灯子", brow: "#2c3145" }
     }
   },
   adashima: {
     work: "安達としまむら",
     girls: {
-      sheena: { art: "shimamura", name: "岛村", eyes: { iris: ["#2f1c1a", "#5c382c", "#96694a", "#cfa474"], glow: "#f6e3bf", brow: "#8a6a55", open: 0.95 } },
-      mimi: { art: "adachi", name: "安达", eyes: { iris: ["#141a3c", "#213c78", "#3f6bb3", "#86b0e0"], glow: "#dcebfb", brow: "#2b2c40" } }
+      sheena: { art: "shimamura", name: "岛村", brow: "#8a6a55" },
+      mimi: { art: "adachi", name: "安达", brow: "#2b2c40" }
     }
   },
   watanare: {
     work: "わたしが恋人になれるわけないじゃん、ムリムリ!",
     girls: {
-      sheena: { art: "mai", name: "真唯", eyes: { iris: ["#15264d", "#1f4f8f", "#3f8ccb", "#8fcdf0"], glow: "#e2f6fd", brow: "#b58f50", open: 0.95 } },
-      mimi: { art: "renako", name: "玲奈子", eyes: { iris: ["#2e1547", "#5e2a7d", "#9a4fae", "#d48fd6"], glow: "#fbdff3", brow: "#b4526f" } }
+      sheena: { art: "mai", name: "真唯", brow: "#b58f50" },
+      mimi: { art: "renako", name: "玲奈子", brow: "#b4526f" }
     }
   },
   sasakoi: {
     work: "ささやくように恋を唄う",
     girls: {
-      sheena: { art: "yori", name: "依", eyes: { iris: ["#121f3a", "#1d4673", "#3a79ae", "#7cb9dc"], glow: "#dcf2fb", brow: "#3c383d", open: 0.92 } },
-      mimi: { art: "himari", name: "阳鞠", eyes: { iris: ["#3c1418", "#8a2f2a", "#cf5f42", "#f2a071"], glow: "#fde3c0", brow: "#b0603f" } }
+      sheena: { art: "yori", name: "依", brow: "#3c383d" },
+      mimi: { art: "himari", name: "阳鞠", brow: "#b0603f" }
     }
   },
   kitakawa: {
     work: "きたない君がいちばんかわいい",
     girls: {
-      sheena: { art: "airi", name: "爱吏", eyes: { iris: ["#22100f", "#4a1f21", "#7c3937", "#b66d5b"], glow: "#f5d2bd", brow: "#33262a", open: 0.92 } },
-      mimi: { art: "hinako", name: "日奈子", eyes: { iris: ["#1c2340", "#3a4a78", "#6f80b1", "#abb9dd"], glow: "#e9eefb", brow: "#a5958f" } }
+      sheena: { art: "airi", name: "爱吏", brow: "#33262a" },
+      mimi: { art: "hinako", name: "日奈子", brow: "#a5958f" }
     }
   },
   // Two looks of the same singer, side by side.
   kano: {
     work: "歌手・VTuber 鹿乃",
     girls: {
-      sheena: { art: "kano", name: "鹿乃", eyes: { iris: ["#20245a", "#3c4a9c", "#6b83d2", "#a6c0f2"], glow: "#e6effd", brow: "#7d543c" } },
-      mimi: { art: "mahoro", name: "まほろ", eyes: { iris: ["#3d1424", "#8d2c38", "#d0643f", "#f4ad6b"], glow: "#fdeebd", brow: "#c97f78" } }
+      sheena: { art: "kano", name: "鹿乃", brow: "#7d543c" },
+      mimi: { art: "mahoro", name: "まほろ", brow: "#c97f78" }
     }
   }
 };
+
+/** Some can be built (3D) as well as drawn (2D); which it is, is a setting of its own for each window. */
+export type Figure = "3d" | "2d";
+/** Models may not be passed on, so a copy of the code from elsewhere comes without them. */
+const BUILT = Object.keys(import.meta.glob(["../../assets/duo/mahoro/mahoro.glb", "../../assets/duo/built/*.glb"], { query: "?url" }));
+const hasModel = ({ girls }: Couple) => Object.values(girls).every(({ art }) => BUILT.some((file) => file.endsWith(art === MAHORO.art ? "/mahoro.glb" : `/${art}.glb`)));
+const drawnKey = (couple: string) => `${couple}2d`;
+/** 鹿乃 was drawn after her model, and has pictures under another name; the others were drawn first. */
+const drawn = (couple: Couple): Couple => (couple.solo ? { ...couple, girls: { sheena: { ...MAHORO, art: "mahoro2d" }, mimi: { ...MAHORO, art: "mahoro2d" } } } : couple);
+/** Everyone as they can be on stage: under their own key as built as possible, and drawn beside that. */
+const EVERYONE: Record<string, Couple> = Object.fromEntries(
+  Object.entries(COUPLES).flatMap(([key, couple]) => (hasModel(couple) ? [[key, { ...couple, model: true }], [drawnKey(key), drawn(couple)]] : [[key, drawn(couple)]]))
+);
+
+/** Whether there is a choice, and who stands there after it has been made. */
+export const hasTwin = (couple: string | undefined) => drawnKey(baseOf(couple)) in EVERYONE;
+export const figureOf = (couple: string, figure: Figure) => (figure === "2d" && hasTwin(couple) ? drawnKey(baseOf(couple)) : baseOf(couple));
+/** The key the core and the scripts know someone by. */
+export const baseOf = (couple: string | undefined) => (couple === undefined ? DEFAULT_COUPLE : couple.replace(/2d$/, ""));
 
 const MOCHI_NAME = "团子";
 
@@ -122,12 +131,14 @@ export const coupleName = (key: string | undefined) => {
   const { girls, solo } = coupleOf(key);
   return solo ? girls.mimi.name : `${girls.sheena.name}和${girls.mimi.name}`;
 };
-export const coupleOf = (key: string | undefined): Couple => COUPLES[key ?? DEFAULT_COUPLE] ?? COUPLES[DEFAULT_COUPLE];
+export const coupleOf = (key: string | undefined): Couple => EVERYONE[key ?? DEFAULT_COUPLE] ?? EVERYONE[baseOf(key)] ?? EVERYONE[DEFAULT_COUPLE];
 export const girlOf = (couple: string | undefined, who: Who): Girl => coupleOf(couple).girls[who];
 /** The places that are taken, from left to right. */
 export const placesOf = (couple: string | undefined): Who[] => (coupleOf(couple).solo ? ["mimi"] : ["sheena", "mimi"]);
 /** Whoever does it when something is meant for this place. */
 export const placed = (couple: string | undefined, who: Who): Who => (coupleOf(couple).solo ? "mimi" : who);
+/** Someone on her own, who stands in the middle and only has the clothes she came in. */
+export const isSolo = (couple: string | undefined) => Boolean(coupleOf(couple).solo);
 export const isModel = (couple: string | undefined) => Boolean(coupleOf(couple).model);
 /** 她 or 她们. */
 export const themOf = (couple: string | undefined) => (coupleOf(couple).solo ? "她" : "她们");

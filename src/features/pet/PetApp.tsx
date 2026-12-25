@@ -5,15 +5,15 @@ import { isRemoteHttpMode, isTauriRuntime, onSyncEvent, onTransportChange } from
 import { Mascot } from "../../components/Mascot";
 import type { Expression } from "../../components/duo/Face";
 import { MOOD_FACES } from "../../components/duo/Girl";
-import { type Cue, type Line, linesFor, type Who } from "../../components/duo/lines";
+import { type Cue, type Line, linesFor, pauseAfter, type Who } from "../../components/duo/lines";
 import { SpokenLine } from "../../components/duo/SpokenLine";
 import { useCouple, useMoment, useOutfit } from "../../components/duo/useOutfit";
-import { isModel, placed, placesOf } from "../../components/duo/cast";
+import { baseOf, isModel, isSolo, placed, placesOf } from "../../components/duo/cast";
+import { useFigureSwitch } from "../../components/duo/FigureSwitch";
 import { movesFor } from "../../components/duo/rig/cues";
 import type { MotionName } from "../../components/duo/rig/motions";
-import type { Performer } from "../../components/duo/rig/performer";
 import { Director } from "../../components/duo/rig/stage";
-import { castOf } from "../../components/duo/rig/troupe";
+import { castOf, layered } from "../../components/duo/rig/troupe";
 import { useDayRollover } from "../../hooks/useDayRollover";
 import { useMascotMood } from "../../hooks/useMascotMood";
 import { useNudge } from "../../hooks/useNudge";
@@ -28,14 +28,23 @@ import { PetAsk, PetBubble, PetNote, PetTools } from "./PetBubble";
 import { PetFigure } from "./PetFigure";
 import { dragWindow, onWindowMove, setPetOpen, showMain, useDesktopPointer, windowDropped } from "./petWindow";
 
-/** Screen pixels per pixel of the drawings, which are 1536 high. */
-const SCALE = 0.135;
-/** From the window's edge to the middle of a girl, and from one to the other. */
-const MARGIN = 58;
-/** A model is as tall as a grown-up and wears her hair wide. */
-const MODEL_MARGIN = 104;
-/** How high the bubble is over their feet. */
-const HEADROOM = { drawn: 200, model: 304 };
+/**
+ * How they fit into the window: screen pixels per pixel of the drawings, which are 1536 high,
+ * from the window's edge to the middle of a girl, and how high the bubble is over their feet.
+ */
+interface Fit {
+  scale: number;
+  margin: number;
+  headroom: number;
+}
+const PAIR: Fit = { scale: 0.135, margin: 58, headroom: 200 };
+/** On her own there is room for more of her, and for hair that reaches far out. */
+const SOLO: Fit = { scale: 0.16, margin: 96, headroom: 242 };
+/** A model is as tall as a grown-up. */
+const MODEL: Fit = { scale: 0.135, margin: 104, headroom: 304 };
+const MODELS: Fit = { scale: 0.135, margin: 84, headroom: 282 };
+const fitOf = (couple: string): Fit => (isModel(couple) ? (isSolo(couple) ? MODEL : MODELS) : isSolo(couple) ? SOLO : PAIR);
+/** From one girl to the other. */
 const APART = 104;
 const EDGE = 8;
 const BUBBLE = 348;
@@ -66,12 +75,12 @@ const between = (min: number, max: number) => min + Math.random() * (max - min);
 /** The girls and whoever tells them what to do; they live as long as the window. */
 function makeTroupe(couple: string, who: Who[]) {
   const two = who.length === 2;
-  const margin = isModel(couple) ? MODEL_MARGIN : MARGIN;
+  const { margin, scale } = fitOf(couple);
   const right = window.innerWidth - margin;
   const home: Record<Who, number> = { sheena: two ? right - APART : right, mimi: right };
   const cast = castOf(couple, who);
-  const reach = (w: Who): [number, number] => [(margin - home[w]) / SCALE, (right - home[w]) / SCALE];
-  return { cast, home, director: new Director({ cast, room: { sheena: reach("sheena"), mimi: reach("mimi") }, apart: APART / SCALE, close: 610 }) };
+  const reach = (w: Who): [number, number] => [(margin - home[w]) / scale, (right - home[w]) / scale];
+  return { cast, home, director: new Director({ cast, room: { sheena: reach("sheena"), mimi: reach("mimi") }, apart: APART / scale, close: isModel(couple) ? 500 : 610 }) };
 }
 
 /** What is in the bubble: a passing remark, a question of their own, or the whole panel. */
@@ -95,6 +104,7 @@ export function PetApp() {
   const moment = useMoment();
   const outfit = useOutfit();
   const couple = useCouple();
+  const figure = useFigureSwitch();
   const { nudge, dismiss } = useNudge();
   const ask = useAsk(true);
 
@@ -142,18 +152,28 @@ export function PetApp() {
   const speak = useCallback(
     (cue: Cue, about: Who, react: Partial<Record<Who, Expression>> = {}) => {
       const by = placed(live.current.moment.couple, about);
+      const lines = linesFor(cue, by, live.current.moment);
+      if (lines.length === 0) return;
       hush();
       setFaces(react);
-      if (!dragging.current) director.cue(movesFor(cue, by, director.stage.cast));
-      const lines = linesFor(cue, by, live.current.moment);
+      if (!dragging.current && !lines[0].move) director.cue(movesFor(cue, by, director.stage.cast));
       const say = (line: Line) => {
         // An open question stays; then only their faces answer.
         setTalk((t) => (t && t.kind !== "line" ? t : { kind: "line", line }));
         setSpeaker(line.who);
+        // What she does while she says it comes with a face of its own.
+        if (line.move && !dragging.current) {
+          setFaces({});
+          director.cue({ [line.who]: line.move });
+        }
         timers.current.push(window.setTimeout(() => setSpeaker(null), 1500));
       };
-      lines.forEach((line, i) => timers.current.push(window.setTimeout(() => say(line), i * 2800)));
-      timers.current.push(window.setTimeout(hush, (lines.length - 1) * 2800 + LINE_MS));
+      let at = 0;
+      for (const line of lines) {
+        timers.current.push(window.setTimeout(() => say(line), at));
+        at += pauseAfter(line);
+      }
+      timers.current.push(window.setTimeout(hush, at - pauseAfter(lines[lines.length - 1]) + LINE_MS));
     },
     [hush, director]
   );
@@ -254,6 +274,8 @@ export function PetApp() {
       return;
     }
     playSfx("pat");
+    // Her hand was up, and here is yours.
+    if (troupe.cast[by]?.name === "highfive") return speak("slap", by);
     openPanel();
     director.cue({ [by === "mimi" ? "sheena" : "mimi"]: by === "mimi" ? "nod" : "look", [by]: by === "mimi" ? "hop" : "wave" });
     setFaces(by === "mimi" ? { mimi: "joy", sheena: "smile" } : { sheena: "shy", mimi: "beam" });
@@ -310,9 +332,14 @@ export function PetApp() {
   // Faces go with movements.
   useEffect(() => {
     const actors = Object.values(troupe.cast);
-    for (const actor of actors) actor.onMotion = () => setMotions((n) => n + 1);
-    return () => actors.forEach((actor) => (actor.onMotion = null));
-  }, [troupe]);
+    for (const actor of actors) {
+      actor.onMotion = () => setMotions((n) => n + 1);
+      actor.onDizzy = () => {
+        if (!live.current.talk && !dragging.current) speak("dizzy", actor.who);
+      };
+    }
+    return () => actors.forEach((actor) => (actor.onMotion = actor.onDizzy = null));
+  }, [troupe, speak]);
 
   // What they do when nothing else is going on: think along, study along, sit down in the evening.
   const base: MotionName = answering ? "think" : dozing ? "sleep" : mood === "focused" ? "read" : outfit === "pajama" ? "cuddle" : mood === "sleepy" ? "sit" : "stand";
@@ -350,20 +377,25 @@ export function PetApp() {
     return () => window.clearInterval(id);
   }, [movedAt, speak]);
 
-  // Somebody else has come.
+  // Somebody else has come, or the same one looks different now.
   const seen = useRef(couple);
   useEffect(() => {
     if (seen.current === couple) return;
+    const same = baseOf(seen.current) === baseOf(couple);
     seen.current = couple;
-    speak("welcome", "mimi", { sheena: "soft", mimi: "joy" });
+    if (same) speak(isModel(couple) ? "round" : "flat", "mimi");
+    else speak("welcome", "mimi", { sheena: "soft", mimi: "joy" });
   }, [couple, speak]);
 
   // Speaking up unasked: first what matters for the plan, otherwise a little chat.
   const latest = useRef({ nudge, question, answering });
   latest.current = { nudge, question, answering };
+  const greeted = useRef(false);
   useEffect(() => {
     if (!initialized) return;
-    speak("talk", "mimi");
+    // Only once: whoever comes later has a line of her own.
+    if (!greeted.current) speak("talk", "mimi");
+    greeted.current = true;
     const id = window.setInterval(() => {
       const at = Date.now();
       setNow(at);
@@ -425,6 +457,10 @@ export function PetApp() {
     close();
     speak("goodnight", "sheena", { sheena: "soft", mimi: "soft" });
   };
+  const swap = () => {
+    close();
+    figure?.change(figure.other);
+  };
   const hide = async () => {
     const { settings: s, setSettings } = useAppStore.getState();
     const next = { ...s, desktopPet: "off" as const };
@@ -438,7 +474,8 @@ export function PetApp() {
   // The bubble is over whoever speaks.
   const voice = talk?.kind === "line" ? talk.line.who : question.who;
   const near = who.includes(voice) ? voice : who[0];
-  const middle = mochi ? window.innerWidth - 63 : troupe.home[near] + (troupe.cast[near]?.x ?? 0) * SCALE;
+  const { scale, headroom } = mochi ? PAIR : fitOf(couple);
+  const middle = mochi ? window.innerWidth - 63 : troupe.home[near] + (troupe.cast[near]?.x ?? 0) * scale;
   const left = Math.min(window.innerWidth - BUBBLE - EDGE, Math.max(EDGE, middle - BUBBLE / 2));
   const panel = talk?.kind === "panel";
   const running = timer && timer.startedAt > 0;
@@ -459,17 +496,17 @@ export function PetApp() {
             <motion.div
               key={talk?.kind === "line" ? "line" : "ask"}
               className="absolute z-10"
-              style={{ left, bottom: 12 + (mochi || !isModel(couple) ? HEADROOM.drawn : HEADROOM.model), width: BUBBLE, transformOrigin: `${middle - left}px 100%` }}
+              style={{ left, bottom: 12 + headroom, width: BUBBLE, transformOrigin: `${middle - left}px 100%` }}
               initial={{ opacity: 0, y: 12, scale: 0.9 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 6, scale: 0.94 }}
               transition={{ type: "spring", stiffness: 460, damping: 30 }}
             >
-              <PetBubble tail={middle - left}>
+              <PetBubble tail={middle - left} above={12 + headroom}>
                 <div className="space-y-3">
                   {/* On top, where its coming and going moves nothing under the pointer. */}
                   {noted && (
-                    <div className={panel ? "pr-24" : ""}>
+                    <div className={panel ? "pr-32" : ""}>
                       <PetNote />
                     </div>
                   )}
@@ -478,13 +515,13 @@ export function PetApp() {
                   {panel && (
                     <>
                       <ConfirmationCards />
-                      <div className={answering ? "pr-24" : ""}>{answering && <p className="font-round text-xs font-bold text-sage">{settings.mascotName}</p>}</div>
+                      <div className={answering ? "pr-32" : ""}>{answering && <p className="font-round text-xs font-bold text-sage">{settings.mascotName}</p>}</div>
                       <AskBar date={useAppStore.getState().todayDate} compact />
                     </>
                   )}
                 </div>
               </PetBubble>
-              {panel && <PetTools onHome={() => void showMain()} onQuiet={quiet} onHide={() => void hide()} onClose={close} />}
+              {panel && <PetTools onHome={() => void showMain()} other={figure?.other} onFigure={swap} onQuiet={quiet} onHide={() => void hide()} onClose={close} />}
               {talk?.kind === "plan" && (
                 <button type="button" onClick={openPanel} className="absolute right-3 top-2 rounded-full px-2 py-0.5 text-[11px] text-ink-muted hover:bg-subtle hover:text-ink">
                   聊聊
@@ -505,13 +542,13 @@ export function PetApp() {
               <Mascot mood={mood} size={110} />
             </button>
           ) : (
-            (Object.values(troupe.cast) as Performer[]).map((actor) => (
+            layered(troupe.cast).map((actor) => (
               <PetFigure
                 key={actor.who}
                 actor={actor}
                 couple={couple}
                 x={troupe.home[actor.who]}
-                scale={SCALE}
+                scale={scale}
                 outfit={outfit}
                 expression={face(actor.who)}
                 talking={speaker === actor.who}

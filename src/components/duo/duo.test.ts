@@ -1,12 +1,14 @@
 import { expect, it } from "vitest";
 import core from "../../../src-tauri/core/src/domain/companion.rs?raw";
 import type { CompanionState } from "../../types";
-import { COUPLES, coupleName, coupleOf, matchingName, placed } from "./cast";
+import { baseOf, COUPLES, coupleName, coupleOf, figureOf, girlOf, hasTwin, isModel, isSolo, matchingName, placed } from "./cast";
 import { lookOn, partsOf } from "./features";
 import type { Expression } from "./Face";
-import { lineBook, type Moment, linesFor, parseRuby } from "./lines";
+import { lineBook, type Moment, linesFor, parseRuby, type Who } from "./lines";
 import { outfitFor } from "./outfits";
+import { LIVE_LOOKS, liveLook } from "./rig/live";
 import { lookOf } from "./rig/rigs";
+import { SONGS, songOf, songTalks, sings } from "./songs";
 
 /** Two girls each, and drawn. */
 const PAIRS = Object.keys(COUPLES).filter((key) => !COUPLES[key].solo);
@@ -38,7 +40,9 @@ it("does not repeat a line right away", () => {
 });
 
 it("has balanced readings in every line", () => {
-  for (const { ja, zh } of Object.keys(COUPLES).flatMap((couple) => lineBook(couple).flatMap((b) => b.lines))) {
+  const books = Object.keys(COUPLES).flatMap((couple) => lineBook(couple).flatMap((b) => b.lines));
+  const plays = (["slap", "dizzy", "flat", "round"] as const).flatMap((play) => many(play, "mimi", at()).flat());
+  for (const { ja, zh } of [...books, ...plays, ...songTalks.flatMap((t) => t.lines)]) {
     const text = parseRuby(ja).map((p) => p.text).join("");
     expect(text).not.toMatch(/[{}|]/);
     // Kanji without a reading would leave a learner stuck.
@@ -69,8 +73,9 @@ it("has a head and a uniform of her own for every girl, and lends out the other 
   expect(lookOf("yagakimi", "mimi", "winter").headPicture).toBe(lookOf("yagakimi", "mimi", "uniform").headPicture);
 });
 
-it("gives everyone but the first two a face of her own, with everything a mood needs", () => {
-  const girls = PAIRS.filter((key) => key !== "kimishinu").flatMap((key) => Object.values(coupleOf(key).girls));
+it("gives everyone whose head was not drawn in layers a face of her own, with everything a mood needs", () => {
+  const girls = PAIRS.flatMap((key) => (["sheena", "mimi"] as const).filter((who) => !lookOf(key, who, "uniform").head.live).map((who) => girlOf(key, who)));
+  expect(girls.length).toBe(8);
   const moods: Expression[] = ["smile", "beam", "joy", "calm", "soft", "worried", "ponder", "asleep", "shy", "pout", "sing", "surprise"];
   for (const { art } of girls) {
     const parts = partsOf(art);
@@ -80,6 +85,52 @@ it("gives everyone but the first two a face of her own, with everything a mood n
   }
   const faces = girls.map(({ art }) => JSON.stringify(moods.map((mood) => lookOn(art, mood))));
   expect(new Set(faces).size).toBe(girls.length);
+});
+
+it("comes back to her songs now and then, at their hour and once they are open", () => {
+  const talks = (now: Moment) => many("talk", "mimi", now).concat(many("talk", "mimi", now), many("talk", "mimi", now));
+  const sung = (now: Moment) => new Set(talks(now).flatMap((ls) => ls.flatMap((l) => l.song ?? [])));
+  const morning = sung(at({ hour: 8, level: 9, couple: "mahoro" }));
+  expect(morning.size).toBeGreaterThan(2);
+  for (const title of morning) expect(songOf(title)?.at ?? ["morning"], title).toContain("morning");
+  for (const title of sung(at({ level: 1, couple: "mahoro" }))) expect(songOf(title)?.level, title).toBe(1);
+  // On her birthday she has something else to say, and the others do not sing them.
+  expect(sung(at({ month: 12, day: 24, couple: "mahoro" })).size).toBe(0);
+  expect(sung(at({ level: 9, couple: "citrus" })).size).toBe(0);
+  expect([sings("mahoro"), sings("mahoro2d"), sings("citrus")]).toEqual([true, true, false]);
+  expect(new Set(SONGS.map((s) => s.title)).size).toBe(SONGS.length);
+});
+
+it("knows games only with someone who plays them", () => {
+  expect(linesFor("slap", "mimi", at({ couple: "mahoro2d" }))[0].move).toBe("slap");
+  expect(linesFor("dizzy", "mimi", at({ couple: "citrus" }))).toEqual([]);
+});
+
+it("is the same person drawn and built", () => {
+  for (const key of Object.keys(COUPLES)) {
+    const flat = figureOf(key, "2d");
+    expect(figureOf(key, "3d")).toBe(key);
+    expect([isModel(key), isModel(flat)], key).toEqual([hasTwin(key), false]);
+    expect([baseOf(flat), isSolo(flat), coupleName(flat)]).toEqual([key, isSolo(key), coupleName(key)]);
+    // Whoever is drawn has pictures, even in a copy without any models.
+    expect(lookOf(flat, "mimi", "uniform").headPicture, key).toBeTruthy();
+  }
+  expect([hasTwin("citrus"), figureOf("citrus", "2d")]).toEqual([false, "citrus"]);
+});
+
+it("has every lid, mouth and brow a mood needs, all cut from one picture", () => {
+  const moods = Object.keys(LIVE_LOOKS) as (keyof typeof LIVE_LOOKS)[];
+  const faces = [["mahoro2d", "mimi"], ...["kimishinu", "citrus", "yagakimi", "sasakoi", "kitakawa"].flatMap((couple) => [[couple, "sheena"], [couple, "mimi"]])] as [string, Who][];
+  for (const [couple, who] of faces) {
+    const { live } = lookOf(couple, who, "uniform").head;
+    const looks = moods.map((mood) => liveLook(girlOf(couple, who).art, mood));
+    for (const { lids, lips } of looks) {
+      for (const part of [`${lids}L`, `${lids}R`, lips, "browL", "browR", "irisL", "irisR"]) expect(live, `${couple} ${who}`).toHaveProperty(part);
+    }
+    expect(new Set(looks.map((l) => JSON.stringify(l))).size).toBe(moods.length);
+  }
+  // No two people pout, blush or cheer the same way.
+  for (const mood of ["joy", "shy", "pout", "worried"] as const) expect(new Set(faces.map(([couple, who]) => JSON.stringify(liveLook(girlOf(couple, who).art, mood)))).size, mood).toBe(faces.length);
 });
 
 it("knows the same couples under the same names as the core", () => {

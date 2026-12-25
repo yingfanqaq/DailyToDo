@@ -4,15 +4,18 @@ import type { MascotMood } from "../../types";
 import { playSfx } from "../../utils/sfx";
 import type { Expression } from "./Face";
 import { Body } from "./Body";
-import { coupleName, girlOf, isModel, placed, placesOf } from "./cast";
+import { coupleName, girlOf, isModel, isSolo, placed, placesOf } from "./cast";
 import { MOOD_FACES } from "./Girl";
-import { type Cue, type Line, type Moment, type Who, hoursOf, linesFor } from "./lines";
+import { type Cue, type Line, type Moment, type Who, hoursOf, linesFor, pauseAfter } from "./lines";
+import { MARKS } from "./marks";
 import { movesFor } from "./rig/cues";
 import type { MotionName } from "./rig/motions";
 import { PER_METRE } from "./model/moves";
 import { GROUND } from "./rig/skin";
 import { Director } from "./rig/stage";
-import { castOf } from "./rig/troupe";
+import { castOf, layered } from "./rig/troupe";
+import { SongScene } from "./SongScene";
+import { type Backdrop as SongBackdrop, songOf } from "./songs";
 
 /** What they do while nothing happens. The window shows them down to the waist, so nobody sits. */
 const BASES: Record<MascotMood, MotionName> = { happy: "stand", focused: "study", thinking: "think", worried: "stand", sleepy: "drowse", celebrate: "hum" };
@@ -20,12 +23,20 @@ const BASES: Record<MascotMood, MotionName> = { happy: "stand", focused: "study"
 const PLACES: Record<Who, [x: number, y: number]> = { sheena: [84, 122], mimi: [213, 132] };
 /** Units of the picture per pixel of the drawings. */
 const SCALE = 0.262;
-/** A model stands in the middle and closer: units per metre, and how high the lower edge of the picture is. */
-const CLOSE = { metre: 280, floor: 1.13, eyes: 1.7 };
-const CLOSE_VIEW: [number, number, number, number] = [-150 / CLOSE.metre, CLOSE.floor - 0.01, 150 / CLOSE.metre, CLOSE.floor + 240 / CLOSE.metre];
+/** Someone on her own stands in the middle, and a little further away, so that her hands are in the picture. */
+const ALONE = { x: 150, y: 112, scale: 0.25 };
+/** Where marks rise beside her; the buttons are on the other side. */
+const ASIDE = { x: 72, y: 96 };
+/** Models stand closer: units per metre, how high the lower edge of the picture and their eyes are, and where each of them is. */
+const CLOSE = { metre: 280, floor: 1.13, eyes: 1.7, at: { sheena: 150, mimi: 150 } };
+const CLOSE_TWO = { metre: 262, floor: 0.95, eyes: 1.54, at: { sheena: 89, mimi: 211 } };
+type Close = typeof CLOSE;
+/** The whole picture, as seen from someone at `x`. */
+const closeView = ({ metre, floor }: Close, x: number): [number, number, number, number] => [-x / metre, floor - 0.01, (300 - x) / metre, floor + 240 / metre];
+const viewsOf = (c: Close) => ({ sheena: closeView(c, c.at.sheena), mimi: closeView(c, c.at.mimi) });
+const VIEWS = { one: viewsOf(CLOSE), two: viewsOf(CLOSE_TWO) };
 
 const LINE_MS = 4400;
-const TALK_GAP_MS = 2600;
 
 interface Floater {
   id: number;
@@ -58,12 +69,19 @@ export function DuoScene({ mood, moment, outfit, trigger, onSay, onPat }: {
   const width = useWidth(frame);
   const { couple } = moment;
   const model = isModel(couple);
-  const director = useMemo(() => new Director({ cast: castOf(couple), apart: 490, close: 490 }), [couple]);
+  const solo = isSolo(couple);
+  const near = solo ? CLOSE : CLOSE_TWO;
+  const director = useMemo(() => {
+    const apart = isModel(couple) ? ((CLOSE_TWO.at.mimi - CLOSE_TWO.at.sheena) / CLOSE_TWO.metre) * PER_METRE : 490;
+    return new Director({ cast: castOf(couple), apart, close: apart });
+  }, [couple]);
   const { sheena, mimi } = director.stage.cast;
   const [, setMotions] = useState(0);
 
   const [faces, setFaces] = useState<Partial<Record<Who, Expression>>>({});
   const [speaker, setSpeaker] = useState<Who | null>(null);
+  /** Where a song has taken them. */
+  const [away, setAway] = useState<SongBackdrop | null>(null);
   const [floaters, setFloaters] = useState<Floater[]>([]);
   const timers = useRef<number[]>([]);
   const nextId = useRef(0);
@@ -81,24 +99,34 @@ export function DuoScene({ mood, moment, outfit, trigger, onSay, onPat }: {
   const speak = useCallback(
     (cue: Cue, about: Who, react: Partial<Record<Who, Expression>>) => {
       const who = placed(latest.current.moment.couple, about);
+      const lines = linesFor(cue, who, latest.current.moment);
+      if (lines.length === 0) return;
       clearTimers();
       setFaces(react);
-      director.cue(movesFor(cue, who, director.stage.cast));
-      const lines = linesFor(cue, who, latest.current.moment);
+      if (!lines[0].move) director.cue(movesFor(cue, who, director.stage.cast));
       const say = (line: Line) => {
         latest.current.onSay?.(line);
         setSpeaker(line.who);
+        setAway(songOf(line.song)?.backdrop ?? null);
+        // What she does while she says it comes with a face of its own.
+        if (line.move) {
+          setFaces({});
+          director.cue({ [line.who]: line.move });
+        }
         timers.current.push(window.setTimeout(() => setSpeaker(null), 1500));
       };
-      lines.forEach((line, i) => {
-        if (i === 0) say(line);
-        else timers.current.push(window.setTimeout(() => say(line), i * TALK_GAP_MS));
-      });
+      let at = 0;
+      for (const line of lines) {
+        if (at === 0) say(line);
+        else timers.current.push(window.setTimeout(() => say(line), at));
+        at += pauseAfter(line);
+      }
       timers.current.push(
         window.setTimeout(() => {
           setFaces({});
+          setAway(null);
           latest.current.onSay?.(null);
-        }, (lines.length - 1) * TALK_GAP_MS + LINE_MS)
+        }, at - pauseAfter(lines[lines.length - 1]) + LINE_MS)
       );
     },
     [clearTimers, director]
@@ -107,9 +135,13 @@ export function DuoScene({ mood, moment, outfit, trigger, onSay, onPat }: {
   // Faces go with movements.
   useEffect(() => {
     const actors = [sheena, mimi];
-    for (const actor of actors) if (actor) actor.onMotion = () => setMotions((n) => n + 1);
-    return () => actors.forEach((actor) => actor && (actor.onMotion = null));
-  }, [sheena, mimi]);
+    for (const actor of actors) {
+      if (!actor) continue;
+      actor.onMotion = () => setMotions((n) => n + 1);
+      actor.onDizzy = () => speak("dizzy", actor.who, {});
+    }
+    return () => actors.forEach((actor) => actor && (actor.onMotion = actor.onDizzy = null));
+  }, [sheena, mimi, speak]);
 
   const base = outfit === "pajama" && mood !== "focused" ? "cuddle" : BASES[mood];
   useEffect(() => {
@@ -169,9 +201,14 @@ export function DuoScene({ mood, moment, outfit, trigger, onSay, onPat }: {
     playSfx(jealous ? "huff" : "pat");
     director.stage.cast[who]?.nudge(e.clientX % 2 ? 90 : -90, -160);
     onPat?.();
+    // Her hand was up, and here is yours.
+    if (director.stage.cast[who]?.name === "highfive") {
+      float(e, ["☆", "♡", "☆"], "#f0607f");
+      return speak("slap", who, {});
+    }
     if (jealous) {
       taps.current = { who: null, count: 0, at: 0 };
-      float({ x: other === "sheena" ? 128 : model ? 190 : 250, y: 70 }, ["💢"], "#d9485f");
+      float({ x: other === "sheena" ? 128 : solo ? 190 : 250, y: 70 }, ["💢"], "#d9485f");
       speak("jealous", other, { [who]: who === "mimi" ? "joy" : "surprise", [other]: "pout" });
       return;
     }
@@ -209,6 +246,8 @@ export function DuoScene({ mood, moment, outfit, trigger, onSay, onPat }: {
   const sky =
     hoursOf(hour) === "morning" ? ["#ffd9dc", "#fff1d6"] : hour >= 11 && hour < 17 ? ["#8cc4f3", "#e8f5fd"] : hour >= 17 && hour < 19 ? ["#ffc3b0", "#dcc3f0"] : ["#2b2a55", "#6a5a9e"];
   const night = hour >= 19 || hour < 5;
+  /** The middle of her face, and how large she is. */
+  const placeOf = (who: Who) => (solo ? ALONE : { x: PLACES[who][0], y: PLACES[who][1], scale: SCALE });
 
   return (
     <div ref={frame} className="duo-scene" role="group" aria-label={coupleName(couple)}>
@@ -220,17 +259,17 @@ export function DuoScene({ mood, moment, outfit, trigger, onSay, onPat }: {
           </linearGradient>
         </defs>
         <rect width="300" height="240" fill={`url(#${uid}-sky)`} onClick={chat} />
-        <Backdrop night={night} moon={model ? 64 : 150} />
+        <Backdrop night={night} moon={solo ? 64 : 150} />
       </svg>
-      <Season month={month} />
+      {away ? <SongScene key={away} backdrop={away} id={uid} /> : <Season month={month} />}
       {width > 0 &&
-        [sheena, mimi].map((actor) => {
-          if (!actor) return null;
+        layered(director.stage.cast).map((actor) => {
           const { who } = actor;
-          const [x, feet, scale] = model ? [150, 240 + CLOSE.floor * CLOSE.metre, CLOSE.metre / PER_METRE] : [PLACES[who][0], PLACES[who][1] + (GROUND - 430) * SCALE, SCALE];
+          const place = placeOf(who);
+          const [x, feet, scale] = model ? [near.at[who], 240 + near.floor * near.metre, near.metre / PER_METRE] : [place.x, place.y + (GROUND - 430) * place.scale, place.scale];
           return (
             <div key={who} className="absolute h-0 w-0" style={{ left: (x / 300) * width, top: (feet / 300) * width }}>
-              <Body actor={actor} couple={couple} outfit={outfit} expression={faces[who] ?? actor.face ?? MOOD_FACES[mood][who]} talking={speaker === who} scale={(scale / 300) * width} view={CLOSE_VIEW} />
+              <Body actor={actor} couple={couple} outfit={outfit} expression={faces[who] ?? actor.face ?? MOOD_FACES[mood][who]} talking={speaker === who} scale={(scale / 300) * width} view={(solo ? VIEWS.one : VIEWS.two)[who]} />
             </div>
           );
         })}
@@ -249,16 +288,20 @@ export function DuoScene({ mood, moment, outfit, trigger, onSay, onPat }: {
               e.preventDefault();
               touch(who, { clientX: 0, clientY: 0 });
             }}
-            transform={model ? `translate(150 ${240 - (CLOSE.eyes - CLOSE.floor) * CLOSE.metre}) scale(0.8 1.1)` : `translate(${PLACES[who].join(" ")})`}
+            transform={model ? `translate(${near.at[who]} ${240 - (near.eyes - near.floor) * near.metre}) scale(${solo ? 0.8 : 0.7} 1.1)` : `translate(${placeOf(who).x} ${placeOf(who).y})`}
           >
             {/* what can be touched: head and body, not the drawing's empty corners */}
             <path d="M-84 -10 C-84 -110 84 -110 84 -10 C84 40 60 52 40 56 L52 130 H-52 L-40 56 C-60 52 -84 40 -84 -10 Z" fill="none" pointerEvents="all" />
           </g>
         ))}
-        {mood === "sleepy" && <Marks marks={["z", "z", "Z"]} x={262} y={44} color="#b4a8ff" />}
-        {mood === "focused" && <Marks marks={["♪", "♫", "♪"]} x={150} y={40} color="#7a66e8" />}
+        {mood === "sleepy" && <Marks marks={["z", "z", "Z"]} {...(solo ? ASIDE : { x: 262, y: 44 })} color="#b4a8ff" />}
+        {mood === "focused" && <Marks marks={["♪", "♫", "♪"]} {...(solo ? ASIDE : { x: 150, y: 40 })} color="#7a66e8" />}
         {mood === "thinking" && <Marks marks={["?", "…"]} x={30} y={40} color="#7e6f84" />}
-        {mood === "celebrate" && <Marks marks={["♥", "♥", "♥"]} x={150} y={44} color="#ff6f92" />}
+        {mood === "celebrate" && <Marks marks={["♥", "♥", "♥"]} {...(solo ? ASIDE : { x: 150, y: 44 })} color="#ff6f92" />}
+        {[sheena, mimi].map((actor) => {
+          const mark = actor && actor.name !== actor.base && MARKS[actor.name];
+          return mark ? <Marks key={actor.who + actor.name} marks={[mark]} {...(solo ? ASIDE : { x: PLACES[actor.who][0] + 75, y: 48 })} color={night ? "#c9bfff" : "#7a66e8"} /> : null;
+        })}
         {floaters.map((f) => (
           <text key={f.id} className="duo-float" x={f.x} y={f.y} fill={f.color} fontSize="20" fontWeight="700" textAnchor="middle">
             {f.text}

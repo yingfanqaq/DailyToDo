@@ -65,7 +65,7 @@ export function OwnFace({ girl, parts, expression, talking }: { girl: Girl; part
             );
           })}
         </g>
-        <g fill="none" stroke={girl.eyes.brow} strokeWidth={brow.thick} strokeLinecap="round">
+        <g fill="none" stroke={girl.brow} strokeWidth={brow.thick} strokeLinecap="round">
           {([-1, 1] as const).map((side) => (
             <path
               key={side}

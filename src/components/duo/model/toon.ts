@@ -1,4 +1,4 @@
-import { BackSide, DoubleSide, ShaderMaterial, type Texture, Vector3 } from "three";
+import { BackSide, DoubleSide, ShaderMaterial, type Texture, Vector3, Vector4 } from "three";
 
 const VERTEX = /* glsl */ `
 #include <common>
@@ -27,6 +27,10 @@ void main() {
     gl_Position.xy += away / vec2(projectionMatrix[1][1] / projectionMatrix[0][0], 1.0);
     gl_Position.z += 0.0006 * gl_Position.w;
   #endif
+  #ifdef OVER
+    // As if it were a hand's breadth closer.
+    gl_Position.z -= 0.0035 * gl_Position.w;
+  #endif
 }`;
 
 const FRAGMENT = /* glsl */ `
@@ -35,6 +39,8 @@ uniform vec3 light;
 uniform float shade;
 uniform vec3 tint;
 uniform float blush;
+uniform vec4 cheek;
+uniform float behind;
 varying vec2 vPicture;
 varying vec3 vFacing;
 varying vec3 vPlace;
@@ -45,8 +51,8 @@ void main() {
   #endif
   #ifdef BLUSH
     // Cheeks: soft spots under the outer corners of the eyes.
-    vec2 cheek = (vec2(abs(vPlace.x), vPlace.y) - vec2(0.063, 1.667)) / vec2(0.034, 0.016);
-    color.rgb = mix(color.rgb, vec3(1.0, 0.55, 0.55), blush * 0.42 * exp(-dot(cheek, cheek) * 1.4) * step(0.0, vPlace.z - 0.05));
+    vec2 spot = (vec2(abs(vPlace.x), vPlace.y) - cheek.xy) / cheek.zw;
+    color.rgb = mix(color.rgb, vec3(1.0, 0.55, 0.55), blush * 0.42 * exp(-dot(spot, spot) * 1.4) * step(behind, vPlace.z));
   #endif
   #ifdef OUTLINE
     gl_FragColor = vec4(color.rgb * vec3(0.46, 0.30, 0.34), 1.0);
@@ -56,23 +62,30 @@ void main() {
     float rim = smoothstep(0.62, 0.95, 1.0 - normalize(vFacing).z) * lit;
     vec3 paint = mix(color.rgb * tint, color.rgb, mix(1.0, lit, shade));
     gl_FragColor = vec4(paint + rim * 0.05 * shade, 1.0);
+    #ifdef CLEAR
+      gl_FragColor.a = color.a;
+    #endif
   #endif
 }`;
 
 /** Flat colours with one shadow, the way the picture was painted. */
-export function toon(picture: Texture, { shade = 1, cut = false, outline = false, blush = false } = {}) {
+export function toon(picture: Texture, { shade = 1, cut = false, clear = false, outline = false, blush = false, over = false } = {}) {
   return new ShaderMaterial({
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
-    defines: { ...(cut && { CUT: "" }), ...(outline && { OUTLINE: "" }), ...(blush && { BLUSH: "" }) },
+    defines: { ...(cut && { CUT: "" }), ...(clear && { CLEAR: "" }), ...(outline && { OUTLINE: "" }), ...(blush && { BLUSH: "" }), ...(over && { OVER: "" }) },
     uniforms: {
       picture: { value: picture },
       light: { value: new Vector3(-0.35, 0.5, 0.8).normalize() },
       shade: { value: shade },
       tint: { value: new Vector3(0.9, 0.8, 0.86) },
       line: { value: 0.003 },
-      blush: { value: 0.4 }
+      blush: { value: 0.4 },
+      cheek: { value: new Vector4(0.063, 1.667, 0.034, 0.016) },
+      behind: { value: 0.05 }
     },
+    transparent: clear,
+    depthWrite: !clear,
     side: outline ? BackSide : DoubleSide
   });
 }
