@@ -71,8 +71,11 @@ pub fn compute_load_calibration(conn: &Connection, today: NaiveDate) -> CmdResul
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
 
+    // Only the last days count: a mark from last week says nothing about today.
+    let since = |days: i64| (today - Duration::days(days)).format("%Y-%m-%d").to_string();
     let strained_streak = recent_feelings
         .iter()
+        .take_while(|f| f.date >= since(3))
         .take_while(|f| f.feeling == "strained" || f.feeling == "fatigued")
         .count();
 
@@ -80,7 +83,7 @@ pub fn compute_load_calibration(conn: &Connection, today: NaiveDate) -> CmdResul
         Some("最近连续几天都标记了「勉强/疲惫」，建议今天主动减量、留 2 件主线就好，换点轻松任务调剂节奏。".to_string())
     } else if recent_feelings
         .first()
-        .map(|f| f.feeling == "fatigued")
+        .map(|f| f.feeling == "fatigued" && f.date >= since(1))
         .unwrap_or(false)
     {
         Some("昨天标记了「疲惫乏味」，今天可以切轻一点的节奏，给大脑一点喘息空间。".to_string())

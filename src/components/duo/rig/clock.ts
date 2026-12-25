@@ -4,6 +4,9 @@ export interface Dancer {
   run: (now: number) => void;
 }
 
+/** Nobody looks that closely at a window that is not in front. */
+const ASIDE = 30;
+
 const dancers = new Set<Dancer>();
 let timer = 0;
 let frame = 0;
@@ -19,7 +22,7 @@ function tick(now: number) {
 
 function next() {
   if (dancers.size === 0) return;
-  const rate = Math.max(...[...dancers].map((d) => d.rate()));
+  const rate = Math.min(Math.max(...[...dancers].map((d) => d.rate())), document.hasFocus() ? Infinity : ASIDE);
   // Sleep through the frames in between, and wake up just before the one that counts.
   const wait = 1000 / rate - 10;
   if (wait < 8) frame = window.requestAnimationFrame(tick);

@@ -56,6 +56,10 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             let app = window.app_handle();
+            if let (tauri::WindowEvent::Moved(at), desktop::pet::LABEL) = (event, window.label()) {
+                let at = at.to_logical::<f64>(window.scale_factor().unwrap_or(1.0));
+                desktop::pet::moved(at.x, at.y);
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 // While the figures are on the desktop the app goes on; closing only puts the window away.
                 if window.label() == "main" && app.get_webview_window(desktop::pet::LABEL).is_some() {

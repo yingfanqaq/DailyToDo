@@ -351,7 +351,7 @@ export function PetApp() {
     if (!initialized) return;
     let timerId = 0;
     const act = () => {
-      timerId = window.setTimeout(act, between(5000, 14_000));
+      timerId = window.setTimeout(act, between(8000, 18_000));
       if (live.current.talk || dragging.current || dozing || document.hidden) return;
       void director.improvise(mood === "focused" ? "focus" : mood === "sleepy" ? "sleepy" : "any");
     };
@@ -495,6 +495,7 @@ export function PetApp() {
           {(talk || noted) && (
             <motion.div
               key={talk?.kind === "line" ? "line" : "ask"}
+              data-solid
               className="absolute z-10"
               style={{ left, bottom: 12 + headroom, width: BUBBLE, transformOrigin: `${middle - left}px 100%` }}
               initial={{ opacity: 0, y: 12, scale: 0.9 }}

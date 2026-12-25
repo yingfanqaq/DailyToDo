@@ -6,9 +6,9 @@ import { MARKS } from "../../components/duo/marks";
 import type { Performer } from "../../components/duo/rig/performer";
 import { GROUND } from "../../components/duo/rig/skin";
 
-/** She is there all day, so she makes do with fewer frames when nothing much happens. */
-const RATES: [number, number] = [20, 60];
-const ASLEEP: [number, number] = [12, 60];
+/** She is small and there all day, so she makes do with fewer frames than in the main window. */
+const RATES: [number, number] = [15, 30];
+const ASLEEP: [number, number] = [8, 30];
 
 /** One girl on the desktop, who walks about by herself; `x` is where she stands when she is home. */
 export function PetFigure({ actor, couple, x, scale, outfit, expression, talking, hearts, onTouch, onGrab, onRub }: {

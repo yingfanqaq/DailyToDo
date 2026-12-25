@@ -328,6 +328,24 @@ fn low_energy_uses_lite_versions() {
 }
 
 #[test]
+fn a_tired_day_stops_lightening_the_plan_once_it_is_over() {
+    let conn = conn_at("2026-12-14");
+    import_study_plan(&conn).unwrap();
+    for day in ["2026-12-14", "2026-12-15"] {
+        crate::domain::planning::ensure_day_plan(&conn, day).unwrap();
+        conn.execute("UPDATE day_plans SET feeling = 'fatigued' WHERE plan_date = ?1", [day]).unwrap();
+    }
+    let energy_on = |day: &str| {
+        set_today_override(Some(d(day)));
+        build_draft(&conn, day, &PlanOptions::default()).unwrap().energy
+    };
+    assert_eq!(energy_on("2026-12-16"), "low");
+    assert_eq!(energy_on("2026-12-17"), "low");
+    assert_eq!(energy_on("2026-12-18"), "normal");
+    assert_eq!(energy_on("2026-12-25"), "normal");
+}
+
+#[test]
 fn migrates_a_v2_database_in_place() {
     set_today_override(Some(d("2026-12-14")));
     let conn = Connection::open_in_memory().unwrap();

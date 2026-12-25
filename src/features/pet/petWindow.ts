@@ -6,6 +6,8 @@ import { isTauriRuntime } from "../../api/httpTransport";
 import { lookAt } from "../../components/duo/gaze";
 import type { TabKey } from "../../types";
 
+type Point = { x: number; y: number };
+
 /** The figures have a window of their own; in a plain browser `?pet` shows them for a look. */
 export function isPetWindow(): boolean {
   return isTauriRuntime() ? getCurrentWindow().label === "pet" : new URLSearchParams(window.location.search).has("pet");
@@ -50,8 +52,9 @@ export async function windowDropped(): Promise<{ x: number; y: number }> {
 
 /**
  * Follows the pointer over the whole desktop, so the figures can look at it, and lets clicks
- * through wherever the window is empty: only `data-solid` elements catch them. Returns when
- * the pointer last moved.
+ * through wherever the window is empty: only `data-solid` elements catch them. The app reports
+ * the pointer when it moves (see `pet.rs`), so nothing happens here while it rests. Returns
+ * when it last moved.
  */
 export function useDesktopPointer(dragging: MutableRefObject<boolean>): MutableRefObject<number> {
   const movedAt = useRef(Date.now());
@@ -64,48 +67,51 @@ export function useDesktopPointer(dragging: MutableRefObject<boolean>): MutableR
       return () => window.removeEventListener("pointermove", onMove);
     }
     const win = getCurrentWindow();
-    let stopped = false;
-    let timer = 0;
-    let origin: { x: number; y: number; cursorScale: number } | null = null;
-    let last = { x: NaN, y: NaN };
+    /** Where the window and the pointer are on the desktop, in logical pixels. */
+    let origin: Point | null = null;
+    let pointer: Point | null = null;
     let catching: boolean | null = null;
 
+    const inside = () => (origin && pointer ? { x: pointer.x - origin.x, y: pointer.y - origin.y } : null);
+    const letThrough = () => {
+      const at = inside();
+      if (!at || dragging.current) return;
+      const solid = Boolean(document.elementFromPoint(at.x, at.y)?.closest("[data-solid]"));
+      if (solid === catching) return;
+      catching = solid;
+      void win.setIgnoreCursorEvents(!solid).catch(() => {
+        catching = null;
+      });
+    };
     const locate = async () => {
-      const [at, scale, primary] = await Promise.all([win.outerPosition(), win.scaleFactor(), primaryMonitor()]);
-      // The pointer is reported in the first screen's pixels, the window in those of its own.
-      return { x: at.x / scale, y: at.y / scale, cursorScale: primary?.scaleFactor ?? scale };
+      const [at, scale] = await Promise.all([win.outerPosition(), win.scaleFactor()]);
+      origin = { x: at.x / scale, y: at.y / scale };
+      letThrough();
     };
-    const tick = async () => {
-      try {
-        origin ??= await locate();
-        const p = await cursorPosition();
-        const x = p.x / origin.cursorScale - origin.x;
-        const y = p.y / origin.cursorScale - origin.y;
-        if (x !== last.x || y !== last.y) {
-          last = { x, y };
-          movedAt.current = Date.now();
-          lookAt(x, y);
-        }
-        if (!dragging.current) {
-          const solid = Boolean(document.elementFromPoint(x, y)?.closest("[data-solid]"));
-          if (solid !== catching) {
-            await win.setIgnoreCursorEvents(!solid);
-            catching = solid;
-          }
-        }
-      } catch {
-        // The window is on its way out, or the system is busy: try again on the next round.
-      }
-      if (!stopped) timer = window.setTimeout(tick, Date.now() - movedAt.current < 3000 ? 70 : 250);
+    const begin = async () => {
+      await locate();
+      const [at, primary] = await Promise.all([cursorPosition(), primaryMonitor()]);
+      const scale = primary?.scaleFactor ?? 1;
+      pointer ??= { x: at.x / scale, y: at.y / scale };
+      letThrough();
     };
-    const moved = win.onMoved(() => {
-      origin = null;
-    });
-    void tick();
+
+    const listening = [
+      listen<Point>("pet://pointer", ({ payload }) => {
+        pointer = payload;
+        movedAt.current = Date.now();
+        const at = inside();
+        if (at) lookAt(at.x, at.y);
+        letThrough();
+      }),
+      win.onMoved(() => void locate().catch(() => undefined))
+    ];
+    void begin().catch(() => undefined);
+    // A bubble can come up under a pointer that rests.
+    const again = window.setInterval(letThrough, 250);
     return () => {
-      stopped = true;
-      window.clearTimeout(timer);
-      void moved.then((stop) => stop());
+      window.clearInterval(again);
+      listening.forEach((l) => void l.then((stop) => stop()));
     };
   }, [dragging]);
   return movedAt;

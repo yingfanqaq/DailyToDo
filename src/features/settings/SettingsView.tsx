@@ -32,6 +32,7 @@ import { PaperCard, SectionDot } from "../../components/PaperUI";
 import { coupleName, girlOf, hasTwin, matchingName, placesOf, themOf } from "../../components/duo/cast";
 import { figureSetting, useCouple } from "../../components/duo/useOutfit";
 import { useAppStore } from "../../stores/useAppStore";
+import { useImportPlan } from "../blueprint/useImportPlan";
 import { playSfx, setSfxVolume } from "../../utils/sfx";
 import { type AiConfig, type AppSettings, type RemoteServerConfig, type ShortcutBinding } from "../../types";
 import { SHORTCUT_LABELS } from "../../utils/shortcuts";
@@ -786,19 +787,10 @@ function PlannerSettingsCard({ draft, setDraft, hours, setHours, save }: {
   setHours: (next: string[]) => void;
   save: () => Promise<void>;
 }) {
-  const { pushToast, refreshBlueprint, initDay, todayDate, setWardrobeOpen } = useAppStore();
+  const { setWardrobeOpen } = useAppStore();
   const couple = useCouple();
 
-  const importPlan = async () => {
-    try {
-      const r = await dataClient.importStudyPlan();
-      await refreshBlueprint();
-      await initDay(todayDate, true);
-      pushToast({ tone: "success", message: `载入完成：新建 ${r.createdRoutines} 个、更新 ${r.updatedRoutines} 个常规计划，写入 ${r.memoriesAdded} 条记忆` });
-    } catch (err) {
-      pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
-    }
-  };
+  const importPlan = useImportPlan();
 
   return (
     <PaperCard className="space-y-4">

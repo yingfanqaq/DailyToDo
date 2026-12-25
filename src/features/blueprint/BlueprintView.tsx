@@ -7,6 +7,7 @@ import type { BudgetStatus, DayPlanDraft, Goal, RoutineHealth } from "../../type
 import { addDaysYmd, formatMinutes } from "../../utils/format";
 import { cadenceLabel, curriculumProgress, durationLabel, normalizeSpec } from "../../utils/routine";
 import { RoutineEditor } from "./RoutineEditor";
+import { useImportPlan } from "./useImportPlan";
 
 const STATUS: Record<string, { label: string; tone: string }> = {
   normal: { label: "正常", tone: "bg-subtle text-ink-muted" },
@@ -58,16 +59,7 @@ export function BlueprintView() {
     .map((s) => ({ section: s, items: routines.filter((g) => g.sectionId === s.id) }))
     .filter((x) => x.items.length > 0);
 
-  const importPlan = async () => {
-    try {
-      const r = await dataClient.importStudyPlan();
-      await refreshBlueprint();
-      await useAppStore.getState().initDay(todayDate, true);
-      pushToast({ tone: "success", message: `载入完成：新建 ${r.createdRoutines} 个、更新 ${r.updatedRoutines} 个常规计划` });
-    } catch (err) {
-      pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
-    }
-  };
+  const importPlan = useImportPlan();
 
   const togglePause = async (g: Goal) => {
     const paused = g.spec.pausedUntil && g.spec.pausedUntil >= todayDate;
@@ -146,6 +138,9 @@ export function BlueprintView() {
                         {g.spec.prompts.length > 0 && <span className="rounded-full bg-subtle px-2 py-px text-ink-muted">{g.spec.prompts.length} 条提示词</span>}
                         {g.spec.substitutes.length > 0 && (
                           <span className="rounded-full bg-subtle px-2 py-px text-ink-muted">替代：{g.spec.substitutes.map((s) => s.title).join("、")}</span>
+                        )}
+                        {g.spec.startDate && g.spec.startDate > todayDate && (
+                          <span className="rounded-full bg-lavender-soft px-2 py-px text-lavender">{g.spec.startDate.slice(5)} 起</span>
                         )}
                         {g.spec.endDate && <span className="rounded-full bg-subtle px-2 py-px text-ink-muted">到 {g.spec.endDate.slice(5)}</span>}
                         {paused && <span className="rounded-full bg-subtle px-2 py-px text-ink-muted">暂停到 {g.spec.pausedUntil?.slice(5)}</span>}

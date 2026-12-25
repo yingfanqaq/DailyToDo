@@ -1,9 +1,13 @@
 //! The little figures that live on the desktop: a small see-through window of their own.
 //! Clicks beside them go through to whatever is behind (the page toggles that).
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use parking_lot::Mutex;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, LogicalPosition, Manager, Monitor, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, LogicalPosition, Manager, Monitor, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use dailytodo_core::db::{get_kv, set_kv};
 use dailytodo_core::models::CmdResult;
@@ -90,9 +94,81 @@ fn stay_when_hidden(window: &WebviewWindow) {
     let _ = window;
 }
 
+/// Where the pointer is on the desktop, in logical pixels from the top left. Safe on any thread.
+#[cfg(target_os = "macos")]
+fn pointer(_app: &AppHandle) -> Option<Point> {
+    use std::ffi::c_void;
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        fn CGEventCreate(source: *const c_void) -> *const c_void;
+        fn CGEventGetLocation(event: *const c_void) -> CgPoint;
+        fn CFRelease(object: *const c_void);
+    }
+    #[repr(C)]
+    struct CgPoint {
+        x: f64,
+        y: f64,
+    }
+    // SAFETY: plain CoreGraphics calls; the event is ours, checked, and released once.
+    unsafe {
+        let event = CGEventCreate(std::ptr::null());
+        if event.is_null() {
+            return None;
+        }
+        let CgPoint { x, y } = CGEventGetLocation(event);
+        CFRelease(event);
+        Some(Point { x, y })
+    }
+}
+#[cfg(not(target_os = "macos"))]
+fn pointer(app: &AppHandle) -> Option<Point> {
+    let at = app.cursor_position().ok()?;
+    let scale = app.primary_monitor().ok().flatten().map_or(1.0, |m| m.scale_factor());
+    Some(Point { x: at.x / scale, y: at.y / scale })
+}
+
+/// How often the pointer is looked up, and how often the page hears of it while it is elsewhere:
+/// eyes that follow from afar need less than a click that has to land.
+const LOOK: Duration = Duration::from_millis(40);
+const AFAR: Duration = Duration::from_millis(120);
+/// The upper left corner of the window; `moved` keeps it up to date.
+static CORNER: Mutex<Point> = Mutex::new(Point { x: 0.0, y: 0.0 });
+/// Goes up with each window, so that the watcher of the one before stops.
+static WINDOWS: AtomicU64 = AtomicU64::new(0);
+
+pub fn moved(x: f64, y: f64) {
+    *CORNER.lock() = Point { x, y };
+}
+
+fn over_window(p: Point, corner: Point) -> bool {
+    p.x >= corner.x && p.x < corner.x + WIDTH && p.y >= corner.y && p.y < corner.y + HEIGHT
+}
+
+/// Tells the page where the pointer is, but only when it has moved.
+fn watch_pointer(app: AppHandle) {
+    let mine = WINDOWS.fetch_add(1, Ordering::Relaxed) + 1;
+    std::thread::spawn(move || {
+        let mut last: Option<Point> = None;
+        let mut told = Instant::now();
+        while WINDOWS.load(Ordering::Relaxed) == mine {
+            std::thread::sleep(LOOK);
+            let Some(at) = pointer(&app) else { continue };
+            if last == Some(at) || (told.elapsed() < AFAR && !over_window(at, *CORNER.lock())) {
+                continue;
+            }
+            last = Some(at);
+            told = Instant::now();
+            let _ = app.emit_to(LABEL, "pet://pointer", at);
+        }
+    });
+}
+
 pub fn set_open(app: &AppHandle, conn: &Connection, open: bool) -> CmdResult<()> {
     match (app.get_webview_window(LABEL), open) {
-        (Some(window), false) => window.destroy().map_err(|e| e.to_string()),
+        (Some(window), false) => {
+            WINDOWS.fetch_add(1, Ordering::Relaxed);
+            window.destroy().map_err(|e| e.to_string())
+        }
         (None, true) => {
             let at = settle(get_kv(conn, KV_POSITION)?, &screens(app)).unwrap_or(Point { x: 80.0, y: 80.0 });
             WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
@@ -109,7 +185,11 @@ pub fn set_open(app: &AppHandle, conn: &Connection, open: bool) -> CmdResult<()>
                 .focused(false)
                 .accept_first_mouse(true)
                 .build()
-                .map(|window| stay_when_hidden(&window))
+                .map(|window| {
+                    stay_when_hidden(&window);
+                    moved(at.x, at.y);
+                    watch_pointer(app.clone());
+                })
                 .map_err(|e| e.to_string())
         }
         _ => Ok(()),
@@ -147,6 +227,15 @@ mod tests {
         // Dragged past the left edge and the Dock.
         assert_eq!(settle(Some(Point { x: -150.0, y: 700.0 }), &[LAPTOP]), Some(Point { x: 0.0, y: 135.0 }));
         assert_eq!(settle(Some(Point { x: 2000.0, y: 900.0 }), &[LAPTOP, DESK]), Some(Point { x: 2000.0, y: 390.0 }));
+    }
+
+    #[test]
+    fn knows_when_the_pointer_is_over_it() {
+        let corner = Point { x: 100.0, y: 50.0 };
+        assert!(over_window(corner, corner));
+        assert!(over_window(Point { x: 519.0, y: 739.0 }, corner));
+        assert!(!over_window(Point { x: 520.0, y: 300.0 }, corner));
+        assert!(!over_window(Point { x: 300.0, y: 49.0 }, corner));
     }
 
     #[test]

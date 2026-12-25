@@ -9,7 +9,7 @@ import type { PetChoice } from "./petBrain";
 /** A speech bubble `above` pixels over the window's lower edge, with its tail at `tail` pixels from the left. */
 export function PetBubble({ tail, above, children }: { tail: number; above: number; children: ReactNode }) {
   return (
-    <div data-solid className="pet-bubble" style={{ "--tail": `${tail}px` } as React.CSSProperties}>
+    <div className="pet-bubble" style={{ "--tail": `${tail}px` } as React.CSSProperties}>
       <div className="overflow-y-auto px-4 py-3" style={{ maxHeight: `calc(100vh - ${above + 12}px)` }}>
         {children}
       </div>
