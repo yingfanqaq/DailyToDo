@@ -49,7 +49,8 @@ export default function ModelPuppet({ actor, expression, talking = false, scale,
 
   const [left, bottom, right, top] = view;
   const metre = scale * PER_METRE;
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const maxDpr = typeof window !== "undefined" && window.innerWidth < 768 ? 1.5 : 2;
+  const dpr = Math.min(maxDpr, window.devicePixelRatio || 1);
   const size = { width: Math.round((right - left) * metre * dpr), height: Math.round((top - bottom) * metre * dpr) };
   // A canvas gives its context away only once: whatever starts over below needs a new one.
   // eslint-disable-next-line react-hooks/exhaustive-deps

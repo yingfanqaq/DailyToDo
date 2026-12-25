@@ -925,20 +925,24 @@ function PlannerSettingsCard({ draft, setDraft, hours, setHours, save }: {
           <label className="space-y-1 text-xs text-ink-muted">
             {coupleName(couple)}的样子
             <span className="flex gap-2">
-              {(["home", "pet"] as const).map((place) => [figureSetting(couple, place), place === "home" ? "主窗口" : "桌面"] as const).map(([key, name]) => (
-                <select
-                  key={key}
-                  aria-label={`${name}里的形象`}
-                  value={draft[key] ?? "3d"}
-                  onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value as AppSettings["homeFigure"] }))}
-                  className="w-full rounded-row border border-hairline bg-canvas px-3 py-1.5 text-sm text-ink"
-                >
-                  <option value="2d">{name}：2D</option>
-                  <option value="3d">{name}：3D</option>
-                </select>
-              ))}
+              {(isTauriRuntime() ? (["home", "pet"] as const) : (["home"] as const))
+                .map((place) => [figureSetting(couple, place), place === "home" ? "主窗口" : "桌面"] as const)
+                .map(([key, name]) => (
+                  <select
+                    key={key}
+                    aria-label={`${name}里的形象`}
+                    value={draft[key] ?? "3d"}
+                    onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value as AppSettings["homeFigure"] }))}
+                    className="w-full rounded-row border border-hairline bg-canvas px-3 py-1.5 text-sm text-ink"
+                  >
+                    <option value="2d">{isTauriRuntime() ? `${name}：2D` : "2D 绘本形象"}</option>
+                    <option value="3d">{isTauriRuntime() ? `${name}：3D` : "3D 立体模型"}</option>
+                  </select>
+                ))}
             </span>
-            <span className="block text-[11px]">主页小窗、衣橱和桌面气泡里也能随手切换。</span>
+            <span className="block text-[11px]">
+              {isTauriRuntime() ? "主页小窗、衣橱和桌面气泡里也能随手切换。" : "主页小窗和衣橱里也能随手切换（手机省电可选 2D）。"}
+            </span>
           </label>
         )}
         {isTauriRuntime() && (

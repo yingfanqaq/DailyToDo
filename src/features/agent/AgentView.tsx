@@ -34,11 +34,11 @@ export function AgentView() {
   const settings = useAppStore((s) => s.settings);
   const couple = useCouple();
   return (
-    <div className="mx-auto flex h-full max-w-5xl flex-col gap-4">
-      <header className="flex flex-wrap items-end justify-between gap-3">
+    <div className="mx-auto flex h-full min-h-0 max-w-5xl flex-col gap-3 md:gap-4">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 md:items-end md:gap-3">
         <div>
-          <h1 className="font-serif text-2xl font-bold text-ink">{settings.mascotName}</h1>
-          <p className="text-sm text-ink-muted">随时聊计划、记进度或复盘，所有改动都可一键撤销。</p>
+          <h1 className="font-serif text-xl font-bold text-ink md:text-2xl">{settings.mascotName}</h1>
+          <p className="hidden text-sm text-ink-muted sm:block">随时聊计划、记进度或复盘，所有改动都可一键撤销。</p>
         </div>
         <div className="inline-flex rounded-full bg-subtle p-1 text-sm">
           {(["chat", "memory"] as const).map((k) => (
@@ -178,8 +178,8 @@ function ChatPanel() {
         </div>
       </aside>
 
-      <section className="paper-card flex min-h-[420px] flex-col overflow-hidden md:min-h-[520px]">
-        <div className="flex items-center justify-between gap-2 border-b border-hairline px-3 py-2 md:hidden">
+      <section className="paper-card flex min-h-0 flex-1 flex-col overflow-hidden md:min-h-[520px]">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-hairline px-3 py-2 md:hidden">
           <button
             type="button"
             onClick={() => setMobileDrawerOpen(true)}
@@ -191,7 +191,7 @@ function ChatPanel() {
           <div className="flex items-center gap-1">
             <button
               type="button"
-              disabled={agentRunning || noKey}
+              disabled={agentRunning || planning || noKey}
               onClick={() => void planWeek()}
               title="帮我规划这一周"
               className="rounded-full p-1.5 text-sage hover:bg-subtle disabled:opacity-40"
@@ -728,7 +728,7 @@ function MemoryRow({ m, onSave, onDelete }: { m: Memory; onSave: (m: Memory) => 
       {draft === null ? (
         <button type="button" onClick={() => setDraft(m.content)} title="点一下就能改" className="flex-1 text-left text-sm text-ink">
           {m.content}
-          <Pencil className="ml-1.5 inline h-3 w-3 text-ink-muted opacity-0 transition-opacity group-hover:opacity-100" />
+          <Pencil className="ml-1.5 inline h-3 w-3 text-ink-muted opacity-50 transition-opacity md:opacity-0 md:group-hover:opacity-100" />
         </button>
       ) : (
         <textarea

@@ -305,7 +305,7 @@ export function NotesReviewView() {
                             <span className="text-sage">下次重温 {note.nextReviewDate}</span>
                           )}
                         </div>
-                        <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                        <div className="flex items-center gap-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100">
                           <button
                             type="button"
                             onClick={() => {

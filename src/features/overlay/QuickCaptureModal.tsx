@@ -1,5 +1,5 @@
 import { type ClipboardEvent, useState } from "react";
-import { Check, Code2, Feather, Maximize2, Minimize2, Send, Sparkles, X } from "lucide-react";
+import { Check, Code2, Feather, ImagePlus, Maximize2, Minimize2, Send, Sparkles, X } from "lucide-react";
 import { dataClient } from "../../api/tauriTransport";
 import { AttachmentImage } from "../../components/AttachmentImage";
 import { CodeEditor } from "../../components/CodeBlock";
@@ -32,6 +32,20 @@ export function QuickCaptureModal() {
 
   if (!quickCaptureOpen) return null;
 
+  const handleAttachFile = async (file: File) => {
+    try {
+      const buf = await file.arrayBuffer();
+      const info = await dataClient.storeAttachment(
+        Array.from(new Uint8Array(buf)),
+        file.type || "image/png",
+        file.name || "quick.png"
+      );
+      setAttachments((prev) => [...prev, info]);
+    } catch (err) {
+      pushToast({ tone: "error", message: `保存图片失败：${err instanceof Error ? err.message : String(err)}` });
+    }
+  };
+
   const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     const items = e.clipboardData?.items;
     if (!items) return;
@@ -40,14 +54,7 @@ export function QuickCaptureModal() {
         const file = item.getAsFile();
         if (file) {
           e.preventDefault();
-          void file.arrayBuffer().then(async (buf) => {
-            const info = await dataClient.storeAttachment(
-              Array.from(new Uint8Array(buf)),
-              file.type || "image/png",
-              file.name || "quick.png"
-            );
-            setAttachments((prev) => [...prev, info]);
-          });
+          void handleAttachFile(file);
         }
       }
     }
@@ -139,8 +146,8 @@ export function QuickCaptureModal() {
     <div
       className={
         expanded
-          ? "fixed inset-0 z-50 flex flex-col bg-surface p-4"
-          : "fixed inset-0 z-50 flex items-start justify-center bg-black/45 p-6 pt-20 backdrop-blur-[2px]"
+          ? "pt-safe pb-safe fixed inset-0 z-50 flex flex-col bg-surface p-4"
+          : "pt-safe pb-safe fixed inset-0 z-50 flex items-start justify-center bg-black/45 p-3 backdrop-blur-[2px] sm:p-6 sm:pt-20"
       }
       onClick={expanded ? undefined : closeQuickCapture}
     >
@@ -148,7 +155,7 @@ export function QuickCaptureModal() {
         className={
           expanded
             ? "mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col gap-3"
-            : `paper-card flex w-full flex-col gap-3 p-4 shadow-float ${
+            : `paper-card flex max-h-[88dvh] w-full flex-col gap-3 overflow-y-auto p-3.5 shadow-float sm:p-4 ${
                 quickCaptureMode === "code" ? "max-w-xl" : "max-w-lg"
               }`
         }
@@ -250,7 +257,21 @@ export function QuickCaptureModal() {
                 ))}
               </div>
             )}
-            <div className="flex shrink-0 justify-end">
+            <div className="flex shrink-0 items-center justify-between gap-2">
+              <label className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-hairline bg-canvas px-3 py-1.5 text-xs text-ink-muted hover:text-ink">
+                <ImagePlus className="h-3.5 w-3.5" />
+                添加图片
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleAttachFile(f);
+                    e.currentTarget.value = "";
+                  }}
+                />
+              </label>
               <button
                 type="button"
                 disabled={busy}
@@ -258,7 +279,7 @@ export function QuickCaptureModal() {
                 className="inline-flex items-center gap-1.5 rounded-xl bg-sage px-4 py-1.5 text-xs font-medium text-white"
               >
                 <Send className="h-3.5 w-3.5" />
-                保存 (Cmd+Enter)
+                保存<span className="hidden sm:inline"> (Cmd+Enter)</span>
               </button>
             </div>
           </>
@@ -287,7 +308,7 @@ export function QuickCaptureModal() {
                 className="inline-flex items-center gap-1.5 rounded-xl bg-sage px-4 py-1.5 text-xs font-medium text-white disabled:opacity-40"
               >
                 <Send className="h-3.5 w-3.5" />
-                保存代码 (Cmd+Enter)
+                保存代码<span className="hidden sm:inline"> (Cmd+Enter)</span>
               </button>
             </div>
           </>

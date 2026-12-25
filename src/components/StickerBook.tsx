@@ -42,8 +42,8 @@ export function StickerBook() {
   for (const s of stickers) counts.set(s.stickerKey, (counts.get(s.stickerKey) ?? 0) + 1);
   const owned = STICKER_CATALOG.filter((c) => counts.has(c.key)).length;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-6" onClick={() => setStickerBookOpen(false)}>
-      <div className="hero-card max-h-[86vh] w-full max-w-xl overflow-y-auto p-6" onClick={(e) => e.stopPropagation()}>
+    <div className="pt-safe pb-safe fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-3 sm:p-6" onClick={() => setStickerBookOpen(false)}>
+      <div className="hero-card max-h-[86dvh] w-full max-w-xl overflow-y-auto p-4 sm:p-6" onClick={(e) => e.stopPropagation()}>
         <div className="mb-4 flex items-start justify-between">
           <div>
             <h2 className="font-serif text-xl font-bold text-ink">贴纸册</h2>

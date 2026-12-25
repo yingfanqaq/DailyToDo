@@ -472,7 +472,7 @@ export function TaskEditSheet({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.15 }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4"
+      className="pt-safe pb-safe fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-3 sm:p-4"
       onClick={onClose}
     >
       <motion.form
@@ -480,7 +480,7 @@ export function TaskEditSheet({
         animate={{ y: 0, scale: 1 }}
         exit={{ y: 8, scale: 0.98 }}
         transition={{ type: "spring", stiffness: 420, damping: 32 }}
-        className="paper-card w-full max-w-md space-y-3 p-5"
+        className="paper-card max-h-[88dvh] w-full max-w-md space-y-3 overflow-y-auto p-4 sm:p-5"
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();

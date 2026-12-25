@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { register, unregisterAll } from "@tauri-apps/plugin-global-shortcut";
 import {
   BarChart3,
+  Code2,
   Feather,
   Map,
   MessageCircleHeart,
@@ -12,6 +13,7 @@ import {
   PictureInPicture2,
   Repeat,
   Settings,
+  Shirt,
   Sparkles,
   Sun,
   SunMedium,
@@ -93,6 +95,7 @@ export default function App() {
     toasts,
     lightboxSrc,
     dayBundle,
+    companion,
     reviewQueue,
     setActiveTab,
     setAuthLocked,
@@ -100,6 +103,7 @@ export default function App() {
     setSettings,
     openQuickCapture,
     setStickerBookOpen,
+    setWardrobeOpen,
     dismissToast,
     closeLightbox,
     bootstrap,
@@ -465,7 +469,14 @@ export default function App() {
         </div>
       </aside>
 
-      <main ref={mainRef} className="pt-safe flex-1 overflow-y-auto px-4 py-4 pb-24 md:px-8 md:py-7 md:pb-7">
+      <main
+        ref={mainRef}
+        className={
+          activeTab === "agent"
+            ? "pt-safe flex-1 overflow-hidden px-3 py-3 md:px-8 md:py-7"
+            : "pt-safe flex-1 overflow-y-auto px-4 py-4 pb-20 md:px-8 md:py-7 md:pb-7"
+        }
+      >
         <motion.div
           key={activeTab}
           initial={{ opacity: 0, y: 8 }}
@@ -555,6 +566,19 @@ export default function App() {
                   <span>🍡</span>
                   {dayBundle?.stickerCount ?? 0}
                 </button>
+                {companion && settings.companionStyle !== "mochi" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      setWardrobeOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full bg-lavender-soft px-3 py-1 text-xs font-bold text-lavender num"
+                  >
+                    <Shirt className="h-3.5 w-3.5" />
+                    衣橱 ♥{companion.bondLevel}
+                  </button>
+                )}
               </div>
               <div className="flex items-center gap-1">
                 <button
@@ -601,17 +625,41 @@ export default function App() {
               })}
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setMoreOpen(false);
-                openQuickCapture("note");
-              }}
-              className="mt-3 flex w-full items-center justify-center gap-2 rounded-row border border-dashed border-hairline py-2.5 text-xs font-medium text-ink-muted hover:border-sage hover:text-ink"
-            >
-              <Feather className="h-3.5 w-3.5 text-sage" />
-              随手记一笔 / 快录习惯
-            </button>
+            <div className="mt-3 grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  openQuickCapture("note");
+                }}
+                className="flex items-center justify-center gap-1.5 rounded-row border border-dashed border-hairline py-2.5 text-xs font-medium text-ink-muted hover:border-sage hover:text-ink"
+              >
+                <Feather className="h-3.5 w-3.5 text-sage" />
+                随手速记
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  openQuickCapture("code");
+                }}
+                className="flex items-center justify-center gap-1.5 rounded-row border border-dashed border-hairline py-2.5 text-xs font-medium text-ink-muted hover:border-lavender hover:text-ink"
+              >
+                <Code2 className="h-3.5 w-3.5 text-lavender" />
+                记代码
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  openQuickCapture("habit");
+                }}
+                className="flex items-center justify-center gap-1.5 rounded-row border border-dashed border-hairline py-2.5 text-xs font-medium text-ink-muted hover:border-terracotta hover:text-ink"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-terracotta" />
+                快录习惯
+              </button>
+            </div>
           </div>
         </div>
       )}

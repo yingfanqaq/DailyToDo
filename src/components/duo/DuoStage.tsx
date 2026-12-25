@@ -16,6 +16,7 @@ export function DuoStage({ onSay, className = "" }: { onSay: (line: Line | null)
   const companion = useAppStore((s) => s.companion);
   const query = useAppStore((s) => s.settings.musicQuery.trim());
   const patCompanion = useAppStore((s) => s.patCompanion);
+  const wardrobeOpen = useAppStore((s) => s.wardrobeOpen);
   const setWardrobeOpen = useAppStore((s) => s.setWardrobeOpen);
   const doneCount = useAppStore((s) => s.dayBundle?.tasks.filter((t) => t.status === "done").length ?? 0);
   const planDate = useAppStore((s) => s.dayBundle?.planDate);
@@ -47,7 +48,11 @@ export function DuoStage({ onSay, className = "" }: { onSay: (line: Line | null)
 
   return (
     <div className={`relative ${className}`}>
-      <DuoScene mood={mood} moment={moment} outfit={outfit} trigger={trigger} onSay={onSay} onPat={() => void patCompanion()} />
+      {wardrobeOpen ? (
+        <div className="duo-scene bg-subtle/40" aria-hidden />
+      ) : (
+        <DuoScene mood={mood} moment={moment} outfit={outfit} trigger={trigger} onSay={onSay} onPat={() => void patCompanion()} />
+      )}
       <div className="absolute right-2 top-2 flex flex-col gap-1.5">
         <SceneButton label="打开衣橱" onClick={() => setWardrobeOpen(true)}>
           <Shirt className="h-3.5 w-3.5" />

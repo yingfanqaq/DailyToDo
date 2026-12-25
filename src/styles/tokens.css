@@ -299,6 +299,7 @@ html.pet-window #root {
   container-type: inline-size;
   user-select: none;
   -webkit-user-select: none;
+  touch-action: pan-y;
 }
 .duo-touch {
   cursor: pointer;

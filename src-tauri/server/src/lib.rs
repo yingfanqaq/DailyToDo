@@ -361,7 +361,8 @@ pub fn build_router(state: ServerState, dist_dir: Option<PathBuf>) -> Router {
 }
 
 /// Same-origin only: the PWA loads nothing from other hosts (the AI key stays on the server).
-const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+/// `connect-src` includes `data:` and `blob:` so Three.js GLTFLoader can unpack 3D models on iOS Safari.
+const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob:; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
 async fn security_headers(req: Request, next: Next) -> Response {
     let https = is_https_request(req.headers());

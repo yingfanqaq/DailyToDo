@@ -154,7 +154,7 @@ export function TodayView({ mdModeToggleSignal }: TodayViewProps) {
     (tasks.length === 0 ? `这一天还空着。可以让${settings.mascotName}按常规计划排一下，或者直接写下想做的事。` : `今天一起加油～`);
 
   return (
-    <div className="mx-auto max-w-4xl space-y-5 pb-24">
+    <div className="mx-auto max-w-4xl space-y-5 pb-12 md:pb-20">
       {/* ── Hero: mascot, brief, dango ── */}
       <section className="hero-card relative overflow-hidden px-5 py-5 md:px-7">
         <div className={`flex gap-4 ${girls ? "flex-col sm:flex-row sm:items-center" : "items-start"}`}>

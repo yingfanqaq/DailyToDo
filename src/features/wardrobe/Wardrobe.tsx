@@ -94,13 +94,13 @@ function WardrobeSheet({ companion }: { companion: CompanionState }) {
   };
 
   return (
-    <motion.div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3 backdrop-blur-[2px] md:p-6" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+    <motion.div className="pt-safe pb-safe fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-2 backdrop-blur-[2px] md:p-6" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <motion.div
         ref={sheet}
         role="dialog"
         aria-modal="true"
         aria-label="衣橱"
-        className="hero-card flex h-[92dvh] w-full max-w-4xl flex-col overflow-hidden md:h-[36rem] md:max-h-[92dvh] md:flex-row"
+        className="hero-card flex h-full max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden md:h-[36rem] md:flex-row"
         initial={{ y: 24, scale: 0.96 }}
         animate={{ y: 0, scale: 1 }}
         exit={{ y: 16, scale: 0.98, opacity: 0 }}
@@ -119,7 +119,7 @@ function WardrobeSheet({ companion }: { companion: CompanionState }) {
           </AnimatePresence>
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col p-5">
+        <div className="flex min-h-0 flex-1 flex-col p-3.5 md:p-5">
           <div className="flex items-start justify-between gap-3">
             <Bond companion={companion} />
             <button type="button" aria-label="关闭" onClick={close} className="rounded-full p-1.5 text-ink-muted hover:bg-subtle hover:text-ink">
@@ -202,14 +202,14 @@ function WardrobeSheet({ companion }: { companion: CompanionState }) {
           </div>
 
           {open === "couples" && (
-            <div className="mt-4 flex items-center gap-3 border-t border-hairline pt-4">
-              <p className="min-w-0 flex-1 text-[11px] leading-relaxed text-ink-muted">羁绊大家共用，台词、表情和动作各有各的。</p>
+            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-hairline pt-3 md:mt-4 md:gap-3 md:pt-4">
+              <p className="min-w-[140px] flex-1 text-[11px] leading-relaxed text-ink-muted">羁绊大家共用，台词、表情和动作各有各的。</p>
               <GetButton item={couple} active={companion.couple === couple.key} companion={companion} busy={busy} words={{ active: "正陪着你", have: `请${themOf(couple.key)}来`, buy: `认识${themOf(couple.key)}` }} onGet={(buy) => void callIn(couple.key, buy)} />
             </div>
           )}
           {open === "clothes" && !isSolo(present) && (
-            <div className="mt-4 flex items-center gap-3 border-t border-hairline pt-4">
-              <label className="flex flex-1 items-center gap-2 text-xs text-ink-muted" title="按时间、季节和节日，从已有的衣服里挑">
+            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-hairline pt-3 md:mt-4 md:gap-3 md:pt-4">
+              <label className="flex min-w-[120px] flex-1 items-center gap-2 text-xs text-ink-muted" title="按时间、季节和节日，从已有的衣服里挑">
                 <input type="checkbox" checked={companion.wearing === "auto"} onChange={(e) => void wearIt(e.target.checked ? "auto" : worn, false)} />
                 每天自动搭配
               </label>
@@ -335,7 +335,7 @@ function LineBook({ couple, level, onPlay }: { couple: string; level: number; on
                   <span lang="ja" className="min-w-0 flex-1 truncate text-sm text-ink">
                     {plain(l.ja)}
                   </span>
-                  <Volume2 className="h-3.5 w-3.5 shrink-0 text-ink-muted opacity-0 transition group-hover:opacity-100" />
+                  <Volume2 className="h-3.5 w-3.5 shrink-0 text-ink-muted opacity-60 transition md:opacity-0 md:group-hover:opacity-100" />
                 </button>
               ))}
             </li>
