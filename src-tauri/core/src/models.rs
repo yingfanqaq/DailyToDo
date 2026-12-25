@@ -1273,6 +1273,31 @@ pub struct RoutineHealth {
     pub status: String,
 }
 
+/// When a course will be finished at its real pace.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutineForecast {
+    pub goal_id: String,
+    pub title: String,
+    pub total: i64,
+    pub left: i64,
+    /// Sessions the plan had for it lately, and the units finished in that time.
+    pub slots: i64,
+    pub units: i64,
+    /// False while there is too little to go by: `finish` then assumes no session is missed.
+    pub known: bool,
+    /// None = never, at this pace.
+    pub finish: Option<String>,
+    /// The end date or the wished-for finish, whichever comes first.
+    pub target: Option<String>,
+    /// Units that would still be open on the target day.
+    pub unfinished: i64,
+    /// "late" | "tight" | "ok" | "open" (no target)
+    pub status: String,
+    /// Ways out when it is late.
+    pub options: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApplyDraftResult {

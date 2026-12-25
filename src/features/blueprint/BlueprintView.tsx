@@ -3,7 +3,8 @@ import { ChevronLeft, ChevronRight, Download, Pause, Pencil, Play, Plus, Wand2 }
 import { dataClient } from "../../api/tauriTransport";
 import { EmptyPaper, SectionDot } from "../../components/PaperUI";
 import { useAppStore } from "../../stores/useAppStore";
-import type { BudgetStatus, DayPlanDraft, Goal, RoutineHealth } from "../../types";
+import type { BudgetStatus, DayPlanDraft, Goal, RoutineForecast, RoutineHealth } from "../../types";
+import { forecastBadge, forecastHeadline, forecastRequest } from "../../utils/forecast";
 import { addDaysYmd, formatMinutes } from "../../utils/format";
 import { cadenceLabel, curriculumProgress, durationLabel, normalizeSpec } from "../../utils/routine";
 import { RoutineEditor } from "./RoutineEditor";
@@ -31,6 +32,7 @@ export function BlueprintView() {
   const [budget, setBudget] = useState(useAppStore.getState().weekBudget);
   const [editing, setEditing] = useState<Goal | "new" | null>(null);
   const [health, setHealth] = useState<Record<string, RoutineHealth>>({});
+  const [forecasts, setForecasts] = useState<RoutineForecast[]>([]);
 
   const loadBudget = async (d = weekOf) => {
     try {
@@ -49,6 +51,9 @@ export function BlueprintView() {
       .then((list) => setHealth(Object.fromEntries(list.map((h) => [h.goalId, h]))))
       .catch(() => setHealth({}));
   }, [goals.length, todayDate]);
+  useEffect(() => {
+    dataClient.listForecasts().then(setForecasts).catch(() => setForecasts([]));
+  }, [goals, todayDate]);
   useEffect(() => {
     void loadBudget(weekOf);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -101,6 +106,8 @@ export function BlueprintView() {
         onChanged={() => loadBudget()}
       />
 
+      <ForecastPanel late={forecasts.filter((f) => f.status === "late")} />
+
       <PreviewPanel />
 
       <section className="space-y-5">
@@ -145,6 +152,7 @@ export function BlueprintView() {
                         {g.spec.endDate && <span className="rounded-full bg-subtle px-2 py-px text-ink-muted">到 {g.spec.endDate.slice(5)}</span>}
                         {paused && <span className="rounded-full bg-subtle px-2 py-px text-ink-muted">暂停到 {g.spec.pausedUntil?.slice(5)}</span>}
                         {!paused && <HealthBadge h={health[g.id]} />}
+                        <ForecastBadge f={forecasts.find((f) => f.goalId === g.id)} today={todayDate} />
                       </div>
                     </div>
                     <div className="flex items-center gap-1">
@@ -400,6 +408,54 @@ function PreviewPanel() {
         </div>
       )}
     </section>
+  );
+}
+
+/** Courses that will miss their date, each with ways out to talk over. */
+function ForecastPanel({ late }: { late: RoutineForecast[] }) {
+  const canAsk = useAppStore((s) => Boolean(s.aiConfig.apiKey.trim()));
+  const { sendToAgent, setActiveTab } = useAppStore();
+  if (late.length === 0) return null;
+  const ask = (text: string) => {
+    setActiveTab("agent");
+    void sendToAgent(text);
+  };
+  return (
+    <section className="paper-card p-5">
+      <h2 className="font-serif text-base font-bold text-ink">照现在的速度会赶不上</h2>
+      <p className="text-xs text-ink-muted">{canAsk ? "点一个办法，先在对话里看看会挤掉什么，你同意了才改。" : "可以点右边的铅笔改期限、次数，或在课表里勾掉不学的。"}</p>
+      <ul className="mt-3 divide-y divide-hairline">
+        {late.map((f) => (
+          <li key={f.goalId} className="py-2.5">
+            <p className="text-sm text-ink">{forecastHeadline(f)}。</p>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {f.options.map((o) =>
+                canAsk ? (
+                  <button key={o} type="button" onClick={() => ask(forecastRequest(f, o))} className="rounded-full bg-subtle px-3 py-1 text-xs text-ink hover:bg-sage-soft">
+                    {o}
+                  </button>
+                ) : (
+                  <span key={o} className="rounded-full bg-subtle px-3 py-1 text-xs text-ink-muted">
+                    {o}
+                  </span>
+                )
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function ForecastBadge({ f, today }: { f?: RoutineForecast; today: string }) {
+  if (!f) return null;
+  const tone = f.status === "late" ? "bg-terracotta-soft text-terracotta" : f.status === "tight" ? "bg-amberink-soft text-amberink" : "bg-subtle text-ink-muted";
+  return (
+    <span className={`rounded-full px-2 py-px num ${tone}`} title={f.known ? `最近该做 ${f.slots} 次，学完 ${f.units} 节` : "排过 5 次以后，改按你的实际速度算"}>
+      {forecastBadge(f, today)}
+      {f.status === "tight" && "，有点紧"}
+    </span>
   );
 }
 

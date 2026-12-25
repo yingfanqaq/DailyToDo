@@ -528,6 +528,7 @@ export const httpClient: DataClient = {
     rpcCall("apply_day_plan_cmd", { date, energy, capacityMinutes }),
   pullDeferred: (date, autoKey) => rpcCall("pull_deferred_cmd", { date, autoKey }),
   routineHealth: () => rpcCall("routine_health_cmd"),
+  listForecasts: () => rpcCall("list_forecasts_cmd"),
   completeTaskEx: (taskId, done, note, actualMinutes, makeReview, completedParts) =>
     rpcCall("complete_task_ex_cmd", { taskId, done, note, actualMinutes, makeReview, completedParts }),
   completeTaskGroup: (taskIds, done) => rpcCall("complete_task_group_cmd", { taskIds, done }),

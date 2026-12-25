@@ -272,7 +272,7 @@ fn defs() -> Vec<Def> {
             "steps": { "type": "array", "items": { "type": "string" } },
             "notes": { "type": "string" },
             "detail": { "type": "string" },
-            "start_date": date("开始"), "end_date": date("结束（临时计划）"),
+            "start_date": date("开始"), "end_date": date("结束（临时计划）"), "deadline": date("希望整套课程学完的日期，用来做进度预测；传 none 取消"),
             "review_enabled": { "type": "boolean" }, "review_hint": { "type": "string" }, "review_minutes": { "type": "integer" },
             "archived": { "type": "boolean", "description": "设为 true 可归档/停用重复或不再需要的常规" }
         }), &["title"]), mutating: true, main_only: false, writer_write: false, reflection: false },
@@ -1348,6 +1348,11 @@ fn upsert_routine(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
     if s(a, "end_date").is_some() {
         spec.end_date = Some(date_arg(conn, a, "end_date")?);
     }
+    let deadline_date = match s(a, "deadline").as_deref() {
+        None => existing.as_ref().and_then(|g| g.deadline_date.clone()),
+        Some("none") => None,
+        Some(_) => Some(date_arg(conn, a, "deadline")?),
+    };
     if let Some(en) = b(a, "review_enabled") {
         spec.review = ReviewPolicy {
             enabled: en,
@@ -1383,7 +1388,7 @@ fn upsert_routine(conn: &Connection, a: &Value) -> CmdResult<ToolOutput> {
             title: title.clone(),
             kind: "routine".into(),
             section_id,
-            deadline_date: existing.as_ref().and_then(|g| g.deadline_date.clone()),
+            deadline_date,
             default_est_minutes: est,
             default_points: existing
                 .as_ref()

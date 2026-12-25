@@ -1,4 +1,5 @@
-import type { DayPlanBundle, MascotMood, Portrait, RoutineHealth, TaskItem } from "../types";
+import type { DayPlanBundle, MascotMood, Portrait, RoutineForecast, RoutineHealth, TaskItem } from "../types";
+import { forecastHeadline, forecastRequest } from "./forecast";
 import { addDaysYmd, formatMinutes } from "./format";
 
 export type NudgeAction =
@@ -22,6 +23,8 @@ export interface NudgeContext {
   bundle: DayPlanBundle;
   portrait: Portrait | null;
   health: RoutineHealth[];
+  /** The most pressing first. */
+  forecasts: RoutineForecast[];
   /** Minutes on the running timer; null when none is running. */
   timing: { title: string; minutes: number } | null;
   /** Local hour; hours after midnight that still belong to the day count on from 24. */
@@ -33,7 +36,7 @@ export interface NudgeContext {
 const EVENING = 21;
 
 /** What the companion would bring up right now, most pressing first. */
-export function nudges({ bundle, portrait, health, timing, hour, canAsk }: NudgeContext): Nudge[] {
+export function nudges({ bundle, portrait, health, forecasts, timing, hour, canAsk }: NudgeContext): Nudge[] {
   const day = bundle.planDate;
   if (day !== bundle.todayDate) return [];
   const out: Nudge[] = [];
@@ -91,9 +94,18 @@ export function nudges({ bundle, portrait, health, timing, hour, canAsk }: Nudge
       actions: startEasiest
     });
   }
+  const week = addDaysYmd(day, -((new Date(`${day}T00:00:00`).getDay() + 6) % 7));
+  const late = forecasts.find((f) => f.status === "late");
+  if (late && canAsk) {
+    out.push({
+      id: `forecast:${late.goalId}:${week}`,
+      text: `${forecastHeadline(late)}。现在调还来得及。`,
+      mood: "worried",
+      actions: [{ kind: "ask", label: "一起调整", text: forecastRequest(late) }]
+    });
+  }
   const drifting = [...health].filter((h) => h.status !== "ok" && h.droppedStreak >= 3).sort((a, b) => b.droppedStreak - a.droppedStreak)[0];
   if (drifting && canAsk) {
-    const week = addDaysYmd(day, -((new Date(`${day}T00:00:00`).getDay() + 6) % 7));
     out.push({
       id: `drifting:${drifting.goalId}:${week}`,
       text: `「${drifting.title}」连着 ${drifting.droppedStreak} 次没做成，可能是排法不合适，不是你的问题。`,

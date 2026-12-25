@@ -18,6 +18,7 @@ export function useNudge(): { nudge: Nudge | null; dismiss: (id: string) => void
   const bundle = useAppStore((s) => s.dayBundle);
   const portrait = useAppStore((s) => s.portrait);
   const health = useAppStore((s) => s.routineHealth);
+  const forecasts = useAppStore((s) => s.forecasts);
   const timer = useAppStore((s) => s.timer);
   const canAsk = useAppStore((s) => Boolean(s.aiConfig.apiKey.trim()));
   const timezone = useAppStore((s) => s.settings.timezone);
@@ -46,12 +47,13 @@ export function useNudge(): { nudge: Nudge | null; dismiss: (id: string) => void
       bundle,
       portrait,
       health,
+      forecasts,
       canAsk,
       hour: clock < dayStartHour ? clock + 24 : clock,
       timing: running ? { title: timer.title, minutes: Math.floor(timerElapsedMs(timer, now) / 60_000) } : null
     });
     return all.find((n) => !dismissed.includes(n.id)) ?? null;
-  }, [bundle, portrait, health, canAsk, timer, timezone, dayStartHour, now, dismissed]);
+  }, [bundle, portrait, health, forecasts, canAsk, timer, timezone, dayStartHour, now, dismissed]);
 
   const dismiss = useCallback((id: string) => {
     setDismissed((prev) => {

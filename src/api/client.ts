@@ -50,6 +50,7 @@ import type {
   ReviewItem,
   ReviewQueue,
   ReviewRating,
+  RoutineForecast,
   RoutineHealth,
   RoutineWeek,
   Sticker,
@@ -180,6 +181,7 @@ export interface DataClient {
   pullDeferred: (date: string, autoKey: string) => Promise<TaskItem>;
   /** Planned vs done for each active routine over the last 14 days. */
   routineHealth: () => Promise<RoutineHealth[]>;
+  listForecasts: () => Promise<RoutineForecast[]>;
   completeTaskEx: (
     taskId: string,
     done: boolean,

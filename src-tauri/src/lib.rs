@@ -150,6 +150,7 @@ pub fn run() {
             commands::apply_day_plan_cmd,
             commands::pull_deferred_cmd,
             commands::routine_health_cmd,
+            commands::list_forecasts_cmd,
             commands::complete_task_ex_cmd,
             commands::complete_task_group_cmd,
             commands::start_focus_cmd,

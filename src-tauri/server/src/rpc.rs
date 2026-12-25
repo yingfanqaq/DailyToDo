@@ -115,6 +115,7 @@ pub fn is_mutating_method(method: &str) -> bool {
             | "list_time_logs_cmd"
             | "week_budget_cmd"
             | "routine_health_cmd"
+            | "list_forecasts_cmd"
             | "review_queue_cmd"
             | "list_review_items_cmd"
             | "list_memories_cmd"
@@ -1013,6 +1014,7 @@ pub async fn dispatch(ctx: &RpcContext, method: &str, params: Value) -> CmdResul
             })
         }
         "routine_health_cmd" => ctx.with_conn(|c| to_val(scheduler::routine_health(c, today_date_by_settings(c)?)?)),
+        "list_forecasts_cmd" => ctx.with_conn(|c| to_val(dailytodo_core::domain::forecast::forecasts(c, today_date_by_settings(c)?)?)),
         "complete_task_ex_cmd" => {
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase")]

@@ -32,6 +32,7 @@ import type {
   QuickNote,
   ReviewQueue,
   RewardItem,
+  RoutineForecast,
   RoutineHealth,
   Section,
   ShortcutBinding,
@@ -109,6 +110,7 @@ interface AppStoreState {
   agentTab: "chat" | "memory";
   portrait: Portrait | null;
   routineHealth: RoutineHealth[];
+  forecasts: RoutineForecast[];
 
   timer: FocusTimer | null;
   timerBusy: boolean;
@@ -383,6 +385,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
   agentTab: "chat",
   portrait: null,
   routineHealth: [],
+  forecasts: [],
 
   timer: loadTimer(),
   timerBusy: false,
@@ -758,8 +761,8 @@ export const useAppStore = create<AppStoreState>((set, get) => {
 
   refreshPortrait: async () => {
     try {
-      const [portrait, routineHealth] = await Promise.all([dataClient.agentPortrait(), dataClient.routineHealth()]);
-      set({ portrait, routineHealth });
+      const [portrait, routineHealth, forecasts] = await Promise.all([dataClient.agentPortrait(), dataClient.routineHealth(), dataClient.listForecasts().catch(() => [])]);
+      set({ portrait, routineHealth, forecasts });
     } catch {
       // non-critical: the companion just has less to say
     }

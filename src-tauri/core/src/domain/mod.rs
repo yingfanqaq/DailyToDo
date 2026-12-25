@@ -1,6 +1,7 @@
 pub mod briefs;
 pub mod budget;
 pub mod companion;
+pub mod forecast;
 pub mod habits;
 pub mod insights;
 pub mod ledger;
@@ -16,6 +17,8 @@ pub mod scheduler;
 pub mod surprise;
 pub mod timelog;
 
+#[cfg(test)]
+mod tests_forecast;
 #[cfg(test)]
 mod tests_v3;
 #[cfg(test)]

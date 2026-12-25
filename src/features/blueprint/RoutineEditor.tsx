@@ -23,6 +23,7 @@ export function RoutineEditor({ goal, onClose, onSaved }: { goal: Goal | null; o
   const [notes, setNotes] = useState(goal?.notes ?? "");
   const [steps, setSteps] = useState((goal?.playbookSteps ?? []).map((s) => s.title).join("\n"));
   const [spec, setSpec] = useState<RoutineSpec>(goal ? normalizeSpec(goal.spec) : emptySpec());
+  const [deadline, setDeadline] = useState(goal?.deadlineDate ?? "");
   const [json, setJson] = useState<string | null>(null);
   const others = useMemo(() => goals.filter((g) => g.id !== goal?.id), [goals, goal]);
 
@@ -78,7 +79,7 @@ export function RoutineEditor({ goal, onClose, onSaved }: { goal: Goal | null; o
         title: title.trim(),
         kind: "routine",
         sectionId,
-        deadlineDate: goal?.deadlineDate ?? null,
+        deadlineDate: deadline || null,
         defaultEstMinutes: Math.max(1, Number(est) || 30),
         defaultPoints: Math.max(0, Number(points) || 0),
         playbookSteps,
@@ -457,6 +458,12 @@ export function RoutineEditor({ goal, onClose, onSaved }: { goal: Goal | null; o
               结束日期（临时计划）
               <input type="date" className={field} value={spec.endDate ?? ""} onChange={(e) => patch({ endDate: e.target.value || null })} />
             </label>
+            {cur && cur.mode !== "cycle" && (
+              <label className={label}>
+                希望学完的日子（用来提醒进度）
+                <input type="date" className={field} value={deadline} onChange={(e) => setDeadline(e.target.value)} />
+              </label>
+            )}
           </div>
 
           </fieldset>

@@ -767,6 +767,23 @@ export interface RoutineHealth {
   status: "ok" | "slipping" | "stalled";
 }
 
+/** When a course will be finished at its real pace. */
+export interface RoutineForecast {
+  goalId: string;
+  title: string;
+  total: number;
+  left: number;
+  slots: number;
+  units: number;
+  /** False while there is too little to go by: `finish` then assumes no session is missed. */
+  known: boolean;
+  finish: string | null;
+  target: string | null;
+  unfinished: number;
+  status: "late" | "tight" | "ok" | "open";
+  options: string[];
+}
+
 export interface ApplyDraftResult {
   created: number;
   updated: number;

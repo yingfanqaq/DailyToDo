@@ -110,6 +110,7 @@ export const tauriClient: DataClient = {
     invoke("apply_day_plan_cmd", { date, energy, capacityMinutes }),
   pullDeferred: (date, autoKey) => invoke("pull_deferred_cmd", { date, autoKey }),
   routineHealth: () => invoke("routine_health_cmd"),
+  listForecasts: () => invoke("list_forecasts_cmd"),
   completeTaskEx: (taskId, done, note, actualMinutes, makeReview, completedParts) =>
     invoke("complete_task_ex_cmd", { taskId, done, note, actualMinutes, makeReview, completedParts }),
   completeTaskGroup: (taskIds, done) => invoke("complete_task_group_cmd", { taskIds, done }),

@@ -494,6 +494,10 @@ const impl: Partial<DataClient> = {
     { goalId: "g-reading", title: "阅读练习", planned: 5, done: 1, droppedStreak: 3, lastDone: addDays(today, -4), status: "slipping" },
     { goalId: "g-bbc", title: "BBC 六分钟英语 · 精听 1 篇", planned: 4, done: 4, droppedStreak: 0, lastDone: today, status: "ok" }
   ],
+  listForecasts: async () => [
+    { goalId: "g-shinhyo", title: "新标日中级", total: 50, left: 38, slots: 16, units: 9, known: true, finish: addDays(today, 118), target: addDays(today, 76), unfinished: 14, status: "late", options: ["把期限往后挪 42 天", "每周多排 3 次，期限不变", "只学最要紧的 24 节，跳过 14 节"] },
+    { goalId: "g-leetcode", title: "算法题", total: 36, left: 33, slots: 2, units: 1, known: false, finish: addDays(today, 80), target: null, unfinished: 0, status: "open", options: [] }
+  ],
   listMemories: async () => memories,
   upsertMemory: async (m) => {
     const ex = memories.find((x) => x.id === m.id);

@@ -875,6 +875,12 @@ pub fn pull_deferred_cmd(state: State<'_, AppState>, date: Option<String>, auto_
     })
 }
 
+/// When each course will be finished at its real pace.
+#[tauri::command]
+pub fn list_forecasts_cmd(state: State<'_, AppState>) -> CmdResult<Vec<dailytodo_core::models::RoutineForecast>> {
+    with_conn(&state, |c| dailytodo_core::domain::forecast::forecasts(c, today_date_by_settings(c)?))
+}
+
 /// How each active routine went over the last two weeks.
 #[tauri::command]
 pub fn routine_health_cmd(state: State<'_, AppState>) -> CmdResult<Vec<dailytodo_core::models::RoutineHealth>> {

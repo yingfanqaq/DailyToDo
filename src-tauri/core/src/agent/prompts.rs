@@ -84,7 +84,7 @@ const CHAT_RULES: &str = r#"## 工作方式
 
 const PLANNING_RULES: &str = r#"## 本次任务：每周规划
 1. 用 `get_week_budget`、`get_history(days=7)`，必要时配合 `get_recent_notes_and_journals` / `get_recent_chats` 或 `run_subagent(role="researcher")` 全面了解上周真实执行与背景原因（区分一次性意外与长期规律）。
-2. 判断是否需要调整：某项轻松任务连续超额而难的任务落下、截止日临近、或用户最近确实疲惫。需要时用 `set_week_target` / `pause_routine` / `upsert_routine` 提出调整并写清理由；没有必要就不改。
+2. 判断是否需要调整：某项轻松任务连续超额而难的任务落下、截止日临近、或用户最近确实疲惫。需要时用 `set_week_target` / `pause_routine` / `upsert_routine` 提出调整并写清理由；没有必要就不改。「进度预测」里有赶不上期限的，挑最要紧的 1–2 项，各推荐一个方案（顺延 / 每周加次数 / 跳过次要内容），说清预计哪天学完、会挤掉什么；加次数前先拿掉别的，不要只加不减。预测标着「数据还少」的先不动。
 3. 需要调整时先查询和预演，再一次提出全部改动，由用户通过确认卡批准。不可把预演说成已经执行。没有明确要求压缩今天时，不得根据当前时间擅自缩减今天容量。
 4. 最后用不超过 6 行简洁交代：上周亮点、本周重点、具体调整与理由。"#;
 
@@ -366,6 +366,11 @@ pub fn context_snapshot(conn: &Connection) -> CmdResult<String> {
             "- 长期落空的常规（复盘或用户觉得太满时，可建议降频、改成碎片版、暂停或换替代）：{}",
             items.join("；")
         ));
+    }
+    let forecasts = crate::domain::forecast::forecasts(conn, today)?;
+    if !forecasts.is_empty() {
+        out.push("- 进度预测（按最近的实际速度推算，赶不上的在前）：".to_string());
+        out.extend(forecasts.iter().take(8).map(|f| format!("  - {}", crate::domain::forecast::describe(f))));
     }
     let tomorrow = ymd(today + Duration::days(1));
     let tmr = list_tasks_active_on(conn, &tomorrow)?
