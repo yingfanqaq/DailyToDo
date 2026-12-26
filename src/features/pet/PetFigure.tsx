@@ -6,13 +6,14 @@ import { Body } from "../../components/duo/Body";
 import { MARKS } from "../../components/duo/marks";
 import type { Performer } from "../../components/duo/rig/performer";
 import { GROUND } from "../../components/duo/rig/skin";
+import { usePetGestures, type PetGestures } from "./usePetGestures";
 
 /** She is small and there all day, so she makes do with fewer frames than in the main window. */
 const RATES: [number, number] = [15, 30];
 const ASLEEP: [number, number] = [8, 30];
 
 /** One girl on the desktop, who walks about by herself; `x` is where she stands when she is home. */
-export function PetFigure({ actor, couple, x, walk, scale, outfit, expression, talking, hearts, onTouch, onGrab, onRub }: {
+export function PetFigure({ actor, couple, x, walk, scale, outfit, expression, talking, hearts, gestures, onRub }: {
   actor: Performer;
   couple?: string;
   x: number;
@@ -22,14 +23,12 @@ export function PetFigure({ actor, couple, x, walk, scale, outfit, expression, t
   expression: Expression;
   talking: boolean;
   hearts: Array<{ id: number; x: number }>;
-  onTouch: () => void;
-  onGrab: () => void;
+  gestures: PetGestures;
   onRub: () => void;
 }) {
   const place = useRef<HTMLDivElement>(null);
   const touch = useRef<HTMLButtonElement>(null);
   const above = useRef<HTMLDivElement>(null);
-  const press = useRef<{ x: number; y: number } | null>(null);
   const rub = useRef({ travel: 0, at: 0, x: 0 });
 
   // What can be touched goes along with her, and is no taller than she is right now.
@@ -48,15 +47,7 @@ export function PetFigure({ actor, couple, x, walk, scale, outfit, expression, t
     };
   }, [scale, walk]);
 
-  const move = (e: PointerEvent) => {
-    if (press.current && e.buttons === 1) {
-      if (Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > 5) {
-        press.current = null;
-        onGrab();
-      }
-      return;
-    }
-    if (e.buttons !== 0) return;
+  const gestureHandlers = usePetGestures(gestures, (e: PointerEvent) => {
     // Rubbing back and forth over a head pats it, and ruffles her hair.
     const now = Date.now();
     const r = rub.current;
@@ -68,7 +59,7 @@ export function PetFigure({ actor, couple, x, walk, scale, outfit, expression, t
     if (r.travel < 220) return;
     r.travel = 0;
     onRub();
-  };
+  });
 
   return (
     <div ref={place} className="absolute bottom-0" style={{ left: x }}>
@@ -80,18 +71,7 @@ export function PetFigure({ actor, couple, x, walk, scale, outfit, expression, t
         aria-label={`叫${girlOf(couple, actor.who).name}`}
         className="pet-figure"
         style={{ width: 560 * scale, height: 1380 * scale }}
-        onPointerDown={(e) => {
-          if (e.button !== 0) return;
-          e.currentTarget.setPointerCapture(e.pointerId);
-          press.current = { x: e.clientX, y: e.clientY };
-        }}
-        onPointerCancel={() => { press.current = null; }}
-        onPointerMove={move}
-        onClick={(e) => {
-          // After a drag there is no press left, so letting go is not a click; keys have none either.
-          if (press.current || e.detail === 0) onTouch();
-          press.current = null;
-        }}
+        {...gestureHandlers}
       />
       <div ref={above} className="pointer-events-none absolute left-0 whitespace-nowrap font-round font-bold">
         {MARKS[actor.name] && <span className="duo-mark absolute bottom-0 left-4 text-base text-lavender">{MARKS[actor.name]}</span>}

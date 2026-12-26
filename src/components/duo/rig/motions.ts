@@ -117,6 +117,73 @@ const sitting = (t: number, me: Self, hz = 0.2): Sketch => {
 export const MOTIONS = {
   stand: { length: 60, calm: true, draw: (t, me) => me.stance(t, me) },
 
+  /** Listen closely, then tip the head the other way. Keep looking at the pointer. */
+  curious: {
+    length: 2.4,
+    once: true,
+    face: { sheena: "ponder", mimi: "smile" },
+    draw: (t, me) => {
+      const k = hold(t, 2.4, 0.32, 0.5);
+      const tilt = sideOf(me) * curve(t, [[0, 0], [0.48, 1], [1, 1], [1.45, -0.6], [1.9, -0.6], [2.4, 0]]);
+      return on(me.stance(t, me), {
+        headTilt: 14 * tilt, bend: 4 * tilt, hipX: -13 * tilt, headNod: -0.16 * k,
+        [outer(me)]: { k, x: 203, y: 498 + 24 * tilt, a: 32, z: k > 0.6 ? 1 : 0 }
+      });
+    }
+  },
+
+  /** Straighten the collar with both hands, then check it and nod. */
+  collar: {
+    length: 3,
+    once: true,
+    face: { sheena: "calm", mimi: "soft" },
+    draw: (t, me) => {
+      const k = hold(t, 2.25, 0.52, 0.52);
+      const smoothOut = curve(t, [[0.55, 0], [1, 1], [1.28, 0.25], [1.78, 1]]);
+      return on(me.stance(t, me), {
+        headNod: 0.58 * k + 0.29 * hold(t - 2.25, 0.52, 0.2, 0.3), gaze: 1 - k,
+        arms: { k: 1, x: 25 + (38 + 56 * smoothOut) * k, y: 918 - (298 - 34 * smoothOut) * k, w: -10 * k }
+      });
+    }
+  },
+
+  /** Two little paws, one after the other. */
+  paws: {
+    length: 2.5,
+    once: true,
+    face: { sheena: "soft", mimi: "beam" },
+    wink: (t) => hold(t - 1.42, 0.48, 0.09, 0.14),
+    draw: (t, me) => {
+      const k = hold(t, 2.5);
+      const beat = wave(t - 0.35, 1.15) * k;
+      const paw = (side: number) => ({ k, a: 16, x: 152 + 20 * side * beat, y: 622 - 80 * side * beat, w: -36, z: k > 0.6 ? 1 : 0 });
+      return on(me.stance(t, me), {
+        headTilt: -8 * beat, hipX: 19 * beat, bend: 3 * beat, hipY: 22 * (k - Math.abs(beat)),
+        L: paw(-1), R: paw(1)
+      });
+    }
+  },
+
+  /** Shift weight before lifting one foot. The arms counter the wobble. */
+  balance: {
+    length: 3.6,
+    once: true,
+    face: { sheena: "smile", mimi: "joy" },
+    mood: (t) => t > 1.8 && t < 2.3 ? "surprise" : undefined,
+    draw: (t, me) => {
+      const k = hold(t, 3.6, 0.55, 0.6);
+      const up = hold(t - 0.48, 2.57, 0.45, 0.42);
+      const sway = curve(t, [[0.5, 0], [1.4, -1], [2, 1], [2.34, -0.52], [2.65, 0.2], [3, 0]]);
+      const side = me.to || 1;
+      return on(me.stance(t, me), {
+        hipX: -50 * side * k, tilt: 5 * sway, bend: -9 * sway, headTilt: 8 * sway, headNod: 0.28 * up,
+        L: { k: 0, a: 16 + 71 * k + 17 * sway, e: 5 * k, w: -7 * k },
+        R: { k: 0, a: 16 + 71 * k - 17 * sway, e: 5 * k, w: -7 * k },
+        [side > 0 ? "r" : "l"]: { x: 82 * up, y: -138 * up, t: 27 * up }
+      });
+    }
+  },
+
   walk: walking({ length: 1.02, stride: 250, reach: 62, lift: 34, bounce: 16 }),
 
   /** ミミ's way of getting around: more in the air than on the ground. */

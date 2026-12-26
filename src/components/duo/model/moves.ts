@@ -82,6 +82,66 @@ const nod = (t: number, at: number, depth = 11) => depth * beats(t, at, at + 0.5
 export const MOVES: Partial<Record<MotionName, Move>> = {
   ...REPERTOIRE,
   stand: { length: 40, calm: true, draw: stand },
+  curious: {
+    length: 2.4,
+    once: true,
+    face: { sheena: "ponder", mimi: "smile" },
+    draw: (t, me) => {
+      const k = hold(t, 2.4, 0.32, 0.5);
+      const tilt = way(me) * curve(t, [[0, 0], [0.48, 1], [1, 1], [1.45, -0.6], [1.9, -0.6], [2.4, 0]]);
+      const ear = { ...RAISED, x: 0.19, y: 1.61, z: 0.09, head: 1, px: -0.45, spread: 0.3 };
+      const base = stand(t, me);
+      return on(between(base, { ...base, [me.to < 0 ? "R" : "L"]: ear }, k), {
+        hx: -0.02 * tilt, br: 4 * tilt, nr: 14 * tilt, bp: 7 * k, np: -9 * k
+      });
+    }
+  },
+  collar: {
+    length: 3,
+    once: true,
+    face: { sheena: "calm", mimi: "soft" },
+    draw: (t, me) => {
+      const k = hold(t, 2.25, 0.52, 0.52);
+      const smoothOut = curve(t, [[0.55, 0], [1, 1], [1.28, 0.25], [1.78, 1]]);
+      const hand = { ...HEART, x: 0.05 + 0.07 * smoothOut, y: 1.41 - 0.04 * smoothOut, z: 0.19, fx: -0.4, fy: 0.75 };
+      const base = stand(t, me);
+      return on(between(base, { ...base, L: hand, R: hand }, k), {
+        np: 17 * k + nod(t, 2.25, 8), bp: 5 * k, gaze: 1 - k
+      });
+    }
+  },
+  paws: {
+    length: 2.5,
+    once: true,
+    face: { sheena: "soft", mimi: "beam" },
+    wink: (t) => hold(t - 1.42, 0.48, 0.09, 0.14),
+    draw: (t, me) => {
+      const k = hold(t, 2.5, 0.35, 0.4);
+      const beat = wave(t - 0.35, 1.15) * k;
+      const paw = (s: number): Arm => ({ ...HEART, ...FIST, x: 0.15 + 0.025 * s, y: 1.43 + 0.09 * s, z: 0.26, fx: 0.05, fy: 0.3, fz: 0.95, py: -1, pz: 0 });
+      const base = stand(t, me);
+      return on(between(base, { ...base, L: paw(-beat), R: paw(beat) }, k), {
+        hx: 0.035 * beat, hy: -0.012 - 0.035 * (k - Math.abs(beat)), br: 3 * beat, nr: -9 * beat, bp: 5 * k
+      });
+    }
+  },
+  balance: {
+    length: 3.6,
+    once: true,
+    face: { sheena: "smile", mimi: "joy" },
+    mood: (t) => t > 1.8 && t < 2.3 ? "surprise" : undefined,
+    draw: (t, me) => {
+      const k = hold(t, 3.6, 0.55, 0.6);
+      const up = hold(t - 0.48, 2.57, 0.45, 0.42);
+      const sway = curve(t, [[0.5, 0], [1.4, -1], [2, 1], [2.34, -0.52], [2.65, 0.2], [3, 0]]);
+      const wing = (s: number): Arm => ({ ...SIDE, ...FLAT, x: 0.61, y: 1.38 + 0.1 * s, z: 0.04, fx: 1, fy: 0.18 * s, px: 0, py: -1, k: 1 });
+      const base = stand(t, me);
+      return on(between(base, { ...base, L: wing(sway), R: wing(-sway) }, k), {
+        hx: -0.075 * way(me) * k, hz: -0.04 * up, hp: 9 * up, np: -9 * up, hr: 4 * sway, br: -9 * sway, nr: 7 * sway,
+        [me.to < 0 ? "l" : "r"]: { x: 0.08 * up, y: 0.17 * up, z: -0.28 * up, p: 38 * up }
+      });
+    }
+  },
   walk: walking({ length: 0.98, reach: 0.17 }),
   skip: { length: SKIP.length, stride: ((2 * SKIP.reach) / 0.56) * PER_METRE, face: { mimi: "beam" }, draw: skip },
 

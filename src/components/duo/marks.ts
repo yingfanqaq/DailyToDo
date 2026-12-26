@@ -2,6 +2,8 @@ import type { MotionName } from "./rig/motions";
 
 /** What floats over her head while she does something. */
 export const MARKS: Partial<Record<MotionName, string>> = {
+  curious: "？",
+  balance: "✧",
   sleep: "z z",
   hum: "♪",
   dance: "♫",

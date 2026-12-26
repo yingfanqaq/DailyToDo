@@ -8,7 +8,7 @@ import { MOOD_FACES } from "../../components/duo/Girl";
 import { type Cue, type Line, linesFor, pauseAfter, type Who } from "../../components/duo/lines";
 import { SpokenLine } from "../../components/duo/SpokenLine";
 import { useCouple, useMoment, useOutfit } from "../../components/duo/useOutfit";
-import { baseOf, isModel, isSolo, placed, placesOf } from "../../components/duo/cast";
+import { baseOf, girlOf, isModel, isSolo, placed, placesOf } from "../../components/duo/cast";
 import { useFigureSwitch } from "../../components/duo/FigureSwitch";
 import { movesFor } from "../../components/duo/rig/cues";
 import type { MotionName } from "../../components/duo/rig/motions";
@@ -28,6 +28,9 @@ import { PetAsk, PetBubble, PetNote, PetTools } from "./PetBubble";
 import { PetFigure } from "./PetFigure";
 import { petLayout } from "./petLayout";
 import { dragWindow, getPetVisibleBounds, onPetBounds, onPetDropped, onWindowMove, setPetOpen, showMain, useDesktopPointer, type VisibleBounds, windowDropped } from "./petWindow";
+import { PetPlayMenu } from "./PetPlayMenu";
+import { styles, type Activity } from "./petPlay";
+import { usePetGestures, type PetGestures } from "./usePetGestures";
 
 /**
  * How they fit into the window: screen pixels per pixel of the drawings, which are 1536 high,
@@ -88,7 +91,7 @@ function makeTroupe(couple: string, who: Who[]) {
 }
 
 /** What is in the bubble: a passing remark, a question of their own, or the whole panel. */
-type Talk = { kind: "line"; line: Line } | { kind: "plan" } | { kind: "panel" };
+type Talk = { kind: "line"; line: Line } | { kind: "plan" } | { kind: "panel"; by?: Who } | { kind: "play"; by: Who };
 
 /**
  * The two girls on the desktop, in a window of their own. They look after the pointer, keep
@@ -118,6 +121,7 @@ export function PetApp() {
   const cast = who.join();
   const troupe = useMemo(() => makeTroupe(couple, cast.split(",") as Who[]), [couple, cast]);
   const { director } = troupe;
+  const playStyle = (by: Who) => styles[mochi ? "mochi" : girlOf(couple, by).art];
 
   const [talk, setTalk] = useState<Talk | null>(null);
   const [speaker, setSpeaker] = useState<Who | null>(null);
@@ -132,6 +136,10 @@ export function PetApp() {
     lift: 0
   });
   const [dozing, setDozing] = useState(false);
+  const [mochiMove, setMochiMove] = useState<MotionName | null>(null);
+  const mochiTimer = useRef(0);
+  const lastHover = useRef({ sheena: 0, mimi: 0 });
+  const encore = useRef(false);
   const [, setMotions] = useState(0);
   const [hearts, setHearts] = useState<Array<{ id: number; who: Who; x: number }>>([]);
   const [skipped, setSkipped] = useState<string[]>([]);
@@ -140,7 +148,6 @@ export function PetApp() {
 
   const dragging = useRef(false);
   const nativeDrag = useRef(false);
-  const mochiPress = useRef<{ x: number; y: number } | null>(null);
   const scaleSaveTimer = useRef(0);
   const movedAt = useDesktopPointer(dragging);
   const timers = useRef<number[]>([]);
@@ -215,11 +222,12 @@ export function PetApp() {
     });
   }, [nudge, waiting, bundle, timer, now, settings.timezone, settings.dayStartHour, canAsk, skipped, energyAsked]);
 
-  const openPanel = () => {
+  const openPanel = (by?: Who) => {
     hush();
     setNow(Date.now());
-    setTalk({ kind: "panel" });
+    setTalk({ kind: "panel", by });
   };
+  const closePlay = useCallback(() => setTalk((t) => t?.kind === "play" ? null : t), []);
   const close = useCallback(() => {
     setTalk(null);
     useAppStore.getState().clearInlineReply();
@@ -281,7 +289,70 @@ export function PetApp() {
 
   // --- being touched -----------------------------------------------------------------------
 
+  const perform = useCallback((by: Who, move: MotionName, then?: MotionName) => {
+    if (mochi) {
+      window.clearTimeout(mochiTimer.current);
+      setMochiMove(move);
+      mochiTimer.current = window.setTimeout(() => setMochiMove(null), move === "doze" ? 3200 : 1600);
+      return;
+    }
+    const actor = director.stage.cast[by];
+    if (!actor) return;
+    const other = by === "sheena" ? "mimi" : "sheena";
+    director.cue({ [other]: styles[actor.art].partner?.[move] });
+    actor.play(move, then ? () => actor.play(then) : undefined);
+  }, [director, mochi]);
+
+  useEffect(() => {
+    closePlay();
+    hush();
+    encore.current = false;
+    setMochiMove(null);
+    return () => {
+      window.clearTimeout(mochiTimer.current);
+      timers.current.forEach((id) => window.clearTimeout(id));
+    };
+  }, [troupe, mochi, closePlay, hush]);
+
+  const openPlay = (by: Who) => {
+    if (dragging.current) return;
+    hush();
+    setDozing(false);
+    director.cue({});
+    setTalk((t) => t?.kind === "play" && t.by === by ? null : { kind: "play", by });
+  };
+
+  const chooseMove = (by: Who, move: Activity) => {
+    closePlay();
+    playSfx("tap");
+    perform(by, move);
+  };
+
+  const holdPet = (by: Who) => {
+    if (dragging.current || (talk && talk.kind !== "line")) return;
+    hush();
+    setDozing(false);
+    const style = playStyle(by);
+    const [move, ja, zh, then] = encore.current && style.encore ? style.encore : style.hold;
+    encore.current = Boolean(style.encore && !encore.current);
+    perform(by, move, then);
+    setTalk({ kind: "line", line: { who: by, ja, zh } });
+    setSpeaker(by);
+    timers.current.push(window.setTimeout(() => setSpeaker(null), 1400), window.setTimeout(hush, LINE_MS));
+    playSfx("pat");
+  };
+
+  const hoverPet = (by: Who) => {
+    const at = Date.now();
+    if (at - lastHover.current[by] < 12_000 || talk || dragging.current || dozing || answering) return;
+    if (!mochi && (!director.free || troupe.cast[by]?.name === "highfive")) return;
+    if (timer?.startedAt || settings.petChatter === "quiet" || at < spoken.current.quietUntil) return;
+    lastHover.current[by] = at;
+    perform(by, playStyle(by).hover);
+  };
+
   const touch = (by: Who) => {
+    if (talk?.kind === "play") return closePlay();
     love(by);
     if (talk?.kind === "panel") {
       close();
@@ -289,18 +360,23 @@ export function PetApp() {
     }
     playSfx("pat");
     // Her hand was up, and here is yours.
-    if (troupe.cast[by]?.name === "highfive") return speak("slap", by);
-    openPanel();
-    director.cue({ [by === "mimi" ? "sheena" : "mimi"]: by === "mimi" ? "nod" : "look", [by]: by === "mimi" ? "hop" : "wave" });
-    setFaces(by === "mimi" ? { mimi: "joy", sheena: "smile" } : { sheena: "shy", mimi: "beam" });
-    timers.current.push(window.setTimeout(() => setFaces({}), 1800));
+    if (!mochi && troupe.cast[by]?.name === "highfive") {
+      if (isSolo(couple)) speak("slap", by);
+      else perform(by, "slap");
+      return;
+    }
+    openPanel(by);
+    if (!mochi) director.cue(movesFor("welcome", by, troupe.cast));
   };
 
   const rub = (by: Who) => {
+    if (talk?.kind === "play" || dragging.current) return;
     love(by);
     playSfx("pat");
-    if (talk?.kind === "panel") setFaces({ [by]: "soft" });
-    else speak("pat", by, { [by]: "soft" });
+    if (talk?.kind === "panel") {
+      setFaces({ [by]: "soft" });
+      timers.current.push(window.setTimeout(() => setFaces({}), 1800));
+    } else speak("pat", by, { [by]: "soft" });
   };
 
   const finishDrop = useCallback(
@@ -343,6 +419,15 @@ export function PetApp() {
         void drop();
       });
   };
+
+  const gestures = (by: Who): PetGestures => ({
+    onTouch: () => touch(by),
+    onGrab: () => grab(by),
+    onHold: () => holdPet(by),
+    onHover: () => hoverPet(by),
+    onPlay: () => openPlay(by)
+  });
+  const mochiGestures = usePetGestures(gestures(who[0]));
 
   useEffect(() => onPetDropped(finishDrop), [finishDrop]);
   useEffect(() => {
@@ -402,14 +487,29 @@ export function PetApp() {
   useEffect(() => {
     if (!initialized) return;
     let timerId = 0;
+    const actors = Object.values(troupe.cast);
+    let next = 0;
     const act = () => {
       timerId = window.setTimeout(act, between(8000, 18_000));
-      if (live.current.talk || dragging.current || dozing || document.hidden) return;
+      if (live.current.talk || dragging.current || dozing || document.hidden || (!mochi && !director.free)) return;
+      const s = useAppStore.getState();
+      const playful = !s.timer?.startedAt && !s.agentRunning && !s.inlineReply && s.settings.petChatter !== "quiet"
+        && Date.now() >= spoken.current.quietUntil && mood !== "sleepy" && mood !== "focused";
+      if (mochi) {
+        if (playful) perform("sheena", next++ % 2 ? "hop" : "rock");
+        return;
+      }
+      if (playful && Math.random() < 0.28) {
+        const actor = actors[next++ % actors.length];
+        const [first, second] = styles[actor.art].idle;
+        perform(actor.who, first, second);
+        return;
+      }
       void director.improvise(mood === "focused" ? "focus" : mood === "sleepy" ? "sleepy" : "any");
     };
     timerId = window.setTimeout(act, 6000);
     return () => window.clearTimeout(timerId);
-  }, [initialized, mood, dozing, director]);
+  }, [initialized, mood, dozing, director, troupe, perform, mochi]);
 
   // Nap while nobody is there, and be glad when somebody is back.
   useEffect(() => {
@@ -544,7 +644,7 @@ export function PetApp() {
 
   // The bubble is over whoever speaks, clamped inside the on-screen portion of the window.
   const zoom = clampPetScale(settings.petScale ?? 1);
-  const voice = talk?.kind === "line" ? talk.line.who : question.who;
+  const voice = talk?.kind === "line" ? talk.line.who : (talk?.kind === "play" || talk?.kind === "panel") ? talk.by ?? question.who : question.who;
   const near = who.includes(voice) ? voice : who[0];
   const baseFit = mochi ? PAIR : fitOf(couple);
   const scale = baseFit.scale * zoom;
@@ -586,7 +686,7 @@ export function PetApp() {
         <AnimatePresence>
           {(talk || noted) && (
             <motion.div
-              key={talk?.kind === "line" ? "line" : "ask"}
+              key={talk?.kind === "line" ? "line" : talk?.kind === "play" ? "play" : "ask"}
               data-solid
               className="absolute z-10"
               style={{ left, top, bottom, width, transformOrigin }}
@@ -603,13 +703,18 @@ export function PetApp() {
                       <PetNote />
                     </div>
                   )}
-                  {talk?.kind === "line" && <SpokenLine line={talk.line} />}
-                  {talk && talk.kind !== "line" && (!panel || !answering) && <PetAsk {...question} onChoose={(c) => void choose(c)} />}
+                  {talk?.kind === "line" && (mochi ? <p className="text-sm text-ink">{talk.line.zh}</p> : <SpokenLine line={talk.line} />)}
+                  {talk?.kind === "play" && (
+                    <PetPlayMenu key={near} name={mochi ? settings.mascotName : girlOf(couple, near).name} style={playStyle(near)}
+                      onChoose={(move) => chooseMove(near, move)} onReact={(move) => perform(near, move)} onClose={closePlay} />
+                  )}
+                  {(talk?.kind === "plan" || (panel && !answering)) && <PetAsk {...question} onChoose={(c) => void choose(c)} />}
                   {panel && (
                     <>
                       <ConfirmationCards />
                       <div className={answering ? "pr-44" : ""}>{answering && <p className="font-round text-xs font-bold text-sage">{settings.mascotName}</p>}</div>
                       <AskBar date={useAppStore.getState().todayDate} compact />
+                      {!answering && <button type="button" onClick={() => openPlay(near)} className="rounded-full bg-lavender-soft px-3 py-1 font-round text-xs font-semibold text-lavender hover:brightness-95">陪我玩</button>}
                     </>
                   )}
                 </div>
@@ -627,7 +732,7 @@ export function PetApp() {
                 />
               )}
               {talk?.kind === "plan" && (
-                <button type="button" onClick={openPanel} className="absolute right-3 top-2 rounded-full px-2 py-0.5 text-[11px] text-ink-muted hover:bg-subtle hover:text-ink">
+                <button type="button" onClick={() => openPanel()} className="absolute right-3 top-2 rounded-full px-2 py-0.5 text-[11px] text-ink-muted hover:bg-subtle hover:text-ink">
                   聊聊
                 </button>
               )}
@@ -649,29 +754,19 @@ export function PetApp() {
               aria-label={`叫${settings.mascotName}`}
               className="pet-figure absolute bottom-0"
               style={{ left: "50%" }}
-              onPointerDown={(e) => {
-                if (e.button !== 0) return;
-                e.currentTarget.setPointerCapture(e.pointerId);
-                mochiPress.current = { x: e.clientX, y: e.clientY };
-              }}
-              onPointerCancel={() => { mochiPress.current = null; }}
-              onPointerMove={(e) => {
-                if (mochiPress.current && e.buttons === 1 && Math.hypot(e.clientX - mochiPress.current.x, e.clientY - mochiPress.current.y) > 5) {
-                  mochiPress.current = null;
-                  grab("sheena");
-                }
-              }}
-              onClick={(e) => {
-                if (mochiPress.current || e.detail === 0) touch("sheena");
-                mochiPress.current = null;
-              }}
+              {...mochiGestures}
             >
-              <Mascot mood={mood} size={Math.round(110 * zoom)} />
+              <motion.div
+                animate={{ rotate: mochiMove === "rock" ? [0, -14, 14, -10, 0] : mochiMove === "curious" ? 14 : 0 }}
+                transition={{ duration: mochiMove === "rock" ? 1.4 : 0.25 }}
+              >
+                <Mascot mood={mochiMove === "hop" ? "celebrate" : mochiMove === "doze" ? "sleepy" : mochiMove === "think" ? "thinking" : mochiMove === "shy" ? "worried" : mood} size={Math.round(110 * zoom)} />
+              </motion.div>
             </button>
           ) : (
             layered(troupe.cast).map((actor) => (
               <PetFigure
-                key={actor.who}
+                key={actor.art}
                 actor={actor}
                 couple={couple}
                 x={homeX(actor.who)}
@@ -681,8 +776,7 @@ export function PetApp() {
                 expression={face(actor.who)}
                 talking={speaker === actor.who}
                 hearts={hearts.filter((h) => h.who === actor.who)}
-                onTouch={() => touch(actor.who)}
-                onGrab={() => grab(actor.who)}
+                gestures={gestures(actor.who)}
                 onRub={() => rub(actor.who)}
               />
             ))
@@ -691,7 +785,7 @@ export function PetApp() {
             <button
               type="button"
               data-solid
-              onClick={openPanel}
+              onClick={() => openPanel()}
               title={timer.title}
               style={{ left: mid }}
               className="absolute -bottom-2.5 -translate-x-1/2 rounded-full border border-hairline bg-surface px-2.5 py-0.5 font-round text-xs font-bold text-ink shadow-pop num"
