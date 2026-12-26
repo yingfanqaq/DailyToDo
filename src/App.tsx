@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { motion, MotionConfig } from "framer-motion";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { register, unregisterAll } from "@tauri-apps/plugin-global-shortcut";
@@ -42,7 +42,6 @@ import { focusAsk } from "./features/agent/AskBar";
 import { CompanionDock } from "./features/agent/CompanionDock";
 import { BlueprintView } from "./features/blueprint/BlueprintView";
 import { HabitsMallView } from "./features/habits/HabitsMallView";
-import { InsightsView } from "./features/insights/InsightsView";
 import { NotesReviewView } from "./features/notes/NotesReviewView";
 import { OverlayCard } from "./features/overlay/OverlayCard";
 import { QuickCaptureModal } from "./features/overlay/QuickCaptureModal";
@@ -59,6 +58,8 @@ import type { TabKey } from "./types";
 import { setSfxVolume } from "./utils/sfx";
 import { formatCoins, isEditableTarget } from "./utils/format";
 import { normalizeGlobalAccelerator, shortcutMatches } from "./utils/shortcuts";
+
+const InsightsView = lazy(() => import("./features/insights/InsightsView").then((m) => ({ default: m.InsightsView })));
 
 const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: typeof SunMedium }> = [
   { key: "today", label: "今天", icon: SunMedium },
@@ -335,6 +336,7 @@ export default function App() {
       await dataClient.saveSettings(next);
       pushToast({ tone: "info", message: nextPet === "off" ? "已隐藏桌面宠物" : "桌面宠物已显示" });
     } catch (err) {
+      if (useAppStore.getState().settings === next) setSettings(settings);
       pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
     }
   };
@@ -520,7 +522,7 @@ export default function App() {
         {activeTab === "review" && <ReviewView />}
         {activeTab === "habits" && <HabitsMallView />}
         {activeTab === "notes" && <NotesReviewView />}
-        {activeTab === "insights" && <InsightsView />}
+        {activeTab === "insights" && <Suspense fallback={<div className="p-8 text-sm text-ink-muted">正在加载成就…</div>}><InsightsView /></Suspense>}
         {activeTab === "settings" && <SettingsView />}
         </motion.div>
       </main>

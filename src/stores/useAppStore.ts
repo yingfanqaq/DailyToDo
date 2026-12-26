@@ -221,6 +221,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   homePairFigure: "3d",
   petPairFigure: "3d",
   petChatter: "normal",
+  petScale: 1,
   adaptiveCapacity: true,
   dayStartHour: 4
 };
@@ -292,6 +293,20 @@ let dayRefreshTimer: number | null = null;
 const WEEKLY_THREAD_PREFIX = "每周规划";
 
 export const useAppStore = create<AppStoreState>((set, get) => {
+  let preferencesRequest = 0;
+  const refreshPreferences = async () => {
+    const request = ++preferencesRequest;
+    const previous = get().settings;
+    try {
+      const settings = { ...DEFAULT_SETTINGS, ...await dataClient.getSettings() };
+      if (request === preferencesRequest && previous === get().settings && JSON.stringify(settings) !== JSON.stringify(previous)) {
+        set({ settings });
+      }
+    } catch (err) {
+      if (request === preferencesRequest) get().pushToast({ tone: "error", message: `刷新应用偏好失败：${errMsg(err)}` });
+    }
+  };
+
   /**
    * Runs the agent while the user watches. When it is done, the live view is swapped
    * for the saved messages in a single update, so nothing flashes or shows twice.
@@ -309,7 +324,8 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     const ranIn = run?.threadId ?? useAgentLive.getState().threadId ?? threadId;
     const [messages] = await Promise.all([
       ranIn ? dataClient.agentMessages(ranIn, 300).catch(() => null) : null,
-      get().refreshConfirmations().catch(() => undefined)
+      get().refreshConfirmations().catch(() => undefined),
+      run?.actions.some((a) => a.ok && a.tool === "update_app_settings") ? refreshPreferences() : null
     ]);
     // The user may have opened another conversation meanwhile; leave that alone.
     const watching = get().activeThreadId === ranIn || get().activeThreadId === threadId;
@@ -1013,6 +1029,12 @@ export const useAppStore = create<AppStoreState>((set, get) => {
   },
 
   handleAgentEvent: (e) => {
+    // Both desktop windows need the change, even when only one is watching the conversation.
+    if (e.kind === "toolResult" && e.name === "update_app_settings") {
+      applyAgentEvent(e);
+      if (e.ok && e.changed) void refreshPreferences();
+      return;
+    }
     if (!applyAgentEvent(e)) return;
     if (e.kind === "runStarted" && e.threadId && !get().activeThreadId) set({ activeThreadId: e.threadId });
     if (e.kind === "toolResult" && e.changed) {
@@ -1025,7 +1047,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
   undoRun: async (runId) => {
     try {
       const res = await dataClient.agentUndo(runId);
-      await Promise.all([get().refreshDay(), get().refreshGoalsAndSections(), get().loadThreads()]);
+      await Promise.all([get().refreshDay(), get().refreshGoalsAndSections(), get().loadThreads(), refreshPreferences()]);
       const inline = get().inlineReply;
       if (inline?.run?.id === runId) set({ inlineReply: { ...inline, run: { ...inline.run, undoable: false, status: "undone" } } });
       if (get().lastRun?.id === runId) set({ lastRun: { ...get().lastRun!, undoable: false, status: "undone" } });

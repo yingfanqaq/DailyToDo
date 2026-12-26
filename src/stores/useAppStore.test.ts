@@ -8,6 +8,8 @@ vi.mock("../api/tauriTransport", () => ({
     startFocus: vi.fn(),
     agentDecide: vi.fn(),
     agentSend: vi.fn(),
+    agentUndo: vi.fn(),
+    getSettings: vi.fn(),
     agentMessages: vi.fn().mockResolvedValue([]),
     listMemories: vi.fn().mockResolvedValue([]),
     agentConfirmations: vi.fn().mockResolvedValue([]),
@@ -155,6 +157,31 @@ const reply = (id: string, over: Partial<import("../types").AgentRunRecord> = {}
   id, threadId: "t1", purpose: "chat", model: "flash", status: "done", finalMessage: `答复 ${id}`, actions: [], undoable: false,
   tokensIn: 0, tokensOut: 0, error: null, createdAt: "", updatedAt: "", ...over
 }) as import("../types").AgentRunRecord;
+
+it("refreshes preferences after a chat command and undo even when streaming events were missed", async () => {
+  const hidden = { ...useAppStore.getState().settings, desktopPet: "off" as const };
+  useAppStore.setState({ settings: hidden, agentRunning: false, deciding: false, confirmations: [] });
+  vi.mocked(dataClient.getSettings).mockResolvedValueOnce({ ...hidden, desktopPet: "both" }).mockResolvedValueOnce(hidden);
+  vi.mocked(dataClient.agentSend).mockResolvedValueOnce(reply("pref", {
+    actions: [{ tool: "update_app_settings", ok: true, summary: "显示桌宠" }], undoable: true
+  }));
+  vi.mocked(dataClient.agentUndo).mockResolvedValueOnce({ runId: "pref", applied: true, skippedConflicts: 0 });
+  await useAppStore.getState().sendToAgent("唤出桌宠");
+  expect(useAppStore.getState().settings.desktopPet).toBe("both");
+  await useAppStore.getState().undoRun("pref");
+  expect(useAppStore.getState().settings.desktopPet).toBe("off");
+});
+
+it("applies a setting requested from another window without reloading the plan", async () => {
+  const settings = { ...useAppStore.getState().settings, desktopPet: "mimi" as const };
+  vi.mocked(dataClient.getSettings).mockResolvedValueOnce(settings);
+  useAppStore.getState().handleAgentEvent({
+    kind: "toolResult", runId: "other", callId: "1", name: "update_app_settings", ok: true, changed: true, summary: ""
+  });
+  await Promise.resolve();
+  expect(useAppStore.getState().settings.desktopPet).toBe("mimi");
+  expect(dataClient.getDayPlan).not.toHaveBeenCalled();
+});
 
 it("shows a tick at once and takes it back when saving fails", async () => {
   const day = { planDate: "2026-12-15", todayDate: "2026-12-15", tasks: [task] } as unknown as import("../types").DayPlanBundle;

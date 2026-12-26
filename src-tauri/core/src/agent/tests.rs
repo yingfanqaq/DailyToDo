@@ -80,6 +80,68 @@ fn find_task(deps: &AgentDeps, needle: &str) -> crate::models::TaskItem {
 }
 
 #[tokio::test]
+async fn chat_can_summon_resize_and_undo_the_pet() {
+    use crate::db::{get_app_settings, set_kv, KV_APP_SETTINGS};
+    let (deps, script) = setup();
+    let mut initial = get_app_settings(&deps.db.lock()).unwrap();
+    initial.desktop_pet = "off".into();
+    initial.pet_scale = 0.8;
+    initial.mascot_name = "自定义名字".into();
+    set_kv(&deps.db.lock(), KV_APP_SETTINGS, &initial, "synced").unwrap();
+    script.replies.lock().extend([
+        reply("", None, vec![("get_app_settings", "{}".into())]),
+        reply("", None, vec![("update_app_settings", r#"{"desktop_pet":"show","pet_scale":1.2,"theme_mode":"dark"}"#.into())]),
+        reply("已打开桌宠。", None, vec![]),
+    ]);
+    let run = run_agent(&deps, RunRequest {
+        purpose: Purpose::Chat, thread_id: None, message: "唤出桌宠，调到120%，开深色模式".into(), max_steps: None
+    }, &|_| {}).await.unwrap();
+    let conn = deps.db.lock();
+    assert!(run.undoable);
+    assert_eq!(run.actions.len(), 1);
+    assert!(run.actions[0].ok);
+    let current = get_app_settings(&conn).unwrap();
+    assert_eq!(current.desktop_pet, "both");
+    assert_eq!(current.pet_scale, 1.2);
+    assert_eq!(current.theme_mode, "dark");
+    assert_eq!(current.mascot_name, initial.mascot_name);
+    assert_eq!(undo_run(&conn, &run.id).unwrap().skipped_conflicts, 0);
+    assert_eq!(get_app_settings(&conn).unwrap().desktop_pet, "off");
+    assert_eq!(get_app_settings(&conn).unwrap().pet_scale, 0.8);
+}
+
+#[test]
+fn settings_tools_reject_unrelated_or_invalid_changes_atomically() {
+    use super::tools::{execute, is_allowed, ToolSet};
+    let (deps, _) = setup();
+    let conn = deps.db.lock();
+    let read = || execute(&conn, "get_app_settings", "{}").unwrap().data;
+    let before = read();
+    assert!(before["desktop_pet"].is_string());
+    assert!(before.get("api_key").is_none() && before.get("music_query").is_none());
+    for mode in [ToolSet::Planning, ToolSet::Writer, ToolSet::ReadOnly, ToolSet::Reflection, ToolSet::None] {
+        assert!(!is_allowed(mode, "update_app_settings"));
+        assert!(!is_allowed(mode, "get_app_settings"));
+    }
+    for args in [
+        r#"{"desktop_pet":"off","api_key":"no"}"#, r#"{"pet_scale":9}"#,
+        r#"{"sound_volume":-1}"#, r#"{"theme_mode":"purple"}"#, r#"{"pet_chatter":null}"#,
+        r#"{"desktop_pet":"yes"}"#, r#"{"launch_on_login":true}"#, "{}",
+    ] {
+        assert!(execute(&conn, "update_app_settings", args).is_err(), "{args}");
+        assert_eq!(read(), before);
+    }
+}
+
+#[test]
+fn weekly_preview_cannot_smuggle_a_setting_into_a_confirmation() {
+    let (deps, _) = setup();
+    let call = ToolCall { id: "call".into(), name: "update_app_settings".into(), arguments: r#"{"desktop_pet":"off"}"#.into() };
+    let conn = deps.db.lock();
+    assert!(super::confirmation::intercept(&conn, Purpose::Planning, "安排本周", &[call]).is_err());
+}
+
+#[tokio::test]
 async fn completes_a_task_from_chat_and_can_be_undone() {
     let (deps, script) = setup();
     let bbc = find_task(&deps, "BBC");

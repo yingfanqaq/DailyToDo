@@ -15,14 +15,42 @@ use dailytodo_core::models::CmdResult;
 
 pub const LABEL: &str = "pet";
 const KV_POSITION: &str = "pet_position";
-/// Room for the figures at the bottom and their bubble above.
-const WIDTH: f64 = 420.0;
-const HEIGHT: f64 = 690.0;
+/// Room for the figures at the bottom (up to 1.5x zoom) and their bubble above.
+const WIDTH: f64 = 480.0;
+const HEIGHT: f64 = 760.0;
+/// Only transparent margins may extend beyond the work area.
+const EDGE_SLACK_X: f64 = 180.0;
+// Native fallback drags have no in-webview lift. Keep their original window limit.
+const MAX_LIFT: f64 = if cfg!(target_os = "macos") { HEIGHT - 60.0 } else { 440.0 };
+const BOTTOM_SLACK: f64 = 12.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Point {
     pub x: f64,
     pub y: f64,
+}
+
+/// Portion of the native window in the work area, plus the figure's rise inside it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct VisibleBounds {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+    pub lift: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Placement {
+    window: Point,
+    lift: f64,
+}
+
+impl Placement {
+    /// Persist the same virtual top-left as older versions, independent of AppKit's limits.
+    fn saved(self) -> Point {
+        Point { x: self.window.x, y: self.window.y - self.lift }
+    }
 }
 
 /// A rectangle in logical pixels.
@@ -45,24 +73,65 @@ fn work_area(monitor: &Monitor) -> Area {
     }
 }
 
-/// The closest place where the whole window is on a screen; without a wish, the bottom right
-/// corner of the first one. The figures stand at the bottom, so that decides which screen it is.
-fn settle(wish: Option<Point>, screens: &[Area]) -> Option<Point> {
-    let first = *screens.first()?;
-    let Some(p) = wish else {
-        return Some(Point { x: first.x + first.width - WIDTH, y: first.y + first.height - HEIGHT });
-    };
+fn nearest_screen(p: Point, screens: &[Area]) -> Option<Area> {
     let feet = (p.x + WIDTH / 2.0, p.y + HEIGHT - 60.0);
     let distance = |a: &Area| {
         let dx = (a.x - feet.0).max(feet.0 - a.x - a.width).max(0.0);
         let dy = (a.y - feet.1).max(feet.1 - a.y - a.height).max(0.0);
         dx * dx + dy * dy
     };
-    let screen = screens.iter().copied().min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
+    screens.iter().copied().min_by(|a, b| distance(a).total_cmp(&distance(b)))
+}
+
+/// The closest place where the visible pet body is comfortably on a screen; without a wish,
+/// the bottom right corner of the first one. Invisible bubble padding may extend past screen edges.
+fn settle(wish: Option<Point>, screens: &[Area]) -> Option<Point> {
+    let first = *screens.first()?;
+    let Some(p) = wish else {
+        return Some(Point { x: first.x + first.width - WIDTH, y: first.y + first.height - HEIGHT });
+    };
+    let screen = nearest_screen(p, screens)?;
+    let min_x = screen.x - EDGE_SLACK_X;
+    let max_x = screen.x + screen.width - WIDTH + EDGE_SLACK_X;
+    let min_y = screen.y - MAX_LIFT;
+    let max_y = screen.y + screen.height - HEIGHT + BOTTOM_SLACK;
     Some(Point {
-        x: p.x.min(screen.x + screen.width - WIDTH).max(screen.x),
-        y: p.y.min(screen.y + screen.height - HEIGHT).max(screen.y),
+        x: p.x.min(max_x).max(min_x),
+        y: p.y.min(max_y).max(min_y),
     })
+}
+
+/// AppKit clamps even borderless windows to the menu bar. Spend the rest of
+/// the upward movement inside the webview, keeping screen-space feet continuous.
+#[cfg(any(target_os = "macos", test))]
+fn placement(wish: Point, screens: &[Area], max_lift: f64) -> Placement {
+    let pos = settle(Some(wish), screens).unwrap_or(wish);
+    let top = nearest_screen(pos, screens).map_or(pos.y, |screen| screen.y);
+    Placement {
+        window: Point { x: pos.x, y: pos.y.max(top) },
+        lift: (top - pos.y).clamp(0.0, max_lift.clamp(0.0, MAX_LIFT)),
+    }
+}
+
+fn bounds_on_screen(at: Placement, screens: &[Area]) -> VisibleBounds {
+    let Placement { window: pos, lift } = at;
+    let Some(screen) = nearest_screen(at.saved(), screens) else {
+        return VisibleBounds { left: 0.0, top: 0.0, right: WIDTH, bottom: HEIGHT, lift };
+    };
+    let left = (screen.x - pos.x).clamp(0.0, WIDTH);
+    let top = (screen.y - pos.y).clamp(0.0, HEIGHT);
+    let right = (screen.x + screen.width - pos.x).clamp(left, WIDTH);
+    let bottom = (screen.y + screen.height - pos.y).clamp(top, HEIGHT);
+    VisibleBounds { left, top, right, bottom, lift }
+}
+
+pub fn visible_bounds(app: &AppHandle) -> CmdResult<VisibleBounds> {
+    let Some(window) = app.get_webview_window(LABEL) else {
+        return Ok(VisibleBounds { left: 0.0, top: 0.0, right: WIDTH, bottom: HEIGHT, lift: 0.0 });
+    };
+    let pos = position(&window)?;
+    let lift = *LIFT.lock();
+    Ok(bounds_on_screen(Placement { window: pos, lift }, &screens(app)))
 }
 
 fn screens(app: &AppHandle) -> Vec<Area> {
@@ -144,6 +213,7 @@ const LOOK: Duration = Duration::from_millis(40);
 const AFAR: Duration = Duration::from_millis(120);
 /// The upper left corner of the window; `moved` keeps it up to date.
 static CORNER: Mutex<Point> = Mutex::new(Point { x: 0.0, y: 0.0 });
+static LIFT: Mutex<f64> = Mutex::new(0.0);
 /// Goes up with each window, so that the watcher of the one before stops.
 static WINDOWS: AtomicU64 = AtomicU64::new(0);
 /// Non-zero while a native macOS drag loop is driving the pet window.
@@ -188,7 +258,13 @@ pub fn set_open(app: &AppHandle, conn: &Connection, open: bool) -> CmdResult<()>
             window.destroy().map_err(|e| e.to_string())
         }
         (None, true) => {
-            let at = settle(get_kv(conn, KV_POSITION)?, &screens(app)).unwrap_or(Point { x: 80.0, y: 80.0 });
+            let monitors = screens(app);
+            let wish = settle(get_kv(conn, KV_POSITION)?, &monitors).unwrap_or(Point { x: 80.0, y: 80.0 });
+            #[cfg(target_os = "macos")]
+            let Placement { window: at, lift } = placement(wish, &monitors, MAX_LIFT);
+            #[cfg(not(target_os = "macos"))]
+            let (at, lift) = (wish, 0.0);
+            *LIFT.lock() = lift;
             WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
                 .title("DailyTodo 小人")
                 .inner_size(WIDTH, HEIGHT)
@@ -217,36 +293,41 @@ pub fn set_open(app: &AppHandle, conn: &Connection, open: bool) -> CmdResult<()>
 /// Drives a direct CoreGraphics drag on macOS using logical screen coordinates so we never hit
 /// tao's `performWindowDragWithEvent` 0x15 screen-vs-window coordinate teleport bug.
 /// Returns `true` when Rust owns the full drag lifecycle and will emit `pet://dropped` on release.
-pub fn start_drag(app: AppHandle, conn: Arc<Mutex<Connection>>) -> CmdResult<bool> {
+pub fn start_drag(app: AppHandle, conn: Arc<Mutex<Connection>>, lift: f64, max_lift: f64) -> CmdResult<bool> {
     #[cfg(target_os = "macos")]
     {
         let Some(window) = app.get_webview_window(LABEL) else {
             return Ok(false);
         };
-        let from = position(&window)?;
+        let from = Placement { window: position(&window)?, lift: lift.clamp(0.0, MAX_LIFT) };
+        let monitors = screens(&app);
         let Some(start_ptr) = pointer(&app) else {
             return Ok(false);
         };
-        let offset = Point { x: from.x - start_ptr.x, y: from.y - start_ptr.y };
+        let offset = Point { x: from.window.x - start_ptr.x, y: from.saved().y - start_ptr.y };
         let gen = DRAG_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
         let win_gen = WINDOWS.load(Ordering::Relaxed);
         DRAGGING.store(gen, Ordering::Relaxed);
 
         std::thread::spawn(move || {
-            let mut last = start_ptr;
+            let mut last = from;
             while DRAGGING.load(Ordering::Relaxed) == gen
                 && WINDOWS.load(Ordering::Relaxed) == win_gen
-                && left_button_down()
             {
+                let down = left_button_down();
                 if let Some(cur) = pointer(&app) {
-                    if (cur.x - last.x).abs() > 0.25 || (cur.y - last.y).abs() > 0.25 {
-                        let nx = cur.x + offset.x;
-                        let ny = cur.y + offset.y;
-                        let _ = window.set_position(LogicalPosition::new(nx, ny));
-                        moved(nx, ny);
-                        last = cur;
+                    let at = placement(Point { x: cur.x + offset.x, y: cur.y + offset.y }, &monitors, max_lift);
+                    if at.window != last.window {
+                        if window.set_position(LogicalPosition::new(at.window.x, at.window.y)).is_err() {
+                            break;
+                        }
                     }
+                    if at.lift != last.lift {
+                        let _ = app.emit_to(LABEL, "pet://lift", at.lift);
+                    }
+                    last = at;
                 }
+                if !down { break; }
                 std::thread::sleep(Duration::from_millis(8));
             }
             if DRAGGING
@@ -254,18 +335,18 @@ pub fn start_drag(app: AppHandle, conn: Arc<Mutex<Connection>>) -> CmdResult<boo
                 .is_ok()
                 && WINDOWS.load(Ordering::Relaxed) == win_gen
             {
-                let delta = {
-                    let guard = conn.lock();
-                    dropped(&app, &guard).unwrap_or(Point { x: 0.0, y: 0.0 })
-                };
-                let _ = app.emit_to(LABEL, "pet://dropped", delta);
+                *LIFT.lock() = last.lift;
+                // Never wait for the main thread to query a window while holding the DB lock.
+                let _ = set_kv(&conn.lock(), KV_POSITION, &last.saved(), "local_only");
+                let _ = app.emit_to(LABEL, "pet://bounds", bounds_on_screen(last, &monitors));
+                let _ = app.emit_to(LABEL, "pet://dropped", Point { x: 0.0, y: 0.0 });
             }
         });
         Ok(true)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (app, conn);
+        let _ = (app, conn, lift, max_lift);
         Ok(false)
     }
 }
@@ -277,7 +358,8 @@ pub fn dropped(app: &AppHandle, conn: &Connection) -> CmdResult<Point> {
         return Ok(Point { x: 0.0, y: 0.0 });
     };
     let from = position(&window)?;
-    let to = settle(Some(from), &screens(app)).unwrap_or(from);
+    let all_screens = screens(app);
+    let to = settle(Some(from), &all_screens).unwrap_or(from);
     let dx = to.x - from.x;
     let dy = to.y - from.y;
     if dx.abs() > 0.5 || dy.abs() > 0.5 {
@@ -285,6 +367,7 @@ pub fn dropped(app: &AppHandle, conn: &Connection) -> CmdResult<Point> {
     }
     moved(to.x, to.y);
     set_kv(conn, KV_POSITION, &to, "local_only")?;
+    let _ = app.emit_to(LABEL, "pet://bounds", bounds_on_screen(Placement { window: to, lift: 0.0 }, &all_screens));
     Ok(Point { x: if dx.abs() > 0.5 { dx } else { 0.0 }, y: if dy.abs() > 0.5 { dy } else { 0.0 } })
 }
 
@@ -296,28 +379,55 @@ mod tests {
     const DESK: Area = Area { x: 1440.0, y: 0.0, width: 1920.0, height: 1080.0 };
 
     #[test]
-    fn starts_in_the_corner_and_stays_on_the_screen_it_was_dropped_on() {
+    #[cfg(target_os = "macos")]
+    fn menu_bar_does_not_pin_the_figure_halfway_down_the_screen() {
+        let screen = Area { x: 0.0, y: 38.0, width: 1710.0, height: 1074.0 };
+        for height in [61.0, 194.0, 304.0, 456.0] {
+            let max_lift = HEIGHT - 12.0 - height;
+            let top = placement(Point { x: 500.0, y: -800.0 }, &[screen], max_lift);
+            assert_eq!(top.window.y, screen.y);
+            assert_eq!(top.window.y + HEIGHT - 12.0 - top.lift - height, screen.y);
+            assert_eq!(placement(top.saved(), &[screen], max_lift), top);
+            // The next drag starts at the figure's current position, including the previous lift.
+            let mut down = top.saved();
+            down.y += 60.0;
+            let next = placement(down, &[screen], max_lift);
+            assert_eq!(next.lift, top.lift - 60.0);
+            down.y = 150.0;
+            assert_eq!(placement(down, &[screen], max_lift).lift, 0.0);
+        }
+    }
+
+    #[test]
+    fn starts_in_the_corner_and_allows_edge_and_upper_screen_placement() {
         let corner = settle(None, &[LAPTOP, DESK]).unwrap();
-        assert_eq!(corner, Point { x: 1020.0, y: 135.0 });
-        let free = Point { x: 300.0, y: 100.0 };
-        assert_eq!(settle(Some(free), &[LAPTOP]), Some(free));
-        // Dragged past the left edge and the Dock.
-        assert_eq!(settle(Some(Point { x: -150.0, y: 700.0 }), &[LAPTOP]), Some(Point { x: 0.0, y: 135.0 }));
-        assert_eq!(settle(Some(Point { x: 2000.0, y: 900.0 }), &[LAPTOP, DESK]), Some(Point { x: 2000.0, y: 390.0 }));
+        assert_eq!(corner, Point { x: 960.0, y: 65.0 });
+        // Free placement anywhere including upper half and near left/right edges.
+        let upper_left = Point { x: -120.0, y: -320.0 };
+        assert_eq!(settle(Some(upper_left), &[LAPTOP]), Some(upper_left));
+        // Dragged way past the left edge and bottom Dock -> clamped only to visible pet bounds.
+        assert_eq!(settle(Some(Point { x: -300.0, y: 700.0 }), &[LAPTOP]), Some(Point { x: -180.0, y: 77.0 }));
+        // Dragged past top menu bar -> head stays below menu bar.
+        assert_eq!(placement(Point { x: 300.0, y: -600.0 }, &[LAPTOP], 440.0).saved(), Point { x: 300.0, y: -415.0 });
+        // Secondary monitor keeps its own bounds.
+        assert_eq!(settle(Some(Point { x: 2000.0, y: 900.0 }), &[LAPTOP, DESK]), Some(Point { x: 2000.0, y: 332.0 }));
+        // Visible bounds report the on-screen portion when tucked at top-left.
+        let b = bounds_on_screen(placement(upper_left, &[LAPTOP], MAX_LIFT), &[LAPTOP]);
+        assert_eq!(b, VisibleBounds { left: 120.0, top: 0.0, right: WIDTH, bottom: HEIGHT, lift: 345.0 });
     }
 
     #[test]
     fn knows_when_the_pointer_is_over_it() {
         let corner = Point { x: 100.0, y: 50.0 };
         assert!(over_window(corner, corner));
-        assert!(over_window(Point { x: 519.0, y: 739.0 }, corner));
-        assert!(!over_window(Point { x: 520.0, y: 300.0 }, corner));
+        assert!(over_window(Point { x: 579.0, y: 809.0 }, corner));
+        assert!(!over_window(Point { x: 580.0, y: 300.0 }, corner));
         assert!(!over_window(Point { x: 300.0, y: 49.0 }, corner));
     }
 
     #[test]
     fn comes_back_when_its_screen_is_gone() {
-        assert_eq!(settle(Some(Point { x: 2500.0, y: 300.0 }), &[LAPTOP]), Some(Point { x: 1020.0, y: 135.0 }));
+        assert_eq!(settle(Some(Point { x: 2500.0, y: 300.0 }), &[LAPTOP]), Some(Point { x: 1140.0, y: 77.0 }));
         assert_eq!(settle(None, &[]), None);
     }
 }

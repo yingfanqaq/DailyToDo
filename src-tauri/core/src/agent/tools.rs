@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 
 use chrono::{Datelike, Duration};
+use once_cell::sync::Lazy;
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
@@ -39,8 +40,10 @@ pub struct ToolOutput {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolSet {
-    /// Main chat / planning agent (full capabilities + parallel subagent delegation).
+    /// Main chat with explicit user requests.
     All,
+    /// Weekly planning cannot change app preferences.
+    Planning,
     /// Subagent researcher: all read tools (no writes, no recursive subagents).
     ReadOnly,
     /// Subagent writer: all read tools + content/memory creation (no plan mutations, no recursive subagents).
@@ -204,13 +207,36 @@ struct Def {
     reflection: bool,
 }
 
-fn defs() -> Vec<Def> {
+static DEFS: Lazy<Vec<Def>> = Lazy::new(|| {
     let id = |d: &str| json!({ "type": "string", "description": d });
     let date = |d: &str| {
         json!({ "type": "string", "description": format!("{d}（YYYY-MM-DD，或 today/tomorrow/yesterday）") })
     };
     vec![
         // ── Main-only orchestration tools ──
+        Def {
+            name: "get_app_settings",
+            desc: "查看 DailyTodo 当前桌宠、外观、动效和音效偏好。只返回可调整的偏好。",
+            schema: obj(json!({}), &[]),
+            mutating: false, main_only: true, writer_write: false, reflection: false,
+        },
+        Def {
+            name: "update_app_settings",
+            desc: "仅按本轮用户明确要求修改 DailyTodo 偏好。只传要改的字段。呼唤/唤出桌宠用 desktop_pet=show，隐藏用 off。桌宠窗口只在桌面版显示。可撤销。",
+            schema: json!({
+                "type": "object", "additionalProperties": false, "minProperties": 1,
+                "properties": {
+                    "desktop_pet": { "type":"string", "enum":["show","off","both","sheena","mimi"], "description":"show 显示，保留当前选择；both 显示全部；sheena/mimi 只显示第一/第二位" },
+                    "pet_scale": { "type":"number", "minimum":0.55, "maximum":1.5, "multipleOf":0.05, "description":"1 是 100%，每档 5%" },
+                    "pet_chatter": { "type":"string", "enum":["quiet","normal","lively"], "description":"主动搭话频率：安静、正常、活跃" },
+                    "pet_figure": { "type":"string", "enum":["2d","3d"], "description":"当前角色的桌宠形象偏好，限有对应形象的角色" },
+                    "theme_mode": { "type":"string", "enum":["light","dark"] },
+                    "sound_volume": { "type":"integer", "minimum":0, "maximum":100, "description":"软件音效音量，0 静音" },
+                    "surprise_level": { "type":"integer", "minimum":0, "maximum":2, "description":"0 关闭庆祝和音效，1 正常，2 更多惊喜" }
+                }
+            }),
+            mutating: true, main_only: true, writer_write: false, reflection: false,
+        },
         Def {
             name: "ask_checkin",
             desc: "仅在真正存在多个候选任务，或用户把某项固定素材换成另一项不同素材（如把 BBC 换成另一档播客）需要决定「替换原任务 vs 另记计划外」时展示选择卡。通用任务槽位（如「论文精读（含代码）」填具体论文名 Mid-NeRF）不要用 replace=true，直接用 update_task/complete_task 处理即可。",
@@ -287,32 +313,36 @@ fn defs() -> Vec<Def> {
         Def { name: "remember", desc: "写入或原地修订一条长期记忆。你自主判断值得长期复用的内容与类型（如 alias 别名 / skill 经验方法论 / preference 偏好 / pattern 规律 / constraint 约束 / goal 目标 / fact 事实，或自拟简短英文标签）；传 memory_id 可直接修订进化旧记忆。", schema: obj(json!({ "memory_id": id("可选：修订已有记忆时填 8 位 id"), "kind": { "type": "string", "description": "建议：alias / skill / preference / pattern / constraint / goal / fact，也可自拟简短标签" }, "content": { "type": "string" }, "importance": { "type": "integer", "description": "1-5" }, "pinned": { "type": "boolean" } }), &["kind", "content"]), mutating: true, main_only: false, writer_write: true, reflection: true },
         Def { name: "forget", desc: "删除一条过时或错误的长期记忆。", schema: obj(json!({ "memory_id": id("记忆 id") }), &["memory_id"]), mutating: true, main_only: false, writer_write: true, reflection: true },
     ]
+});
+
+fn allowed(set: ToolSet, d: &Def) -> bool {
+    match set {
+        ToolSet::All => true,
+        ToolSet::Planning => !matches!(d.name, "get_app_settings" | "update_app_settings"),
+        ToolSet::ReadOnly => !d.mutating && !d.main_only,
+        ToolSet::Writer => (!d.mutating && !d.main_only) || d.writer_write,
+        ToolSet::Reflection => d.reflection,
+        ToolSet::None => false,
+    }
 }
 
 pub fn specs(set: ToolSet) -> Vec<ToolSpec> {
-    defs()
-        .into_iter()
-        .filter(|d| match set {
-            ToolSet::All => true,
-            ToolSet::ReadOnly => !d.mutating && !d.main_only,
-            ToolSet::Writer => (!d.mutating && !d.main_only) || d.writer_write,
-            ToolSet::Reflection => d.reflection,
-            ToolSet::None => false,
-        })
+    DEFS.iter()
+        .filter(|d| allowed(set, d))
         .map(|d| ToolSpec {
             name: d.name.to_string(),
             description: d.desc.to_string(),
-            parameters: d.schema,
+            parameters: d.schema.clone(),
         })
         .collect()
 }
 
 pub fn is_mutating(name: &str) -> bool {
-    defs().iter().any(|d| d.name == name && d.mutating)
+    DEFS.iter().any(|d| d.name == name && d.mutating)
 }
 
 pub fn is_allowed(set: ToolSet, name: &str) -> bool {
-    specs(set).iter().any(|s| s.name == name)
+    DEFS.iter().any(|d| d.name == name && allowed(set, d))
 }
 
 // ───────────────────────── execution ─────────────────────────
@@ -324,6 +354,8 @@ pub fn execute(conn: &Connection, name: &str, raw_args: &str) -> CmdResult<ToolO
         serde_json::from_str(raw_args).map_err(|e| format!("参数不是合法 JSON：{e}"))?
     };
     match name {
+        "get_app_settings" => app_settings(conn, None),
+        "update_app_settings" => app_settings(conn, Some(&a)),
         "get_day" => get_day(conn, &a),
         "list_routines" => list_routines_tool(conn),
         "get_routine_detail" => get_routine_detail(conn, &a),
@@ -359,6 +391,75 @@ pub fn execute(conn: &Connection, name: &str, raw_args: &str) -> CmdResult<ToolO
         "forget" => forget(conn, &a),
         other => Err(format!("未知工具：{other}")),
     }
+}
+
+fn app_settings(conn: &Connection, patch: Option<&Value>) -> CmdResult<ToolOutput> {
+    use crate::db::{get_app_settings, set_kv, KV_APP_SETTINGS};
+    let mut settings = get_app_settings(conn)?;
+    let solo = crate::domain::companion::couple(conn)?.lively.is_none();
+    let figure = if solo { &mut settings.pet_figure } else { &mut settings.pet_pair_figure };
+    let mut changes = Vec::new();
+    if let Some(patch) = patch {
+        let fields = patch.as_object().filter(|f| !f.is_empty()).ok_or("请指定想调整的设置")?;
+        for (key, value) in fields {
+            let invalid = || format!("不支持的设置或取值：{key}");
+            let choice = |options: &[&str]| {
+                value.as_str().filter(|v| options.contains(v)).ok_or_else(invalid)
+            };
+            let label = match key.as_str() {
+                "desktop_pet" => {
+                    let mode = choice(&["show", "both", "sheena", "mimi", "off"])?;
+                    if mode != "show" || settings.desktop_pet == "off" {
+                        settings.desktop_pet = if mode == "show" { "both" } else { mode }.into();
+                    }
+                    if mode == "off" { "隐藏桌宠" } else { "显示桌宠" }.to_string()
+                }
+                "pet_scale" => {
+                    let scale = value.as_f64().filter(|s| (0.55..=1.5).contains(s)).ok_or_else(invalid)?;
+                    settings.pet_scale = (scale * 20.0).round() / 20.0;
+                    format!("桌宠大小 {:.0}%", settings.pet_scale * 100.0)
+                }
+                "pet_chatter" => {
+                    settings.pet_chatter = choice(&["quiet", "normal", "lively"])?.into();
+                    match settings.pet_chatter.as_str() {
+                        "quiet" => "桌宠保持安静", "lively" => "桌宠多搭话", _ => "桌宠正常搭话",
+                    }.into()
+                }
+                "pet_figure" => {
+                    *figure = choice(&["2d", "3d"])?.into();
+                    format!("桌宠形象偏好 {}", figure.to_uppercase())
+                }
+                "theme_mode" => {
+                    settings.theme_mode = choice(&["light", "dark"])?.into();
+                    if settings.theme_mode == "dark" { "深色模式" } else { "浅色模式" }.to_string()
+                }
+                "sound_volume" => {
+                    settings.sound_volume = value.as_i64().filter(|v| (0..=100).contains(v)).ok_or_else(invalid)?;
+                    format!("音效音量 {}%", settings.sound_volume)
+                }
+                "surprise_level" => {
+                    settings.surprise_level = value.as_i64().filter(|v| (0..=2).contains(v)).ok_or_else(invalid)?;
+                    format!("惊喜等级 {}", settings.surprise_level)
+                }
+                _ => return Err(invalid()),
+            };
+            changes.push(label);
+        }
+    }
+    // Never return the raw settings record or credentials to the provider.
+    let data = json!({
+        "desktop_pet": settings.desktop_pet, "pet_scale": settings.pet_scale,
+        "pet_chatter": settings.pet_chatter, "pet_figure": figure,
+        "theme_mode": settings.theme_mode, "sound_volume": settings.sound_volume,
+        "surprise_level": settings.surprise_level
+    });
+    let summary = if patch.is_some() {
+        set_kv(conn, KV_APP_SETTINGS, &settings, "synced")?;
+        changes.join(" · ")
+    } else {
+        "已查看应用偏好".into()
+    };
+    Ok(ToolOutput { summary, data })
 }
 
 pub fn task_json(conn: &Connection, t: &crate::models::TaskItem) -> Value {

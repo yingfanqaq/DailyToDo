@@ -239,6 +239,12 @@ export function SettingsView() {
     }
   };
 
+  const savePetScale = () => {
+    void dataClient.saveSettings(useAppStore.getState().settings).catch((err) => {
+      pushToast({ tone: "error", message: `保存桌宠大小失败：${String(err)}` });
+    });
+  };
+
   const handleToggleLaunch = async (next: boolean) => {
     try {
       const enabled = await dataClient.setLaunchOnLogin(next);
@@ -612,21 +618,45 @@ export function SettingsView() {
           {isTauri && (
             <>
               <label className="flex items-center justify-between text-xs text-ink-muted">
-                <span>隐藏桌面宠物</span>
+                <span>显示桌面宠物</span>
                 <input
                   type="checkbox"
-                  checked={settings.desktopPet === "off"}
+                  checked={settings.desktopPet !== "off"}
                   onChange={(e) => {
-                    const nextPet = e.target.checked ? ("off" as const) : ("both" as const);
+                    const nextPet = e.target.checked ? ("both" as const) : ("off" as const);
                     const next = { ...settings, desktopPet: nextPet };
                     setSettings(next);
-                    setSettingsDraft((p) => ({ ...p, desktopPet: nextPet }));
+                    setEdits(({ desktopPet: _, ...rest }) => rest);
                     void dataClient
                       .saveSettings(next)
-                      .then(() => pushToast({ tone: "info", message: e.target.checked ? "已隐藏桌面宠物" : "桌面宠物已显示" }))
-                      .catch((err) => pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) }));
+                      .then(() => pushToast({ tone: "info", message: nextPet === "off" ? "已隐藏桌面宠物" : "桌面宠物已显示" }))
+                      .catch((err) => {
+                        if (useAppStore.getState().settings === next) setSettings(settings);
+                        pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
+                      });
                   }}
                   className="h-4 w-4 accent-sage"
+                />
+              </label>
+
+              <label className="flex items-center justify-between text-xs text-ink-muted">
+                <span>桌面宠物大小 ({Math.round((settings.petScale ?? 1) * 100)}%)</span>
+                <input
+                  type="range"
+                  min={0.55}
+                  max={1.5}
+                  step={0.05}
+                  value={settings.petScale ?? 1}
+                  onChange={(e) => {
+                    const petScale = Number(e.target.value);
+                    const next = { ...settings, petScale };
+                    setSettings(next);
+                  }}
+                  onPointerUp={savePetScale}
+                  onKeyUp={(e) => {
+                    if (/^(Arrow|Home|End|Page)/.test(e.key)) savePetScale();
+                  }}
+                  className="w-32 accent-sage"
                 />
               </label>
 

@@ -8,6 +8,8 @@ import { MarkdownView } from "../../components/PaperUI";
 /** Human names for tools, shown while the agent works. */
 export const TOOL_LABELS: Record<string, string> = {
   get_day: "翻看计划",
+  get_app_settings: "查看应用偏好",
+  update_app_settings: "调整应用偏好",
   list_routines: "查看常规计划",
   get_routine_detail: "查看常规详情",
   get_week_budget: "核对本周预算",

@@ -21,14 +21,30 @@ use super::llm::{ChatMessage, ChatRequest, ChatResponse, LlmProvider, OnDelta, R
 const STREAM_IDLE: Duration = Duration::from_secs(90);
 const STREAM_TOTAL: Duration = Duration::from_secs(900);
 
-/// One client per process, so the steps of a run (and quick follow-ups) reuse the connection.
-static HTTP: Lazy<Result<reqwest::Client, String>> = Lazy::new(|| {
-    reqwest::Client::builder()
+// Reuse connections across steps. A proxy cannot reach a model on this machine's loopback.
+static HTTP: Lazy<Result<reqwest::Client, String>> = Lazy::new(|| client(false));
+static LOCAL_HTTP: Lazy<Result<reqwest::Client, String>> = Lazy::new(|| client(true));
+
+fn client(local: bool) -> Result<reqwest::Client, String> {
+    let builder = reqwest::Client::builder()
         .timeout(Duration::from_secs(180))
-        .connect_timeout(Duration::from_secs(15))
+        .connect_timeout(Duration::from_secs(15));
+    let builder = if local {
+        builder.no_proxy().redirect(reqwest::redirect::Policy::none())
+    } else {
+        builder
+    };
+    builder
         .build()
         .map_err(|e| format!("初始化 HTTP 客户端失败: {e}"))
-});
+}
+
+fn is_loopback(base: &str) -> bool {
+    reqwest::Url::parse(base).ok().is_some_and(|url| {
+        let host = url.host_str().unwrap_or_default();
+        host == "localhost" || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    })
+}
 
 pub struct OpenAiCompatProvider {
     base_url: String,
@@ -38,7 +54,7 @@ pub struct OpenAiCompatProvider {
 
 impl OpenAiCompatProvider {
     pub fn new(base_url: &str, api_key: &str) -> Result<Self, String> {
-        let client = HTTP.clone()?;
+        let client = if is_loopback(base_url.trim()) { LOCAL_HTTP.clone()? } else { HTTP.clone()? };
         Ok(Self { base_url: base_url.trim().to_string(), api_key: api_key.trim().to_string(), client })
     }
 

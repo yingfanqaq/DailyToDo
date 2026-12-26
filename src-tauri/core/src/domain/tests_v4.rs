@@ -106,6 +106,15 @@ fn adaptive_capacity_can_be_switched_off() {
 }
 
 #[test]
+fn day_start_uses_local_time_during_dst_transitions() {
+    let day = |iso| local_date_of(iso, "America/Los_Angeles", 4).unwrap();
+    assert_eq!(day("2026-03-08T10:59:00Z"), d("2026-03-07"));
+    assert_eq!(day("2026-03-08T11:00:00Z"), d("2026-03-08"));
+    assert_eq!(day("2026-11-01T11:59:00Z"), d("2026-10-31"));
+    assert_eq!(day("2026-11-01T12:00:00Z"), d("2026-11-01"));
+}
+
+#[test]
 fn day_start_hour_keeps_a_late_wrap_up_on_the_previous_day() {
     // 00:30 in Shanghai on the 17th.
     let late = "2026-12-16T16:30:00+00:00";

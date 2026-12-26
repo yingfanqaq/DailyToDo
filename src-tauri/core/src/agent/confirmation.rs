@@ -478,13 +478,16 @@ pub(crate) fn intercept(
     }
     // Weekly planning stays preview-first because it proposes batch multi-day adjustments proactively.
     if purpose == Purpose::Planning {
+        if writes.iter().any(|c| !tools::is_allowed(tools::ToolSet::Planning, &c.name)) {
+            return Err("每周规划不能修改应用偏好".into());
+        }
         return batch(conn, writes, true).map(Some);
     }
     // In normal chat, explicit user instructions execute directly (all covered by 1-click Undo).
     // Only guard against an accidental `complete_task` when the user's message clearly negated it.
-    let today = ymd(today_date_by_settings(conn)?);
-    let tasks = list_tasks_active_on(conn, &today)?;
     if writes.len() == 1 && writes[0].name == "complete_task" {
+        let today = ymd(today_date_by_settings(conn)?);
+        let tasks = list_tasks_active_on(conn, &today)?;
         let args: serde_json::Value = serde_json::from_str(&writes[0].arguments).unwrap_or_default();
         if let Some(id) = args["task_id"]
             .as_str()

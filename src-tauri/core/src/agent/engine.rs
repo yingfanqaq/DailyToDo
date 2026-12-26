@@ -48,7 +48,8 @@ pub type Emit<'a> = &'a (dyn Fn(AgentEvent) + Send + Sync);
 
 fn toolset_for(p: Purpose) -> ToolSet {
     match p {
-        Purpose::Chat | Purpose::Planning => ToolSet::All,
+        Purpose::Chat => ToolSet::All,
+        Purpose::Planning => ToolSet::Planning,
         Purpose::Reflection => ToolSet::Reflection,
         _ => ToolSet::None,
     }

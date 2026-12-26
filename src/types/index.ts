@@ -48,6 +48,8 @@ export interface AppSettings {
   petPairFigure: "3d" | "2d";
   /** How often they speak up on their own; "quiet" is never. */
   petChatter: "lively" | "normal" | "quiet";
+  /** Desktop pet scale multiplier (0.55–1.5, default 1.0). */
+  petScale: number;
   /** Size today to what recent days actually finished (when they fell well short of plan). */
   adaptiveCapacity: boolean;
   /** Hour (0–8) at which a new planner day starts; before it, it's still "yesterday". */

@@ -7,6 +7,7 @@ import { lookAt } from "../../components/duo/gaze";
 import type { TabKey } from "../../types";
 
 type Point = { x: number; y: number };
+export type VisibleBounds = { left: number; top: number; right: number; bottom: number; lift: number };
 
 /** The figures have a window of their own; in a plain browser `?pet` shows them for a look. */
 export function isPetWindow(): boolean {
@@ -32,9 +33,9 @@ export function onOpenTab(handler: (tab: TabKey) => void): () => void {
  * emits `pet://dropped` on mouse release (returning `true`); other platforms fall back to Tauri's
  * built-in `startDragging()` (returning `false`).
  */
-export async function dragWindow(): Promise<boolean> {
+export async function dragWindow(lift: number, maxLift: number): Promise<boolean> {
   if (!isTauriRuntime()) return false;
-  const native = await invoke<boolean>("pet_drag_start_cmd").catch(() => false);
+  const native = await invoke<boolean>("pet_drag_start_cmd", { lift, maxLift });
   if (native) return true;
   await getCurrentWindow().startDragging();
   return false;
@@ -44,6 +45,26 @@ export async function dragWindow(): Promise<boolean> {
 export function onPetDropped(handler: (moved: Point) => void): () => void {
   if (!isTauriRuntime()) return () => undefined;
   const listening = listen<Point>("pet://dropped", (e) => handler(e.payload));
+  return () => void listening.then((stop) => stop());
+}
+
+/** Current portion of the pet window that lies inside the monitor's work area. */
+export async function getPetVisibleBounds(): Promise<VisibleBounds> {
+  if (!isTauriRuntime()) {
+    return { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight, lift: 0 };
+  }
+  return invoke<VisibleBounds>("pet_visible_bounds_cmd");
+}
+
+export function onPetLift(handler: (lift: number) => void): () => void {
+  if (!isTauriRuntime()) return () => undefined;
+  const listening = listen<number>("pet://lift", (e) => handler(e.payload));
+  return () => void listening.then((stop) => stop());
+}
+
+export function onPetBounds(handler: (bounds: VisibleBounds) => void): () => void {
+  if (!isTauriRuntime()) return () => undefined;
+  const listening = listen<VisibleBounds>("pet://bounds", (e) => handler(e.payload));
   return () => void listening.then((stop) => stop());
 }
 
@@ -119,7 +140,13 @@ export function useDesktopPointer(dragging: MutableRefObject<boolean>): MutableR
         if (at) lookAt(at.x, at.y);
         letThrough();
       }),
-      win.onMoved(() => void locate().catch(() => undefined))
+      listen<Point>("pet://dropped", () => void locate().catch(() => undefined)),
+      win.onMoved(({ payload }) => {
+        // Moved already carries the physical position. Avoid two IPC round trips per frame.
+        const scale = window.devicePixelRatio || 1;
+        origin = { x: payload.x / scale, y: payload.y / scale };
+        letThrough();
+      })
     ];
     void begin().catch(() => undefined);
     // A bubble can come up under a pointer that rests.

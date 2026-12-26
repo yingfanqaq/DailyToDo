@@ -1,16 +1,16 @@
 import type { ReactNode } from "react";
-import { EyeOff, Home, Moon, X } from "lucide-react";
+import { EyeOff, Home, Moon, X, ZoomIn, ZoomOut } from "lucide-react";
 import { type Figure, girlOf } from "../../components/duo/cast";
 import { type Who, parseRuby } from "../../components/duo/lines";
 import { useCouple } from "../../components/duo/useOutfit";
 import { useAppStore } from "../../stores/useAppStore";
 import type { PetChoice } from "./petBrain";
 
-/** A speech bubble `above` pixels over the window's lower edge, with its tail at `tail` pixels from the left. */
-export function PetBubble({ tail, above, children }: { tail: number; above: number; children: ReactNode }) {
+/** A speech bubble with optional bottom tail at `tail` pixels from its left edge. */
+export function PetBubble({ tail, maxHeight, children }: { tail: number | null; maxHeight: number; children: ReactNode }) {
   return (
-    <div className="pet-bubble" style={{ "--tail": `${tail}px` } as React.CSSProperties}>
-      <div className="overflow-y-auto px-4 py-3" style={{ maxHeight: `calc(100vh - ${above + 12}px)` }}>
+    <div className={`pet-bubble ${tail === null ? "no-tail" : ""}`} style={tail === null ? undefined : ({ "--tail": `${tail}px` } as React.CSSProperties)}>
+      <div className="overflow-y-auto px-4 py-3" style={{ maxHeight }}>
         {children}
       </div>
     </div>
@@ -22,7 +22,7 @@ export function PetAsk({ who, ja, text, choices, onChoose }: { who: Who; ja: str
   const couple = useCouple();
   return (
     <div aria-live="polite">
-      <p className="flex items-baseline gap-2 pr-32">
+      <p className="flex items-baseline gap-2 pr-44">
         <span className={`shrink-0 font-round text-xs font-bold ${who === "mimi" ? "text-terracotta" : "text-sage"}`}>{girlOf(couple, who).name}</span>
         <span lang="ja" className="duo-line text-sm text-ink-muted">
           {parseRuby(ja).map((part, i) =>
@@ -57,16 +57,20 @@ export function PetAsk({ who, ja, text, choices, onChoose }: { who: Who; ja: str
 }
 
 /** Window-level controls in the corner of the open bubble. */
-export function PetTools({ onHome, other, onFigure, onQuiet, onHide, onClose }: {
+export function PetTools({ onHome, other, onFigure, onZoomOut, onZoomIn, onQuiet, onHide, onClose }: {
   onHome: () => void;
   /** The figure she could change into, if there is one. */
   other?: Figure;
   onFigure: () => void;
+  onZoomOut: () => void;
+  onZoomIn: () => void;
   onQuiet: () => void;
   onHide: () => void;
   onClose: () => void;
 }) {
   const tools = [
+    { label: "缩小宠物", icon: ZoomOut, run: onZoomOut },
+    { label: "放大宠物", icon: ZoomIn, run: onZoomIn },
     { label: "打开 DailyTodo", icon: Home, run: onHome },
     { label: "安静一小时", icon: Moon, run: onQuiet },
     { label: "隐藏桌面宠物（可在侧边栏或设置里重新显示）", icon: EyeOff, run: onHide },

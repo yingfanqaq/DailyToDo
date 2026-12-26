@@ -15,6 +15,14 @@ it("keeps the small hours on the previous planner day", () => {
   expect(todayYmd("Asia/Shanghai", new Date("2026-12-13T20:05:00Z"), 4)).toBe("2026-12-14"); // 04:05
 });
 
+it("turns the planner day at 04:00 local time on both daylight-saving transitions", () => {
+  const day = (iso: string) => todayYmd("America/Los_Angeles", new Date(iso), 4);
+  expect(day("2026-03-08T10:59:00Z")).toBe("2026-03-07");
+  expect(day("2026-03-08T11:00:00Z")).toBe("2026-03-08");
+  expect(day("2026-11-01T11:59:00Z")).toBe("2026-10-31");
+  expect(day("2026-11-01T12:00:00Z")).toBe("2026-11-01");
+});
+
 function makeTask(overrides: Partial<TaskItem>): TaskItem {
   return {
     id: "t1",

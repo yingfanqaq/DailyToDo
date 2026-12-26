@@ -257,6 +257,7 @@ let settings: AppSettings = {
   homePairFigure: "3d",
   petPairFigure: "3d",
   petChatter: "normal",
+  petScale: 1,
   adaptiveCapacity: true,
   dayStartHour: 4
 };

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion, MotionConfig } from "framer-motion";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion, MotionConfig, useMotionValue } from "framer-motion";
 import { dataClient, onLocalChange } from "../../api/tauriTransport";
 import { isRemoteHttpMode, isTauriRuntime, onSyncEvent, onTransportChange } from "../../api/httpTransport";
 import { Mascot } from "../../components/Mascot";
@@ -26,7 +26,8 @@ import { ConfirmationCards } from "../agent/ConfirmationCards";
 import { maySpeak, type PetChoice, petQuestion } from "./petBrain";
 import { PetAsk, PetBubble, PetNote, PetTools } from "./PetBubble";
 import { PetFigure } from "./PetFigure";
-import { dragWindow, onPetDropped, onWindowMove, setPetOpen, showMain, useDesktopPointer, windowDropped } from "./petWindow";
+import { FLOOR, petLayout } from "./petLayout";
+import { dragWindow, getPetVisibleBounds, onPetBounds, onPetDropped, onPetLift, onWindowMove, setPetOpen, showMain, useDesktopPointer, type VisibleBounds, windowDropped } from "./petWindow";
 
 /**
  * How they fit into the window: screen pixels per pixel of the drawings, which are 1536 high,
@@ -46,8 +47,9 @@ const MODELS: Fit = { scale: 0.135, margin: 84, headroom: 282 };
 const fitOf = (couple: string): Fit => (isModel(couple) ? (isSolo(couple) ? MODEL : MODELS) : isSolo(couple) ? SOLO : PAIR);
 /** From one girl to the other. */
 const APART = 104;
-const EDGE = 8;
-const BUBBLE = 348;
+const MIN_PET_SCALE = 0.55;
+const MAX_PET_SCALE = 1.5;
+const clampPetScale = (v: number) => Math.round(Math.min(MAX_PET_SCALE, Math.max(MIN_PET_SCALE, v)) * 20) / 20;
 const LINE_MS = 4600;
 /** How long a question nobody asked for stays up. */
 const PLAN_MS = 25_000;
@@ -76,8 +78,9 @@ const between = (min: number, max: number) => min + Math.random() * (max - min);
 function makeTroupe(couple: string, who: Who[]) {
   const two = who.length === 2;
   const { margin, scale } = fitOf(couple);
+  const mid = window.innerWidth / 2;
   const right = window.innerWidth - margin;
-  const home: Record<Who, number> = { sheena: two ? right - APART : right, mimi: right };
+  const home: Record<Who, number> = { sheena: two ? mid - APART / 2 : mid, mimi: two ? mid + APART / 2 : mid };
   const cast = castOf(couple, who);
   const reach = (w: Who): [number, number] => [(margin - home[w]) / scale, (right - home[w]) / scale];
   return { cast, home, director: new Director({ cast, room: { sheena: reach("sheena"), mimi: reach("mimi") }, apart: APART / scale, close: isModel(couple) ? 500 : 610 }) };
@@ -120,6 +123,14 @@ export function PetApp() {
   const [faces, setFaces] = useState<Partial<Record<Who, Expression>>>({});
   /** Set while they are off their feet: how far, and whether they are on the way down. */
   const [offset, setOffset] = useState({ x: 0, y: 0, falling: false });
+  const [bounds, setBounds] = useState<VisibleBounds>(() => ({
+    left: 0,
+    top: 0,
+    right: window.innerWidth,
+    bottom: window.innerHeight,
+    lift: 0
+  }));
+  const floor = useMotionValue(FLOOR);
   const [dozing, setDozing] = useState(false);
   const [, setMotions] = useState(0);
   const [hearts, setHearts] = useState<Array<{ id: number; who: Who; x: number }>>([]);
@@ -129,6 +140,8 @@ export function PetApp() {
 
   const dragging = useRef(false);
   const nativeDrag = useRef(false);
+  const mochiPress = useRef<{ x: number; y: number } | null>(null);
+  const scaleSaveTimer = useRef(0);
   const movedAt = useDesktopPointer(dragging);
   const timers = useRef<number[]>([]);
   const planTimer = useRef(0);
@@ -315,11 +328,12 @@ export function PetApp() {
     if (dragging.current) return;
     dragging.current = true;
     nativeDrag.current = isTauriRuntime();
+    setOffset({ x: 0, y: 0, falling: false });
     setTalk(null);
     setDozing(false);
     speak("picked", by, { sheena: "surprise", mimi: by === "mimi" ? "surprise" : "joy" });
     director.cue({ sheena: "lifted", mimi: "lifted" });
-    void dragWindow()
+    void dragWindow(lift, maxLift)
       .then((handled) => {
         if (!handled) nativeDrag.current = false;
       })
@@ -330,6 +344,11 @@ export function PetApp() {
   };
 
   useEffect(() => onPetDropped(finishDrop), [finishDrop]);
+  useEffect(() => onPetLift((rise) => floor.set(FLOOR + rise)), [floor]);
+  useEffect(() => {
+    void getPetVisibleBounds().then(setBounds).catch(() => undefined);
+    return onPetBounds(setBounds);
+  }, []);
 
   // Fallback for non-macOS drags where the system swallows pointerup.
   useEffect(() => {
@@ -472,8 +491,6 @@ export function PetApp() {
     }
   }, [celebrations, speak]);
 
-  if (!initialized) return null;
-
   const quiet = () => {
     spoken.current.quietUntil = Date.now() + HOUR;
     remember(QUIET_KEY, String(spoken.current.quietUntil));
@@ -484,29 +501,63 @@ export function PetApp() {
     close();
     figure?.change(figure.other);
   };
-  const hide = async () => {
+  const setZoom = (delta: number, immediate = false) => {
     const { settings: s, setSettings } = useAppStore.getState();
-    const next = { ...s, desktopPet: "off" as const };
+    const cur = s.petScale ?? 1;
+    const nextScale = clampPetScale(cur + delta);
+    if (nextScale === cur) return;
+    const next = { ...s, petScale: nextScale };
     setSettings(next);
-    await dataClient.saveSettings(next).catch(() => undefined);
-    await setPetOpen(false);
+    window.clearTimeout(scaleSaveTimer.current);
+    if (immediate) {
+      void dataClient.saveSettings(next).catch(() => undefined);
+    } else {
+      scaleSaveTimer.current = window.setTimeout(() => {
+        void dataClient.saveSettings(useAppStore.getState().settings).catch(() => undefined);
+      }, 300);
+    }
+  };
+
+  const hide = async () => {
+    const { settings: s, setSettings, pushToast } = useAppStore.getState();
+    const next = { ...s, desktopPet: "off" as const };
+    window.clearTimeout(scaleSaveTimer.current);
+    try {
+      setSettings(await dataClient.saveSettings(next));
+      await setPetOpen(false);
+    } catch (err) {
+      pushToast({ tone: "error", message: `隐藏桌宠失败：${String(err)}` });
+    }
   };
 
   const face = (g: Who): Expression => faces[g] ?? troupe.cast[g]?.face ?? MOOD_FACES[mood][g];
 
-  // The bubble is over whoever speaks.
+  // The bubble is over whoever speaks, clamped inside the on-screen portion of the window.
+  const zoom = clampPetScale(settings.petScale ?? 1);
   const voice = talk?.kind === "line" ? talk.line.who : question.who;
   const near = who.includes(voice) ? voice : who[0];
-  const { scale, headroom } = mochi ? PAIR : fitOf(couple);
-  const middle = mochi ? window.innerWidth - 63 : troupe.home[near] + (troupe.cast[near]?.x ?? 0) * scale;
-  const left = Math.min(window.innerWidth - BUBBLE - EDGE, Math.max(EDGE, middle - BUBBLE / 2));
+  const baseFit = mochi ? PAIR : fitOf(couple);
+  const scale = baseFit.scale * zoom;
+  const headroom = (mochi ? 110 : baseFit.headroom) * zoom;
+  const mid = window.innerWidth / 2;
+  const homeX = (w: Who) => mid + (troupe.home[w] - mid) * zoom;
+  const middle = mochi ? mid : homeX(near) + (troupe.cast[near]?.x ?? 0) * scale;
+  const { lift, maxLift, left, top, bubbleW, bubbleMaxH, tailX } = petLayout(window.innerHeight, headroom, bounds, middle);
+  useLayoutEffect(() => floor.set(FLOOR + lift), [floor, lift]);
+  const pinnedTop = top !== null;
   const panel = talk?.kind === "panel";
   const running = timer && timer.startedAt > 0;
 
+  if (!initialized) return null;
   return (
     <MotionConfig reducedMotion="user">
       <div
         className="pet-root"
+        onWheel={(e) => {
+          if (!(e.ctrlKey || e.metaKey)) return;
+          e.preventDefault();
+          setZoom(e.deltaY < 0 ? 0.05 : -0.05);
+        }}
         onPointerEnter={() => {
           hovering.current = true;
         }}
@@ -520,17 +571,21 @@ export function PetApp() {
               key={talk?.kind === "line" ? "line" : "ask"}
               data-solid
               className="absolute z-10"
-              style={{ left, bottom: 12 + headroom, width: BUBBLE, transformOrigin: `${middle - left}px 100%` }}
-              initial={{ opacity: 0, y: 12, scale: 0.9 }}
+              style={
+                pinnedTop
+                  ? { left, top, width: bubbleW, transformOrigin: `${middle - left}px 0%` }
+                  : { left, bottom: FLOOR + lift + headroom, width: bubbleW, transformOrigin: `${middle - left}px 100%` }
+              }
+              initial={{ opacity: 0, y: pinnedTop ? -8 : 12, scale: 0.9 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 6, scale: 0.94 }}
+              exit={{ opacity: 0, y: pinnedTop ? -6 : 6, scale: 0.94 }}
               transition={{ type: "spring", stiffness: 460, damping: 30 }}
             >
-              <PetBubble tail={middle - left} above={12 + headroom}>
+              <PetBubble tail={tailX} maxHeight={bubbleMaxH}>
                 <div className="space-y-3">
                   {/* On top, where its coming and going moves nothing under the pointer. */}
                   {noted && (
-                    <div className={panel ? "pr-32" : ""}>
+                    <div className={panel ? "pr-44" : ""}>
                       <PetNote />
                     </div>
                   )}
@@ -539,13 +594,24 @@ export function PetApp() {
                   {panel && (
                     <>
                       <ConfirmationCards />
-                      <div className={answering ? "pr-32" : ""}>{answering && <p className="font-round text-xs font-bold text-sage">{settings.mascotName}</p>}</div>
+                      <div className={answering ? "pr-44" : ""}>{answering && <p className="font-round text-xs font-bold text-sage">{settings.mascotName}</p>}</div>
                       <AskBar date={useAppStore.getState().todayDate} compact />
                     </>
                   )}
                 </div>
               </PetBubble>
-              {panel && <PetTools onHome={() => void showMain()} other={figure?.other} onFigure={swap} onQuiet={quiet} onHide={() => void hide()} onClose={close} />}
+              {panel && (
+                <PetTools
+                  onHome={() => void showMain()}
+                  other={figure?.other}
+                  onFigure={swap}
+                  onZoomOut={() => setZoom(-0.1, true)}
+                  onZoomIn={() => setZoom(0.1, true)}
+                  onQuiet={quiet}
+                  onHide={() => void hide()}
+                  onClose={close}
+                />
+              )}
               {talk?.kind === "plan" && (
                 <button type="button" onClick={openPanel} className="absolute right-3 top-2 rounded-full px-2 py-0.5 text-[11px] text-ink-muted hover:bg-subtle hover:text-ink">
                   聊聊
@@ -556,14 +622,37 @@ export function PetApp() {
         </AnimatePresence>
 
         <motion.div
-          className="absolute inset-x-0 bottom-3 h-0"
+          className="absolute inset-x-0 h-0"
+          style={{ bottom: floor }}
           initial={false}
           animate={{ x: offset.x, y: offset.y }}
           transition={offset.falling ? { duration: 0.4, ease: [0.5, 0, 0.9, 0.6] } : { duration: 0 }}
         >
           {mochi ? (
-            <button type="button" data-solid aria-label={`叫${settings.mascotName}`} className="pet-figure absolute bottom-0 right-2" onClick={() => touch("sheena")}>
-              <Mascot mood={mood} size={110} />
+            <button
+              type="button"
+              data-solid
+              aria-label={`叫${settings.mascotName}`}
+              className="pet-figure absolute bottom-0"
+              style={{ left: "50%" }}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                mochiPress.current = { x: e.clientX, y: e.clientY };
+              }}
+              onPointerCancel={() => { mochiPress.current = null; }}
+              onPointerMove={(e) => {
+                if (mochiPress.current && e.buttons === 1 && Math.hypot(e.clientX - mochiPress.current.x, e.clientY - mochiPress.current.y) > 5) {
+                  mochiPress.current = null;
+                  grab("sheena");
+                }
+              }}
+              onClick={(e) => {
+                if (mochiPress.current || e.detail === 0) touch("sheena");
+                mochiPress.current = null;
+              }}
+            >
+              <Mascot mood={mood} size={Math.round(110 * zoom)} />
             </button>
           ) : (
             layered(troupe.cast).map((actor) => (
@@ -571,7 +660,7 @@ export function PetApp() {
                 key={actor.who}
                 actor={actor}
                 couple={couple}
-                x={troupe.home[actor.who]}
+                x={homeX(actor.who)}
                 scale={scale}
                 outfit={outfit}
                 expression={face(actor.who)}
@@ -589,7 +678,7 @@ export function PetApp() {
               data-solid
               onClick={openPanel}
               title={timer.title}
-              style={{ left: mochi ? middle : who.reduce((sum, w) => sum + troupe.home[w], 0) / who.length }}
+              style={{ left: mochi ? middle : who.reduce((sum, w) => sum + homeX(w), 0) / who.length }}
               className="absolute -bottom-2.5 -translate-x-1/2 rounded-full border border-hairline bg-surface px-2.5 py-0.5 font-round text-xs font-bold text-ink shadow-pop num"
             >
               {running ? <Clock /> : "暂停中"}

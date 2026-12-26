@@ -53,6 +53,7 @@ export function PetFigure({ actor, couple, x, scale, outfit, expression, talking
       }
       return;
     }
+    if (e.buttons !== 0) return;
     // Rubbing back and forth over a head pats it, and ruffles her hair.
     const now = Date.now();
     const r = rub.current;
@@ -77,8 +78,11 @@ export function PetFigure({ actor, couple, x, scale, outfit, expression, talking
         className="pet-figure"
         style={{ width: 560 * scale, height: 1380 * scale }}
         onPointerDown={(e) => {
-          if (e.button === 0) press.current = { x: e.clientX, y: e.clientY };
+          if (e.button !== 0) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          press.current = { x: e.clientX, y: e.clientY };
         }}
+        onPointerCancel={() => { press.current = null; }}
         onPointerMove={move}
         onClick={(e) => {
           // After a drag there is no press left, so letting go is not a click; keys have none either.

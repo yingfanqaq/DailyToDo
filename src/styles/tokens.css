@@ -218,6 +218,9 @@ html.pet-window #root {
   background: var(--bg-surface);
   transform: rotate(45deg);
 }
+.pet-bubble.no-tail::after {
+  display: none;
+}
 /* On a phone the bubble sits below the picture, so the tail would point at nothing. */
 @media (max-width: 639px) {
   .speech::before {

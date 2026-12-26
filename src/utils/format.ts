@@ -1,13 +1,19 @@
 import dayjs from "dayjs";
 import type { FeelingType, Section, TaskItem } from "../types";
 
+// Timer splitting and the live clock repeatedly format the same configured zone.
+let clock: { zone: string; formatter: Intl.DateTimeFormat } | undefined;
+
 export function localClock(timezone?: string, at = new Date()): string {
   try {
-    const parts = new Intl.DateTimeFormat("sv-SE", {
-      timeZone: timezone && timezone !== "system" ? timezone : undefined,
+    const zone = timezone && timezone !== "system" ? timezone : undefined;
+    const formatter = zone && clock?.zone === zone ? clock.formatter : new Intl.DateTimeFormat("sv-SE", {
+      timeZone: zone,
       year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
       hourCycle: "h23"
-    }).formatToParts(at);
+    });
+    if (zone && clock?.zone !== zone) clock = { zone, formatter };
+    const parts = formatter.formatToParts(at);
     const p = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
     return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
   } catch {
@@ -20,8 +26,10 @@ export function localClock(timezone?: string, at = new Date()): string {
  * instead of midnight, matching the backend's planner day.
  */
 export function todayYmd(timezone?: string, at = new Date(), dayStartHour = 0): string {
-  const shift = Math.min(8, Math.max(0, Math.floor(dayStartHour || 0))) * 3_600_000;
-  return localClock(timezone, new Date(at.getTime() - shift)).slice(0, 10);
+  const start = Math.min(8, Math.max(0, Math.floor(dayStartHour || 0)));
+  const wall = localClock(timezone, at);
+  const day = wall.slice(0, 10);
+  return Number(wall.slice(11, 13)) < start ? addDaysYmd(day, -1) : day;
 }
 
 export function addDaysYmd(baseYmd: string, deltaDays: number): string {

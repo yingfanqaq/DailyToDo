@@ -66,6 +66,9 @@ pub struct AppSettings {
     /// How often they speak up on their own: "lively", "normal" or "quiet" (never).
     #[serde(default = "default_pet_chatter")]
     pub pet_chatter: String,
+    /// Desktop pet scale multiplier (0.55–1.5, default 1.0).
+    #[serde(default = "default_pet_scale")]
+    pub pet_scale: f64,
     /// When recent days finish well under plan, size the day to what actually gets done.
     #[serde(default = "default_true")]
     pub adaptive_capacity: bool,
@@ -110,6 +113,9 @@ fn default_pet_figure() -> String {
 }
 fn default_pet_chatter() -> String {
     "normal".to_string()
+}
+fn default_pet_scale() -> f64 {
+    1.0
 }
 fn default_music_query() -> String {
     "鹿乃".to_string()
@@ -179,6 +185,7 @@ impl Default for AppSettings {
             home_pair_figure: default_home_figure(),
             pet_pair_figure: default_home_figure(),
             pet_chatter: default_pet_chatter(),
+            pet_scale: default_pet_scale(),
             adaptive_capacity: true,
             day_start_hour: default_day_start_hour(),
         }

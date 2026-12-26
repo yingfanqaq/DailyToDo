@@ -47,11 +47,12 @@ pub fn today_date_for(timezone: &str, day_start_hour: i64) -> NaiveDate {
 }
 
 fn date_at(instant: chrono::DateTime<Utc>, timezone: &str, day_start_hour: i64) -> NaiveDate {
-    let shifted = instant - chrono::Duration::hours(day_start_hour.clamp(0, 8));
-    match timezone.trim().parse::<chrono_tz::Tz>() {
-        Ok(tz) => shifted.with_timezone(&tz).date_naive(),
-        Err(_) => shifted.with_timezone(&chrono::Local).date_naive(),
-    }
+    // The cutoff is a wall-clock hour, including on 23- and 25-hour days.
+    let local = match timezone.trim().parse::<chrono_tz::Tz>() {
+        Ok(tz) => instant.with_timezone(&tz).naive_local(),
+        Err(_) => instant.with_timezone(&chrono::Local).naive_local(),
+    };
+    (local - chrono::Duration::hours(day_start_hour.clamp(0, 8))).date()
 }
 
 /// The planner day a timestamp belongs to (timezone + day-start hour applied).

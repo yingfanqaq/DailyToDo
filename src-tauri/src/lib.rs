@@ -87,6 +87,7 @@ pub fn run() {
             commands::set_pet_open_cmd,
             commands::pet_drag_start_cmd,
             commands::pet_dropped_cmd,
+            commands::pet_visible_bounds_cmd,
             commands::show_main_cmd,
             commands::save_window_metrics_cmd,
             commands::get_launch_on_login,
