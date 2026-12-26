@@ -56,12 +56,6 @@ export async function getPetVisibleBounds(): Promise<VisibleBounds> {
   return invoke<VisibleBounds>("pet_visible_bounds_cmd");
 }
 
-export function onPetLift(handler: (lift: number) => void): () => void {
-  if (!isTauriRuntime()) return () => undefined;
-  const listening = listen<number>("pet://lift", (e) => handler(e.payload));
-  return () => void listening.then((stop) => stop());
-}
-
 export function onPetBounds(handler: (bounds: VisibleBounds) => void): () => void {
   if (!isTauriRuntime()) return () => undefined;
   const listening = listen<VisibleBounds>("pet://bounds", (e) => handler(e.payload));

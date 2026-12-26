@@ -205,11 +205,9 @@ html.pet-window #root {
   color: var(--ink-primary);
   box-shadow: 0 10px 30px rgb(20 16 30 / 0.2);
 }
-.pet-bubble::after {
-  content: "";
+.pet-bubble-tail {
   position: absolute;
   bottom: -8px;
-  left: calc(var(--tail) - 7px);
   width: 14px;
   height: 14px;
   border-right: 1.5px solid var(--border-hairline);
@@ -217,9 +215,6 @@ html.pet-window #root {
   border-bottom-right-radius: 4px;
   background: var(--bg-surface);
   transform: rotate(45deg);
-}
-.pet-bubble.no-tail::after {
-  display: none;
 }
 /* On a phone the bubble sits below the picture, so the tail would point at nothing. */
 @media (max-width: 639px) {

@@ -1,18 +1,24 @@
 import type { ReactNode } from "react";
+import { motion, type MotionValue, useTransform } from "framer-motion";
 import { EyeOff, Home, Moon, X, ZoomIn, ZoomOut } from "lucide-react";
 import { type Figure, girlOf } from "../../components/duo/cast";
 import { type Who, parseRuby } from "../../components/duo/lines";
 import { useCouple } from "../../components/duo/useOutfit";
 import { useAppStore } from "../../stores/useAppStore";
 import type { PetChoice } from "./petBrain";
+import { type PetLayout } from "./petLayout";
 
-/** A speech bubble with optional bottom tail at `tail` pixels from its left edge. */
-export function PetBubble({ tail, maxHeight, children }: { tail: number | null; maxHeight: number; children: ReactNode }) {
+/** Keep the tail aimed at the speaker and hide it when the bubble moves below them. */
+export function PetBubble({ layout, children }: { layout: MotionValue<PetLayout>; children: ReactNode }) {
+  const maxHeight = useTransform(layout, (p) => p.bubbleMaxH);
+  const left = useTransform(layout, (p) => (p.tailX ?? 0) - 7);
+  const display = useTransform(layout, (p) => p.tailX === null ? "none" : "block");
   return (
-    <div className={`pet-bubble ${tail === null ? "no-tail" : ""}`} style={tail === null ? undefined : ({ "--tail": `${tail}px` } as React.CSSProperties)}>
-      <div className="overflow-y-auto px-4 py-3" style={{ maxHeight }}>
+    <div className="pet-bubble">
+      <motion.div className="overflow-y-auto px-4 py-3" style={{ maxHeight }}>
         {children}
-      </div>
+      </motion.div>
+      <motion.span aria-hidden className="pet-bubble-tail" style={{ left, display }} />
     </div>
   );
 }

@@ -311,6 +311,7 @@ pub fn start_drag(app: AppHandle, conn: Arc<Mutex<Connection>>, lift: f64, max_l
 
         std::thread::spawn(move || {
             let mut last = from;
+            let mut visible = bounds_on_screen(from, &monitors);
             while DRAGGING.load(Ordering::Relaxed) == gen
                 && WINDOWS.load(Ordering::Relaxed) == win_gen
             {
@@ -322,8 +323,13 @@ pub fn start_drag(app: AppHandle, conn: Arc<Mutex<Connection>>, lift: f64, max_l
                             break;
                         }
                     }
-                    if at.lift != last.lift {
-                        let _ = app.emit_to(LABEL, "pet://lift", at.lift);
+                    // Carry the figure and its speech bubble together, including edge clipping.
+                    if at != last {
+                        let next = bounds_on_screen(at, &monitors);
+                        if next != visible {
+                            let _ = app.emit_to(LABEL, "pet://bounds", next);
+                            visible = next;
+                        }
                     }
                     last = at;
                 }
@@ -338,7 +344,7 @@ pub fn start_drag(app: AppHandle, conn: Arc<Mutex<Connection>>, lift: f64, max_l
                 *LIFT.lock() = last.lift;
                 // Never wait for the main thread to query a window while holding the DB lock.
                 let _ = set_kv(&conn.lock(), KV_POSITION, &last.saved(), "local_only");
-                let _ = app.emit_to(LABEL, "pet://bounds", bounds_on_screen(last, &monitors));
+                let _ = app.emit_to(LABEL, "pet://bounds", visible);
                 let _ = app.emit_to(LABEL, "pet://dropped", Point { x: 0.0, y: 0.0 });
             }
         });

@@ -1,4 +1,5 @@
 import { type PointerEvent, useEffect, useRef } from "react";
+import { type MotionValue } from "framer-motion";
 import type { Expression } from "../../components/duo/Face";
 import { girlOf } from "../../components/duo/cast";
 import { Body } from "../../components/duo/Body";
@@ -11,10 +12,11 @@ const RATES: [number, number] = [15, 30];
 const ASLEEP: [number, number] = [8, 30];
 
 /** One girl on the desktop, who walks about by herself; `x` is where she stands when she is home. */
-export function PetFigure({ actor, couple, x, scale, outfit, expression, talking, hearts, onTouch, onGrab, onRub }: {
+export function PetFigure({ actor, couple, x, walk, scale, outfit, expression, talking, hearts, onTouch, onGrab, onRub }: {
   actor: Performer;
   couple?: string;
   x: number;
+  walk: MotionValue<number>;
   scale: number;
   outfit: string;
   expression: Expression;
@@ -39,11 +41,12 @@ export function PetFigure({ actor, couple, x, scale, outfit, expression, talking
       const height = `${Math.round((GROUND - a.top) * scale)}px`;
       if (at === x + height) return;
       at = x + height;
+      walk.set(a.x);
       if (place.current) place.current.style.transform = `translateX(${x}px)`;
       if (touch.current) touch.current.style.height = height;
       if (above.current) above.current.style.bottom = height;
     };
-  }, [scale]);
+  }, [scale, walk]);
 
   const move = (e: PointerEvent) => {
     if (press.current && e.buttons === 1) {

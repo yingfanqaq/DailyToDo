@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion, MotionConfig, useMotionValue } from "framer-motion";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion, MotionConfig, useMotionValue, motionValue, useTransform } from "framer-motion";
 import { dataClient, onLocalChange } from "../../api/tauriTransport";
 import { isRemoteHttpMode, isTauriRuntime, onSyncEvent, onTransportChange } from "../../api/httpTransport";
 import { Mascot } from "../../components/Mascot";
@@ -26,8 +26,8 @@ import { ConfirmationCards } from "../agent/ConfirmationCards";
 import { maySpeak, type PetChoice, petQuestion } from "./petBrain";
 import { PetAsk, PetBubble, PetNote, PetTools } from "./PetBubble";
 import { PetFigure } from "./PetFigure";
-import { FLOOR, petLayout } from "./petLayout";
-import { dragWindow, getPetVisibleBounds, onPetBounds, onPetDropped, onPetLift, onWindowMove, setPetOpen, showMain, useDesktopPointer, type VisibleBounds, windowDropped } from "./petWindow";
+import { petLayout } from "./petLayout";
+import { dragWindow, getPetVisibleBounds, onPetBounds, onPetDropped, onWindowMove, setPetOpen, showMain, useDesktopPointer, type VisibleBounds, windowDropped } from "./petWindow";
 
 /**
  * How they fit into the window: screen pixels per pixel of the drawings, which are 1536 high,
@@ -82,8 +82,9 @@ function makeTroupe(couple: string, who: Who[]) {
   const right = window.innerWidth - margin;
   const home: Record<Who, number> = { sheena: two ? mid - APART / 2 : mid, mimi: two ? mid + APART / 2 : mid };
   const cast = castOf(couple, who);
+  const walk = { sheena: motionValue(0), mimi: motionValue(0) };
   const reach = (w: Who): [number, number] => [(margin - home[w]) / scale, (right - home[w]) / scale];
-  return { cast, home, director: new Director({ cast, room: { sheena: reach("sheena"), mimi: reach("mimi") }, apart: APART / scale, close: isModel(couple) ? 500 : 610 }) };
+  return { cast, home, walk, director: new Director({ cast, room: { sheena: reach("sheena"), mimi: reach("mimi") }, apart: APART / scale, close: isModel(couple) ? 500 : 610 }) };
 }
 
 /** What is in the bubble: a passing remark, a question of their own, or the whole panel. */
@@ -123,14 +124,13 @@ export function PetApp() {
   const [faces, setFaces] = useState<Partial<Record<Who, Expression>>>({});
   /** Set while they are off their feet: how far, and whether they are on the way down. */
   const [offset, setOffset] = useState({ x: 0, y: 0, falling: false });
-  const [bounds, setBounds] = useState<VisibleBounds>(() => ({
+  const bounds = useMotionValue<VisibleBounds>({
     left: 0,
     top: 0,
     right: window.innerWidth,
     bottom: window.innerHeight,
     lift: 0
-  }));
-  const floor = useMotionValue(FLOOR);
+  });
   const [dozing, setDozing] = useState(false);
   const [, setMotions] = useState(0);
   const [hearts, setHearts] = useState<Array<{ id: number; who: Who; x: number }>>([]);
@@ -333,6 +333,7 @@ export function PetApp() {
     setDozing(false);
     speak("picked", by, { sheena: "surprise", mimi: by === "mimi" ? "surprise" : "joy" });
     director.cue({ sheena: "lifted", mimi: "lifted" });
+    const { lift, maxLift } = layout.get();
     void dragWindow(lift, maxLift)
       .then((handled) => {
         if (!handled) nativeDrag.current = false;
@@ -344,11 +345,20 @@ export function PetApp() {
   };
 
   useEffect(() => onPetDropped(finishDrop), [finishDrop]);
-  useEffect(() => onPetLift((rise) => floor.set(FLOOR + rise)), [floor]);
   useEffect(() => {
-    void getPetVisibleBounds().then(setBounds).catch(() => undefined);
-    return onPetBounds(setBounds);
-  }, []);
+    let initial = true;
+    const stop = onPetBounds((next) => {
+      initial = false;
+      bounds.set(next);
+    });
+    void getPetVisibleBounds().then((at) => {
+      if (initial) bounds.set(at);
+    }).catch(() => undefined);
+    return () => {
+      initial = false;
+      stop();
+    };
+  }, [bounds]);
 
   // Fallback for non-macOS drags where the system swallows pointerup.
   useEffect(() => {
@@ -541,10 +551,18 @@ export function PetApp() {
   const headroom = (mochi ? 110 : baseFit.headroom) * zoom;
   const mid = window.innerWidth / 2;
   const homeX = (w: Who) => mid + (troupe.home[w] - mid) * zoom;
-  const middle = mochi ? mid : homeX(near) + (troupe.cast[near]?.x ?? 0) * scale;
-  const { lift, maxLift, left, top, bubbleW, bubbleMaxH, tailX } = petLayout(window.innerHeight, headroom, bounds, middle);
-  useLayoutEffect(() => floor.set(FLOOR + lift), [floor, lift]);
-  const pinnedTop = top !== null;
+  // Derive all anchors from one frame, without rendering the whole app on every pointer sample.
+  const layout = useTransform(() => {
+    const middle = mochi ? mid : homeX(near) + troupe.walk[near].get() * scale;
+    return petLayout(window.innerHeight, headroom, bounds.get(), middle);
+  });
+  const floor = useTransform(layout, (p) => p.floor);
+  const left = useTransform(layout, (p) => p.left);
+  const top = useTransform(layout, (p) => p.top === null ? "auto" : `${p.top}px`);
+  const bottom = useTransform(layout, (p) => p.bottom === null ? "auto" : `${p.bottom}px`);
+  const width = useTransform(layout, (p) => p.bubbleW);
+  const transformOrigin = useTransform(layout, (p) => p.tailX === null ? "50% 0%" : `${p.tailX}px 100%`);
+  const pinnedTop = layout.get().top !== null;
   const panel = talk?.kind === "panel";
   const running = timer && timer.startedAt > 0;
 
@@ -571,17 +589,13 @@ export function PetApp() {
               key={talk?.kind === "line" ? "line" : "ask"}
               data-solid
               className="absolute z-10"
-              style={
-                pinnedTop
-                  ? { left, top, width: bubbleW, transformOrigin: `${middle - left}px 0%` }
-                  : { left, bottom: FLOOR + lift + headroom, width: bubbleW, transformOrigin: `${middle - left}px 100%` }
-              }
+              style={{ left, top, bottom, width, transformOrigin }}
               initial={{ opacity: 0, y: pinnedTop ? -8 : 12, scale: 0.9 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: pinnedTop ? -6 : 6, scale: 0.94 }}
               transition={{ type: "spring", stiffness: 460, damping: 30 }}
             >
-              <PetBubble tail={tailX} maxHeight={bubbleMaxH}>
+              <PetBubble layout={layout}>
                 <div className="space-y-3">
                   {/* On top, where its coming and going moves nothing under the pointer. */}
                   {noted && (
@@ -661,6 +675,7 @@ export function PetApp() {
                 actor={actor}
                 couple={couple}
                 x={homeX(actor.who)}
+                walk={troupe.walk[actor.who]}
                 scale={scale}
                 outfit={outfit}
                 expression={face(actor.who)}
@@ -678,7 +693,7 @@ export function PetApp() {
               data-solid
               onClick={openPanel}
               title={timer.title}
-              style={{ left: mochi ? middle : who.reduce((sum, w) => sum + homeX(w), 0) / who.length }}
+              style={{ left: mid }}
               className="absolute -bottom-2.5 -translate-x-1/2 rounded-full border border-hairline bg-surface px-2.5 py-0.5 font-round text-xs font-bold text-ink shadow-pop num"
             >
               {running ? <Clock /> : "暂停中"}
