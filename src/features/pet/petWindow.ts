@@ -27,9 +27,24 @@ export function onOpenTab(handler: (tab: TabKey) => void): () => void {
   return () => void listening.then((stop) => stop());
 }
 
-/** Hands the window to the pointer; the promise is about the start of the drag, not its end. */
-export async function dragWindow(): Promise<void> {
-  if (isTauriRuntime()) await getCurrentWindow().startDragging();
+/**
+ * Starts dragging the pet window. On macOS Rust drives the drag directly via CoreGraphics and
+ * emits `pet://dropped` on mouse release (returning `true`); other platforms fall back to Tauri's
+ * built-in `startDragging()` (returning `false`).
+ */
+export async function dragWindow(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  const native = await invoke<boolean>("pet_drag_start_cmd").catch(() => false);
+  if (native) return true;
+  await getCurrentWindow().startDragging();
+  return false;
+}
+
+/** Fired by Rust when a native macOS drag finishes and settles the window. */
+export function onPetDropped(handler: (moved: Point) => void): () => void {
+  if (!isTauriRuntime()) return () => undefined;
+  const listening = listen<Point>("pet://dropped", (e) => handler(e.payload));
+  return () => void listening.then((stop) => stop());
 }
 
 /** Tells how far the window has just moved, in screen pixels, while it is being dragged. */

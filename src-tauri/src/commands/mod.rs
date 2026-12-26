@@ -152,6 +152,11 @@ pub fn set_pet_open_cmd(app: AppHandle, state: State<'_, AppState>, open: bool) 
 }
 
 #[tauri::command]
+pub fn pet_drag_start_cmd(app: AppHandle, state: State<'_, AppState>) -> CmdResult<bool> {
+    desktop::pet::start_drag(app, state.conn.clone())
+}
+
+#[tauri::command]
 pub fn pet_dropped_cmd(app: AppHandle, state: State<'_, AppState>) -> CmdResult<desktop::pet::Point> {
     with_conn(&state, |c| desktop::pet::dropped(&app, c))
 }

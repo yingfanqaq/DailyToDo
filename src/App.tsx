@@ -5,6 +5,8 @@ import { register, unregisterAll } from "@tauri-apps/plugin-global-shortcut";
 import {
   BarChart3,
   Code2,
+  Eye,
+  EyeOff,
   Feather,
   Map,
   MessageCircleHeart,
@@ -322,6 +324,21 @@ export default function App() {
     }
   };
 
+  const lastPetModeRef = useRef<"both" | "sheena" | "mimi">("both");
+  if (settings.desktopPet !== "off") lastPetModeRef.current = settings.desktopPet;
+
+  const handleTogglePet = async () => {
+    const nextPet = settings.desktopPet === "off" ? lastPetModeRef.current : ("off" as const);
+    const next = { ...settings, desktopPet: nextPet };
+    setSettings(next);
+    try {
+      await dataClient.saveSettings(next);
+      pushToast({ tone: "info", message: nextPet === "off" ? "已隐藏桌面宠物" : "桌面宠物已显示" });
+    } catch (err) {
+      pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) });
+    }
+  };
+
   const handleToggleOverlay = async () => {
     try {
       setOverlay(await dataClient.toggleOverlay(!overlay.enabled));
@@ -453,9 +470,22 @@ export default function App() {
               设置
             </button>
             {isTauri && (
-              <button type="button" onClick={() => void handleToggleOverlay()} title="切换桌角悬浮卡" className="rounded-row p-2 text-ink-muted hover:bg-subtle hover:text-ink">
-                <PictureInPicture2 className="h-4 w-4" />
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleTogglePet()}
+                  title={petOn ? "隐藏桌面宠物" : "显示桌面宠物"}
+                  aria-label={petOn ? "隐藏桌面宠物" : "显示桌面宠物"}
+                  className={`rounded-row p-2 transition ${
+                    petOn ? "text-sage hover:bg-subtle" : "text-ink-muted hover:bg-subtle hover:text-ink"
+                  }`}
+                >
+                  {petOn ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+                </button>
+                <button type="button" onClick={() => void handleToggleOverlay()} title="切换桌角悬浮卡" className="rounded-row p-2 text-ink-muted hover:bg-subtle hover:text-ink">
+                  <PictureInPicture2 className="h-4 w-4" />
+                </button>
+              </>
             )}
             <button
               type="button"

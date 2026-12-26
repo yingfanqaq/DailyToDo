@@ -85,6 +85,7 @@ pub fn run() {
             commands::toggle_overlay_cmd,
             commands::update_overlay_cmd,
             commands::set_pet_open_cmd,
+            commands::pet_drag_start_cmd,
             commands::pet_dropped_cmd,
             commands::show_main_cmd,
             commands::save_window_metrics_cmd,

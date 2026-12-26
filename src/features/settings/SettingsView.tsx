@@ -612,6 +612,25 @@ export function SettingsView() {
           {isTauri && (
             <>
               <label className="flex items-center justify-between text-xs text-ink-muted">
+                <span>隐藏桌面宠物</span>
+                <input
+                  type="checkbox"
+                  checked={settings.desktopPet === "off"}
+                  onChange={(e) => {
+                    const nextPet = e.target.checked ? ("off" as const) : ("both" as const);
+                    const next = { ...settings, desktopPet: nextPet };
+                    setSettings(next);
+                    setSettingsDraft((p) => ({ ...p, desktopPet: nextPet }));
+                    void dataClient
+                      .saveSettings(next)
+                      .then(() => pushToast({ tone: "info", message: e.target.checked ? "已隐藏桌面宠物" : "桌面宠物已显示" }))
+                      .catch((err) => pushToast({ tone: "error", message: err instanceof Error ? err.message : String(err) }));
+                  }}
+                  className="h-4 w-4 accent-sage"
+                />
+              </label>
+
+              <label className="flex items-center justify-between text-xs text-ink-muted">
                 <span>悬浮窗透明度 ({Math.round(overlay.opacity * 100)}%)</span>
                 <input
                   type="range"
@@ -940,14 +959,14 @@ function PlannerSettingsCard({ draft, setDraft, hours, setHours, save }: {
         {isTauriRuntime() && (
           <>
             <label className="space-y-1 text-xs text-ink-muted">
-              桌面小人
+              桌面宠物
               <select
                 value={draft.desktopPet !== "off" && placesOf(couple).length === 1 ? "both" : draft.desktopPet}
                 onChange={(e) => setDraft((d) => ({ ...d, desktopPet: e.target.value as AppSettings["desktopPet"] }))}
                 className="w-full rounded-row border border-hairline bg-canvas px-3 py-1.5 text-sm text-ink"
               >
                 {draft.companionStyle === "mochi" || placesOf(couple).length === 1 ? (
-                  <option value="both">在桌面上</option>
+                  <option value="both">显示在桌面上</option>
                 ) : (
                   <>
                     <option value="both">{coupleName(couple)}</option>
@@ -955,9 +974,9 @@ function PlannerSettingsCard({ draft, setDraft, hours, setHours, save }: {
                     <option value="mimi">只有{girlOf(couple, "mimi").name}</option>
                   </>
                 )}
-                <option value="off">不要</option>
+                <option value="off">隐藏桌面宠物</option>
               </select>
-              <span className="block text-[11px]">关掉主窗口后{themOf(couple)}还在，点一下就能问。</span>
+              <span className="block text-[11px]">关掉主窗口后{themOf(couple)}还在，点一下就能问；也可在左下角快捷切换显示/隐藏。</span>
             </label>
             <label className="space-y-1 text-xs text-ink-muted">
               小人主动搭话

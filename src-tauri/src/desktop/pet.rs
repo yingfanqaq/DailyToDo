@@ -2,6 +2,7 @@
 //! Clicks beside them go through to whatever is behind (the page toggles that).
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -127,6 +128,16 @@ fn pointer(app: &AppHandle) -> Option<Point> {
     Some(Point { x: at.x / scale, y: at.y / scale })
 }
 
+#[cfg(target_os = "macos")]
+fn left_button_down() -> bool {
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        fn CGEventSourceButtonState(state_id: i32, button: u32) -> bool;
+    }
+    // SAFETY: plain CoreGraphics query; 0 = kCGEventSourceStateCombinedSessionState, 0 = left mouse button.
+    unsafe { CGEventSourceButtonState(0, 0) }
+}
+
 /// How often the pointer is looked up, and how often the page hears of it while it is elsewhere:
 /// eyes that follow from afar need less than a click that has to land.
 const LOOK: Duration = Duration::from_millis(40);
@@ -135,6 +146,9 @@ const AFAR: Duration = Duration::from_millis(120);
 static CORNER: Mutex<Point> = Mutex::new(Point { x: 0.0, y: 0.0 });
 /// Goes up with each window, so that the watcher of the one before stops.
 static WINDOWS: AtomicU64 = AtomicU64::new(0);
+/// Non-zero while a native macOS drag loop is driving the pet window.
+static DRAGGING: AtomicU64 = AtomicU64::new(0);
+static DRAG_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub fn moved(x: f64, y: f64) {
     *CORNER.lock() = Point { x, y };
@@ -152,6 +166,9 @@ fn watch_pointer(app: AppHandle) {
         let mut told = Instant::now();
         while WINDOWS.load(Ordering::Relaxed) == mine {
             std::thread::sleep(LOOK);
+            if DRAGGING.load(Ordering::Relaxed) != 0 {
+                continue;
+            }
             let Some(at) = pointer(&app) else { continue };
             if last == Some(at) || (told.elapsed() < AFAR && !over_window(at, *CORNER.lock())) {
                 continue;
@@ -167,6 +184,7 @@ pub fn set_open(app: &AppHandle, conn: &Connection, open: bool) -> CmdResult<()>
     match (app.get_webview_window(LABEL), open) {
         (Some(window), false) => {
             WINDOWS.fetch_add(1, Ordering::Relaxed);
+            DRAGGING.store(0, Ordering::Relaxed);
             window.destroy().map_err(|e| e.to_string())
         }
         (None, true) => {
@@ -196,6 +214,62 @@ pub fn set_open(app: &AppHandle, conn: &Connection, open: bool) -> CmdResult<()>
     }
 }
 
+/// Drives a direct CoreGraphics drag on macOS using logical screen coordinates so we never hit
+/// tao's `performWindowDragWithEvent` 0x15 screen-vs-window coordinate teleport bug.
+/// Returns `true` when Rust owns the full drag lifecycle and will emit `pet://dropped` on release.
+pub fn start_drag(app: AppHandle, conn: Arc<Mutex<Connection>>) -> CmdResult<bool> {
+    #[cfg(target_os = "macos")]
+    {
+        let Some(window) = app.get_webview_window(LABEL) else {
+            return Ok(false);
+        };
+        let from = position(&window)?;
+        let Some(start_ptr) = pointer(&app) else {
+            return Ok(false);
+        };
+        let offset = Point { x: from.x - start_ptr.x, y: from.y - start_ptr.y };
+        let gen = DRAG_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
+        let win_gen = WINDOWS.load(Ordering::Relaxed);
+        DRAGGING.store(gen, Ordering::Relaxed);
+
+        std::thread::spawn(move || {
+            let mut last = start_ptr;
+            while DRAGGING.load(Ordering::Relaxed) == gen
+                && WINDOWS.load(Ordering::Relaxed) == win_gen
+                && left_button_down()
+            {
+                if let Some(cur) = pointer(&app) {
+                    if (cur.x - last.x).abs() > 0.25 || (cur.y - last.y).abs() > 0.25 {
+                        let nx = cur.x + offset.x;
+                        let ny = cur.y + offset.y;
+                        let _ = window.set_position(LogicalPosition::new(nx, ny));
+                        moved(nx, ny);
+                        last = cur;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(8));
+            }
+            if DRAGGING
+                .compare_exchange(gen, 0, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+                && WINDOWS.load(Ordering::Relaxed) == win_gen
+            {
+                let delta = {
+                    let guard = conn.lock();
+                    dropped(&app, &guard).unwrap_or(Point { x: 0.0, y: 0.0 })
+                };
+                let _ = app.emit_to(LABEL, "pet://dropped", delta);
+            }
+        });
+        Ok(true)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, conn);
+        Ok(false)
+    }
+}
+
 /// After a drag: brings the window back onto the screen, remembers the place, and returns how
 /// far it had to be moved, so the figures can stay where they were dropped.
 pub fn dropped(app: &AppHandle, conn: &Connection) -> CmdResult<Point> {
@@ -204,11 +278,14 @@ pub fn dropped(app: &AppHandle, conn: &Connection) -> CmdResult<Point> {
     };
     let from = position(&window)?;
     let to = settle(Some(from), &screens(app)).unwrap_or(from);
-    if to != from {
+    let dx = to.x - from.x;
+    let dy = to.y - from.y;
+    if dx.abs() > 0.5 || dy.abs() > 0.5 {
         window.set_position(LogicalPosition::new(to.x, to.y)).map_err(|e| e.to_string())?;
     }
+    moved(to.x, to.y);
     set_kv(conn, KV_POSITION, &to, "local_only")?;
-    Ok(Point { x: to.x - from.x, y: to.y - from.y })
+    Ok(Point { x: if dx.abs() > 0.5 { dx } else { 0.0 }, y: if dy.abs() > 0.5 { dy } else { 0.0 } })
 }
 
 #[cfg(test)]

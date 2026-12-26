@@ -69,7 +69,7 @@ export function PetTools({ onHome, other, onFigure, onQuiet, onHide, onClose }: 
   const tools = [
     { label: "打开 DailyTodo", icon: Home, run: onHome },
     { label: "安静一小时", icon: Moon, run: onQuiet },
-    { label: "收起小人（在设置里可以叫回来）", icon: EyeOff, run: onHide },
+    { label: "隐藏桌面宠物（可在侧边栏或设置里重新显示）", icon: EyeOff, run: onHide },
     { label: "关闭", icon: X, run: onClose }
   ];
   return (

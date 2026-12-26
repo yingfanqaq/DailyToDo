@@ -26,7 +26,7 @@ import { ConfirmationCards } from "../agent/ConfirmationCards";
 import { maySpeak, type PetChoice, petQuestion } from "./petBrain";
 import { PetAsk, PetBubble, PetNote, PetTools } from "./PetBubble";
 import { PetFigure } from "./PetFigure";
-import { dragWindow, onWindowMove, setPetOpen, showMain, useDesktopPointer, windowDropped } from "./petWindow";
+import { dragWindow, onPetDropped, onWindowMove, setPetOpen, showMain, useDesktopPointer, windowDropped } from "./petWindow";
 
 /**
  * How they fit into the window: screen pixels per pixel of the drawings, which are 1536 high,
@@ -128,6 +128,7 @@ export function PetApp() {
   const [now, setNow] = useState(Date.now());
 
   const dragging = useRef(false);
+  const nativeDrag = useRef(false);
   const movedAt = useDesktopPointer(dragging);
   const timers = useRef<number[]>([]);
   const planTimer = useRef(0);
@@ -289,29 +290,51 @@ export function PetApp() {
     else speak("pat", by, { [by]: "soft" });
   };
 
+  const finishDrop = useCallback(
+    (moved: { x: number; y: number }) => {
+      if (!dragging.current) return;
+      dragging.current = false;
+      nativeDrag.current = false;
+      // If the window was pushed back onto the screen, they stay where they were let go and land from there.
+      if (Math.abs(moved.x) > 0.5 || Math.abs(moved.y) > 0.5) {
+        setOffset({ x: -moved.x, y: -moved.y, falling: false });
+        window.requestAnimationFrame(() => setOffset({ x: 0, y: 0, falling: true }));
+      }
+      for (const actor of Object.values(troupe.cast)) actor.play("land");
+    },
+    [troupe]
+  );
+
   const drop = useCallback(async () => {
-    if (!dragging.current) return;
-    dragging.current = false;
+    if (!dragging.current || nativeDrag.current) return;
     const moved = await windowDropped().catch(() => ({ x: 0, y: 0 }));
-    // If the window was pushed back onto the screen, they stay where they were let go and land from there.
-    setOffset({ x: -moved.x, y: -moved.y, falling: false });
-    window.requestAnimationFrame(() => setOffset({ x: 0, y: 0, falling: true }));
-    for (const actor of Object.values(troupe.cast)) actor.play("land");
-  }, [troupe]);
+    finishDrop(moved);
+  }, [finishDrop]);
 
   const grab = (by: Who) => {
+    if (dragging.current) return;
     dragging.current = true;
+    nativeDrag.current = isTauriRuntime();
     setTalk(null);
     setDozing(false);
     speak("picked", by, { sheena: "surprise", mimi: by === "mimi" ? "surprise" : "joy" });
     director.cue({ sheena: "lifted", mimi: "lifted" });
-    void dragWindow().catch(() => void drop());
+    void dragWindow()
+      .then((handled) => {
+        if (!handled) nativeDrag.current = false;
+      })
+      .catch(() => {
+        nativeDrag.current = false;
+        void drop();
+      });
   };
 
-  // The system swallows the end of a window drag; the next pointer event without a button tells.
+  useEffect(() => onPetDropped(finishDrop), [finishDrop]);
+
+  // Fallback for non-macOS drags where the system swallows pointerup.
   useEffect(() => {
     const onPointer = (e: globalThis.PointerEvent) => {
-      if (e.buttons === 0) void drop();
+      if (e.buttons === 0 && !nativeDrag.current) void drop();
     };
     const events = ["pointermove", "pointerup", "pointerenter"] as const;
     events.forEach((name) => document.addEventListener(name, onPointer));
