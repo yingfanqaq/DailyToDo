@@ -2,6 +2,8 @@ use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
+pub mod pet;
+
 use crate::agent::llm::{ChatMessage, ChatRequest};
 use crate::agent::router::{normalize_config, resolve_profile, DefaultProviderFactory, ProviderFactory, Purpose};
 

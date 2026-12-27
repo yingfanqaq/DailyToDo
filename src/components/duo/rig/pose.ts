@@ -30,7 +30,13 @@ const BODY = {
   /** How much the head follows the pointer. */
   gaze: 1,
   /** 1 lets the legs hang and swing. */
-  dangle: 0
+  dangle: 0,
+  /** Carry both hands and the book in the plane of the chest, clear of skirt folds. */
+  page: 0,
+  /** Elbow clearance while a guitar crosses the chest. */
+  instrument: 0,
+  /** Foreshorten the upper legs under the hem as she sits on her heels. */
+  kneel: 0
 };
 
 const ARM = {
@@ -44,6 +50,8 @@ const ARM = {
   k: 0,
   x: 120,
   y: 900,
+  /** Bring the cuff to (x, y) along a rounded elbow, palm turned inwards. */
+  cradle: 0,
   /** 1 in front of the face, -1 behind the back. */
   z: 0
 };

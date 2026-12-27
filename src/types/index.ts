@@ -46,6 +46,7 @@ export interface AppSettings {
   /** The same for couples that come as models. */
   homePairFigure: "3d" | "2d";
   petPairFigure: "3d" | "2d";
+  petAiLines: boolean;
   /** How often they speak up on their own; "quiet" is never. */
   petChatter: "lively" | "normal" | "quiet";
   /** Desktop pet scale multiplier (0.55–1.5, default 1.0). */

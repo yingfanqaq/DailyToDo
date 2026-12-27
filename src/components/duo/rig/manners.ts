@@ -127,7 +127,7 @@ const MANNERS: Record<string, Manner> = {
   // Looks after everyone, hands folded, always a little turned towards 优.
   haruka: {
     pep: 0.25,
-    stance: (t, me) => rest(t, { hz: 0.1, sway: 9 }, { headTilt: 3.5 * me.to + 1.6 * wave(t, 0.08), headTurn: 0.12 * me.to, L: { k: 1, x: 20, y: 806 + 4 * wave(t, 0.24), z: 0 }, R: { k: 1, x: 14, y: 820 + 4 * wave(t, 0.24), z: 0 }, legs: { x: -6, t: -6 } }),
+    stance: (t, me) => rest(t, { hz: 0.1, sway: 9 }, { headTilt: 2.5 * me.to + 1.6 * wave(t, 0.08), headTurn: 0.12 * me.to, L: { k: 1, x: 36, y: 909 + 4 * wave(t, 0.24), z: 0 }, R: { k: 1, x: 18, y: 924 + 4 * wave(t, 0.24), z: 0 }, legs: { x: -6, t: -6 } }),
     habits: [["blossom"], ["eat", "nod"], ["tuck"], ["dote"], ["hum"], ["clap"], ["think", "wave"]],
     focus: [["cocoa"], ["fists"], ["blossom"]],
     sleepy: [["yawn"], ["hum"]],
@@ -143,7 +143,7 @@ const MANNERS: Record<string, Manner> = {
     tempo: 1.14,
     stance: (t) => {
       const up = Math.abs(wave(t, 0.72)) * smooth(wave(t, 0.11) * 3 + 0.4);
-      return rest(t, { hz: 0.2, sway: 15, tip: 0.35 }, { y: -26 * up, hipY: 10 * (1 - up), arms: { k: 0, a: 32 + 16 * up, e: 8, w: 26, z: 0 }, legs: { x: 6, t: 14 } });
+      return rest(t, { hz: 0.2, sway: 15, tip: 0.35 }, { y: -26 * up, hipY: 10 * (1 - up), arms: { k: 0, a: 15 + 26 * up, e: -4 + 7 * up, w: 6 + 12 * up, z: 0 }, legs: { x: 6, t: 14 } });
     },
     habits: [["hop", "hop", "hop"], ["doughnut", "cheer"], ["blossom", "hop"], ["twirl"], ["look", "wave"], ["fists"], ["dance"], ["peace"]],
     focus: [["doughnut"], ["stretch"], ["rock"]],
@@ -158,7 +158,7 @@ const MANNERS: Record<string, Manner> = {
   koito: {
     pep: 0,
     tempo: 0.96,
-    stance: (t) => rest(t, { hz: 0.07, sway: 6 }, { arms: { k: 0, a: 11 + 2 * wave(t, 0.24), e: -6, w: 2, z: 0 }, legs: { x: 0 } }),
+    stance: (t) => rest(t, { hz: 0.07, sway: 6 }, { arms: { k: 0, a: 18 + 1.6 * wave(t, 0.24), e: -21, w: 5, z: 0 }, legs: { x: 0 } }),
     habits: [["sigh"], ["lamp"], ["scratch"], ["stretch"], ["think"], ["cocoa"], ["nod"], ["look"]],
     focus: [["cocoa"], ["think", "nod"], ["stretch"]],
     sleepy: [["lamp"], ["yawn"]],
@@ -187,7 +187,8 @@ const MANNERS: Record<string, Manner> = {
   shimamura: {
     pep: -0.45,
     tempo: 0.76,
-    stance: (t) => rest(t, { hz: 0.05, sway: 13, tip: 0.45 }, { headNod: 0.14, headY: 6, hipY: 7, squash: 0.008, arms: { ...POCKET, a: 31 + 1.5 * wave(t, 0.2) }, legs: { x: 5, t: 6 } }),
+    stance: (t) => rest(t, { hz: 0.05, sway: 9, tip: 0.38 }, { headNod: 0.1, headY: 4, hipY: 5, squash: 0.005,
+      arms: { k: 0, a: 11 + 1.5 * wave(t, 0.2), e: -52, z: -1 }, legs: { x: 4, t: 5 } }),
     habits: [["yawn"], ["boomerang"], ["doze", "startle"], ["sigh"], ["stretch", "yawn"], ["scratch"], ["cocoa"]],
     focus: [["doze", "nod"], ["yawn"], ["cocoa"]],
     sleepy: [["doze", "startle"], ["yawn"]],
@@ -233,7 +234,7 @@ const MANNERS: Record<string, Manner> = {
     pep: 0.8,
     tempo: 1.12,
     clings: false,
-    stance: (t, me) => rest(t, { hz: 0.3, sway: 4 }, { squash: 0.012, headTurn: 0.22 * wave(t, 0.13), headNod: 0.05, lean: -1.2 * me.to, L: { k: 1, x: 22 + 5 * wave(t, 1.1), y: 768, z: 0 }, R: { k: 1, x: 20 + 5 * wave(t, 1.1, 0.5), y: 782, z: 0 }, legs: { x: -8, t: -16 } }),
+    stance: (t, me) => rest(t, { hz: 0.2, sway: 5 }, { squash: 0.012, headTurn: 0.17 * wave(t, 0.13), headNod: 0.05, lean: -1.2 * me.to, L: { k: 1, x: 45 + 4 * wave(t, 0.75), y: 874, z: 0 }, R: { k: 1, x: 24 + 3 * wave(t, 0.75, 0.5), y: 895, z: 0 }, l: { x: 6, t: -4 }, r: { x: 28, t: 7, y: -3 } }),
     habits: [["game", "fists"], ["nope"], ["panic", "sigh"], ["look", "startle"], ["scratch"], ["game", "sigh"], ["peace", "hide"]],
     focus: [["game"], ["sigh", "fists"], ["stretch"]],
     sleepy: [["game", "yawn"], ["yawn"]],

@@ -10,11 +10,12 @@ import { Puppet } from "./rig/Puppet";
 const ModelPuppet = lazy(() => import("./model/ModelPuppet"));
 
 /** Whoever is on stage, drawn or built, on the bottom middle of the element around her. */
-export function Body({ actor, couple, outfit, view, frameRef, ...rest }: {
+export function Body({ actor, couple, outfit, view, frameRef, preferExpression, ...rest }: {
   actor: Performer;
   couple?: string;
   outfit: string;
   expression: Expression;
+  preferExpression?: boolean;
   talking?: boolean;
   /** Screen pixels per pixel of the drawings. */
   scale: number;
@@ -32,5 +33,5 @@ export function Body({ actor, couple, outfit, view, frameRef, ...rest }: {
       </Suspense>
     );
   }
-  return <Puppet actor={actor as Actor} couple={couple} outfit={outfit} frameRef={frameRef} {...rest} />;
+  return <Puppet key={actor.art} actor={actor as Actor} couple={couple} outfit={outfit} frameRef={frameRef} preferExpression={preferExpression} {...rest} />;
 }

@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Check, ExternalLink, Lock, Play, Sparkles, Volume2, X } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Body } from "../../components/duo/Body";
-import { coupleName, coupleOf, hasTwin, isModel, isSolo, themOf } from "../../components/duo/cast";
+import { coupleName, coupleOf, hasTwin, isModel, isSolo, isTheatrePair, themOf } from "../../components/duo/cast";
 import type { Expression } from "../../components/duo/Face";
 import { FigureSwitch } from "../../components/duo/FigureSwitch";
 import { Pair } from "../../components/duo/Girl";
@@ -408,7 +408,8 @@ function Dressed({ couple, outfit, line }: { couple: string; outfit: string; lin
   const [scale, setScale] = useState(0);
   const model = isModel(couple);
   const solo = isSolo(couple);
-  const apart = model ? 560 : 640;
+  const theatre = isTheatrePair(couple);
+  const apart = model ? 560 : theatre ? 820 : 640;
   const director = useMemo(() => new Director({ cast: castOf(couple), apart, close: apart }), [couple, apart]);
   const faces: { sheena?: Expression; mimi?: Expression } = line && !line.move ? { [line.who]: "beam" } : {};
   const speaking = useRef(line);
@@ -420,12 +421,14 @@ function Dressed({ couple, outfit, line }: { couple: string; outfit: string; lin
     const el = room.current;
     if (!el) return;
     // Both with their arms out have to fit, and a jump.
-    const fit = () => setScale(model ? Math.min(el.clientWidth / (solo ? 1500 : 1480), el.clientHeight / (solo ? 2420 : 2240)) : Math.min(el.clientWidth / (solo ? 1130 : 1420), el.clientHeight / (solo ? 1900 : 1660)));
+    const width = model ? (solo ? 1500 : 1480) : solo ? 1130 : theatre ? 1920 : 1420;
+    const height = model ? (solo ? 2420 : 2240) : solo ? 1900 : theatre ? 1480 : 1660;
+    const fit = () => setScale(Math.min(el.clientWidth / width, el.clientHeight / height));
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [model, solo]);
+  }, [model, solo, theatre]);
   useEffect(() => {
     for (const actor of [sheena, mimi]) if (actor) actor.onMotion = () => setMotions((n) => n + 1);
     const id = window.setInterval(() => {
@@ -435,7 +438,9 @@ function Dressed({ couple, outfit, line }: { couple: string; outfit: string; lin
   }, [director, sheena, mimi]);
   useEffect(() => {
     for (const actor of [sheena, mimi]) actor?.settle(outfit === "pajama" ? "cuddle" : "stand");
-    director.cue({ sheena: "pose", mimi: "pose" });
+    // Let a new couple arrive in their own resting expressions. Save the
+    // matching turn for a change of clothes, when the hem is the point.
+    director.cue(outfit === "uniform" ? {} : { sheena: "pose", mimi: "pose" });
   }, [director, sheena, mimi, couple, outfit]);
   useEffect(() => {
     if (line?.move) director.cue({ [line.who]: line.move });

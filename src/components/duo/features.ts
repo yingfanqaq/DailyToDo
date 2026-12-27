@@ -65,6 +65,7 @@ const LOOKS: Record<Expression, Look> = {
   calm: { eyes: "half", mouth: "smile" },
   soft: { eyes: "arc", mouth: "smile", blush: 0.9 },
   worried: { eyes: "open", mouth: "upset", brow: 13, sweat: true },
+  cry: { eyes: "open", mouth: "upset", brow: 15, blush: 1.32, look: [0, -0.35] },
   ponder: { eyes: "open", mouth: "rest", brow: 3, look: [0.5, -0.9] },
   asleep: { eyes: "nap", mouth: "rest" },
   shy: { eyes: "open", mouth: "upset", brow: 10, blush: 1.3, look: [-1, 0.3] },
@@ -83,8 +84,10 @@ export const TEMPERS: Record<string, Temper> = {
     blush: 0.85,
     looks: {
       calm: { eyes: "open", mouth: "smile" },
-      beam: { eyes: "open", mouth: "mouth", blush: 1 },
+      beam: { eyes: "open", mouth: "mouth", blush: 1, brow: 2 },
+      surprise: { eyes: "wide", mouth: "oh", brow: 7, blush: 1.05 },
       joy: { eyes: "arc", mouth: "mouth", blush: 1.15 },
+      shy: { eyes: "open", mouth: "smile", brow: 4, blush: 1.2, look: [0.8, 0.45] },
       pout: { eyes: "open", mouth: "upset", brow: 2, blush: 1.1, look: [0.8, 0.2] }
     }
   },
@@ -96,8 +99,9 @@ export const TEMPERS: Record<string, Temper> = {
       beam: { eyes: "open", mouth: "laugh" },
       calm: { eyes: "open", mouth: "smile" },
       soft: { eyes: "arc", mouth: "mouth", blush: 0.9 },
+      shy: { eyes: "wink", mouth: "smile", blush: 1.07 },
       pout: { eyes: "open", mouth: "upset", brow: -14, blush: 1.1 },
-      surprise: { eyes: "wide", mouth: "laugh" }
+      surprise: { eyes: "wide", mouth: "oh", brow: 9, look: [-0.44, -0.22] }
     }
   },
   // Half asleep, and fine with it.
@@ -105,29 +109,30 @@ export const TEMPERS: Record<string, Temper> = {
     brow: brow(28, 48, 3, 5, 3),
     blush: 0.2,
     looks: {
-      smile: { eyes: "half", mouth: "rest" },
+      smile: { eyes: "open", mouth: "smile", blush: 0.56, brow: -3 },
       beam: { eyes: "open", mouth: "smile" },
-      joy: { eyes: "arc", mouth: "smile", blush: 0.6 },
+      joy: { eyes: "arc", mouth: "mouth", blush: 0.9 },
       calm: { eyes: "half", mouth: "rest" },
-      soft: { eyes: "nap", mouth: "smile" },
+      soft: { eyes: "arc", mouth: "smile", blush: 0.65 },
+      shy: { eyes: "half", mouth: "smile", blush: 0.76, look: [0.78, 0.15] },
       ponder: { eyes: "half", mouth: "rest", look: [0.7, -0.6] },
-      worried: { eyes: "half", mouth: "rest", brow: 7 },
+      worried: { eyes: "open", mouth: "upset", brow: 11 },
       pout: { eyes: "half", mouth: "upset", look: [0.8, 0] },
       surprise: { eyes: "open", mouth: "oh", brow: 3 }
     }
   },
   // Can't look at anyone she likes. Everything ends in a blush.
   adachi: {
-    brow: brow(26, 54, 3.4, -4, 3),
+    brow: brow(26, 54, 3.4, 1, 3),
     blush: 0.45,
     looks: {
-      smile: { eyes: "open", mouth: "rest", blush: 0.7, look: [-0.7, 0.1] },
-      beam: { eyes: "open", mouth: "smile", brow: 6, blush: 1.15, look: [-0.8, 0.2] },
-      joy: { eyes: "nap", mouth: "smile", brow: 8, blush: 1.5 },
+      smile: { eyes: "open", mouth: "smile", blush: 0.7, look: [-0.45, 0.1] },
+      beam: { eyes: "open", mouth: "mouth", brow: 9, blush: 0.8, look: [-0.84, 0.14] },
+      joy: { eyes: "arc", mouth: "smile", brow: 8, blush: 1.25 },
       calm: { eyes: "half", mouth: "rest", look: [0.8, 0.1] },
       soft: { eyes: "half", mouth: "smile", brow: 5, blush: 1.2, look: [-0.6, 0.4] },
       worried: { eyes: "wide", mouth: "upset", brow: 14, blush: 1.1, sweat: true },
-      shy: { eyes: "wide", mouth: "upset", brow: 12, blush: 1.6, look: [-1, 0.4], sweat: true },
+      shy: { eyes: "open", mouth: "rest", brow: 9, blush: 1.45, look: [1, 0.6] },
       pout: { eyes: "half", mouth: "upset", brow: -10, blush: 0.9, look: [0.9, 0.1] }
     }
   },
@@ -136,7 +141,9 @@ export const TEMPERS: Record<string, Temper> = {
     brow: brow(30, 60, 3.2, -6, 9),
     blush: 0.3,
     looks: {
-      soft: { eyes: "half", mouth: "smile", blush: 0.6 },
+      smile: { eyes: "open", mouth: "mouth", blush: .92, brow: 4 },
+      cry: { eyes: "open", mouth: "upset", brow: 22, blush: .72, look: [0, .87] },
+      soft: { eyes: "open", mouth: "smile", blush: 0.6, brow: 3, look: [0.7, 0.35] },
       beam: { eyes: "open", mouth: "mouth" },
       worried: { eyes: "half", mouth: "upset", brow: 12 },
       shy: { eyes: "half", mouth: "smile", brow: 8, blush: 1.1, look: [-0.7, 0.3] },
@@ -148,12 +155,15 @@ export const TEMPERS: Record<string, Temper> = {
     brow: brow(30, 46, 3.6, 9, 5),
     blush: 0.5,
     looks: {
-      beam: { eyes: "open", mouth: "mouth", sweat: true },
+      beam: { eyes: "open", mouth: "mouth", blush: 0.98, brow: -9, look: [-0.32, 0.14] },
+      joy: { eyes: "arc", mouth: "laugh", blush: 1.25, brow: -6 },
+      cry: { eyes: "wide", mouth: "upset", brow: 11, blush: 1.42, look: [0, -0.25] },
       calm: { eyes: "half", mouth: "smile", brow: 4 },
       worried: { eyes: "wide", mouth: "upset", brow: 14, sweat: true },
       ponder: { eyes: "open", mouth: "rest", brow: 8, look: [0.9, -0.5], sweat: true },
-      shy: { eyes: "wide", mouth: "upset", brow: 14, blush: 1.5, look: [1, 0.2], sweat: true },
-      surprise: { eyes: "wide", mouth: "laugh", brow: 13, sweat: true }
+      shy: { eyes: "open", mouth: "oh", brow: 9, blush: 1.32, look: [0.92, 0.45] },
+      surprise: { eyes: "wide", mouth: "oh", brow: 26, sweat: true },
+      pout: { eyes: "half", mouth: "upset", brow: -26, blush: .28 }
     }
   },
   // Sweet as long as someone is watching.
@@ -172,7 +182,7 @@ export const TEMPERS: Record<string, Temper> = {
     brow: brow(30, 50, 3.2, -4, 9),
     blush: 0.6,
     looks: {
-      smile: { eyes: "open", mouth: "rest" },
+      smile: { eyes: "open", mouth: "smile", blush: 0.82 },
       beam: { eyes: "wink", mouth: "smile", blush: 0.8 },
       calm: { eyes: "half", mouth: "rest" },
       pout: { eyes: "half", mouth: "upset", brow: -10, blush: 1.1 }

@@ -13,6 +13,8 @@ export interface Self {
   art?: string;
   /** Where her friend is: -1 left, 1 right, 0 nowhere. */
   to: -1 | 0 | 1;
+  /** Distance between their centres when performing a close scene. */
+  close?: number;
   /** Which way she walks. */
   dir: -1 | 1;
   /** How big her movements are: 0 as small as シーナ's, 1 as big as ミミ's. */
@@ -34,6 +36,10 @@ export interface Held {
   turn?: number;
   /** In front of the face, otherwise between chest and arms. */
   over?: boolean;
+  /** Keep the contact points fixed while the prop appears and disappears. */
+  fade?: boolean;
+  /** At 0 the prop is in the hand, at 1 it follows (x, y) in stage coordinates. */
+  toss?: { hand: "L" | "R"; free: number };
 }
 
 /** What a movement is apart from its looks. */
@@ -51,7 +57,7 @@ export interface Timing {
   eyes?: (me: Self) => [x: number, y: number];
   /** The same for faces and eyes that change on the way; undefined leaves them as they are. */
   mood?: (t: number) => Expression | undefined;
-  follow?: (t: number) => [x: number, y: number] | undefined;
+  follow?: (t: number, me: Self) => [x: number, y: number] | undefined;
   /** 0..1, closes one eye. */
   wink?: (t: number) => number;
   /** Can run at half the frames. */

@@ -1,5 +1,6 @@
 import type { Expression } from "../Face";
 import type { Who } from "../lines";
+import { gestureOf } from "./gestures";
 import { type Manner, selfOf } from "./manners";
 import type { MotionName, Self, Timing } from "./motions";
 
@@ -7,6 +8,8 @@ import type { MotionName, Self, Timing } from "./motions";
 const TAKEOVER = 9;
 /** Twice around her head and more, without much of a break. */
 const DIZZY = 4 * Math.PI;
+/** Already choreographed separately for each role, or tied to exact stage coordinates. */
+const SCRIPTED = new Set<MotionName>(["stand", "wave", "sit", "sleep", "read", "study", "lamp", "boomerang"]);
 
 /**
  * Pose values that can be sent somewhere else at any moment: what is left of the old movement
@@ -110,7 +113,7 @@ export abstract class Performer<M extends Timing = Timing> {
   }
   /** Where she looks, if not at the pointer. */
   get glance(): [x: number, y: number] | undefined {
-    return this.motion.follow?.(this.t) ?? this.eyes;
+    return this.motion.follow?.(this.t, this.self) ?? this.eyes;
   }
   get wink(): number {
     return this.motion.wink?.(this.t) ?? 0;
@@ -128,6 +131,11 @@ export abstract class Performer<M extends Timing = Timing> {
   }
   get calm() {
     return Boolean(this.motion.calm);
+  }
+
+  protected get reaction() {
+    if (SCRIPTED.has(this.name)) return;
+    return gestureOf(this.art).react(this.t / this.motion.length);
   }
 
   /** Starts a movement; `done` runs when it is over, not when something else cuts it short. */

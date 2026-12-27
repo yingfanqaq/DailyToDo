@@ -11,7 +11,7 @@ export const activities = {
   stretch: ["🌤️", "伸懒腰"], doze: ["💤", "打个盹"], lamp: ["💡", "看星空"], memo: ["📝", "记一笔"],
   letter: ["💌", "递封信"], phone: ["📱", "看手机"], act: ["🎭", "排练"], game: ["🎮", "打游戏"],
   boomerang: ["🪃", "回旋镖"], hush: ["🤫", "嘘"], wave: ["👋", "打招呼"], clap: ["👏", "鼓掌"],
-  hop: ["🫧", "蹦一蹦"], rock: ["🍃", "摇一摇"], shy: ["🌷", "害羞"]
+  hop: ["🫧", "蹦一蹦"], rock: ["🍃", "摇一摇"], shy: ["🌷", "害羞摇摆"]
 } satisfies Partial<Record<MotionName, [string, string]>>;
 
 export type Activity = keyof typeof activities;

@@ -1,6 +1,9 @@
 import type { Who } from "../lines";
+import { ARM_ROWS, type Arm, armSeam, cutAfter, fitSleeve, poseArm } from "./arm";
 import type { Brows, Lids, Lips, LiveFace } from "./live";
+import type { Held } from "./making";
 import { clamp, type Pose, smooth } from "./pose";
+import { lampGrip } from "./puppetMotion.mjs";
 
 /** A piece in an atlas: its corners in the picture (0..1), then where it goes: x, y, width, height. */
 export type Piece = [u0: number, v0: number, u1: number, v1: number, x: number, y: number, w: number, h: number];
@@ -55,6 +58,11 @@ export const MIDDLE = 512;
 /** The soles of the feet. */
 export const GROUND = 1476;
 export const NECK = 604;
+export const THEATRE = { head: 1.31, height: 0.60, width: 0.76, chin: 594 };
+export const isTheatre = (art?: string) => art === "adachi" || art === "shimamura";
+const SCHOOL = { head: 1.18, height: .80, width: .95, chin: 596 };
+const NORMAL = { head: 1, height: 1, width: 1, chin: NECK };
+export const proportions = (art: string) => isTheatre(art) ? THEATRE : art === "mai" || art === "renako" ? SCHOOL : NORMAL;
 const RAD = Math.PI / 180;
 
 /** What follows on its own, see physics.ts. Angles in degrees. */
@@ -73,7 +81,7 @@ export interface Loose {
 
 export const STILL: Loose = { hair: [0, 0, 0, 0], hairFlare: 0, skirt: 0, skirtFlare: 0, ahoge: 0, legs: 0, tails: { L: [0, 0, 0, 0, 0, 0], R: [0, 0, 0, 0, 0, 0] } };
 
-type Grid = { piece: Piece; cols: number; rows: number; first: number; count: number; firstIndex: number; indices: number };
+export type Grid = { piece: Piece; cols: number; rows: number; first: number; count: number; firstIndex: number; indices: number };
 /** Places in a face taken apart; lids and mouth show whichever piece is on. */
 type Slot = "base" | "blush" | "flush" | "ahoge" | "mouth" | Sided<"tail" | "bow" | "ball" | "iris" | "lid" | "brow">;
 export type PartName = "back" | "front" | "hat" | "torso" | "armL" | "armR" | "bagL" | "bagR" | "legL" | "legR" | "prop" | Slot;
@@ -82,8 +90,8 @@ const GRID: Record<PartName, [cols: number, rows: number]> = {
   front: [18, 20],
   hat: [10, 8],
   torso: [12, 22],
-  armL: [4, 26],
-  armR: [4, 26],
+  armL: [8, ARM_ROWS],
+  armR: [8, ARM_ROWS],
   bagL: [2, 8],
   bagR: [2, 8],
   legL: [4, 18],
@@ -123,7 +131,7 @@ interface Node {
 }
 
 /** Two bones and an end: directions (radians, clockwise from straight down) and stretch. */
-interface Limb {
+export interface Limb {
   r1: number;
   s1: number;
   r2: number;
@@ -136,6 +144,31 @@ const mix = (a: number, b: number, k: number) => a + (b - a) * k;
 /** Direction of (x, y), clockwise from straight down. */
 const heading = (x: number, y: number) => Math.atan2(-x, y);
 
+// Spacing, width and height around the original eye sockets, brow lift, mouth scale and gaze range.
+const FIT: Record<string, [number, number, number, number, number, number]> = {
+  mei:    [-5, 0.93, 0.94, 6, 0.91, 0.62],
+  yuzu:   [-3, 0.94, 0.95, -3, 0.9, 0.85],
+  sheena: [-4, 0.95, 0.96, -6, 0.9, 0.74],
+  mimi:   [-6, 0.92, 0.94, -3, 0.82, 0.88],
+  koito:  [-2, 0.94, 0.93, -3, 0.96, 0.74],
+  touko:  [-5, 0.96, 1.02, 2, 0.88, 0.72],
+  yori:   [-4, 0.97, 1.03, 2, 0.85, 0.67],
+  himari: [-3, 0.94, 0.92, -5, 0.9, 0.9],
+  airi:   [-7, 0.95, 1.07, 3, 1.03, 0.77],
+  hinako: [-8, 1.02, 1, -2, 1.04, 0.9]
+};
+const ORIGINAL: typeof FIT[string] = [0, 1, 1, 0, 1, 1];
+export const faceFit = (art: string) => FIT[art] ?? ORIGINAL;
+
+/** A few open mouths were painted far taller than the space from nose to chin.
+ * Resize around the mouth, not the top edge, so opening it doesn't raise the lip. */
+export function lipFit(art: string, lips: Lips, piece: Piece) {
+  const [, , , , x, y, w, h] = piece;
+  const broad = lips === "laugh" || lips === "roar";
+  const scale = art === "mahoro2d" ? 1 : Math.min(faceFit(art)[4], (broad ? 77 : 62) / w, (broad ? 52 : 46) / h);
+  return { cx: x + w / 2, top: y + h * (1 - scale) * 0.47, scale };
+}
+
 /**
  * One girl in one outfit as a mesh. `solve` bends it into a pose: trunk and limbs follow
  * curved bones, the head is a dome that can turn a little, hair and skirt trail behind.
@@ -145,16 +178,27 @@ export class Skin {
   readonly points: Float32Array;
   readonly indices: Uint16Array;
   readonly parts: Partial<Record<PartName, Grid>> = {};
+  readonly arms: Partial<Record<"L" | "R", Arm>> = {};
+  readonly seam: ReturnType<typeof armSeam>;
+  /** Stage coordinates to the upper arm's frame, centred on the elbow in radii. */
+  readonly elbowFrame = { L: new Float32Array(6), R: new Float32Array(6) };
+  readonly pivots: Partial<Record<"L" | "R", [number, number][]>> = {};
   /** Where the middle of the head and the hands ended up. */
   readonly spots = { head: { x: 0, y: 0 }, L: { x: 0, y: 0, r: 0 }, R: { x: 0, y: 0, r: 0 } };
   face: Matrix = [1, 0, 0, 1, 0, 0];
   /** What her face does, if it was taken apart. */
-  live: Pick<LiveFace, "lids" | "lips" | "part" | "iris"> & { brows: Brows } = { lids: { L: "open", R: "open" }, lips: "smile", part: 1, iris: { x: 0, y: 0 }, brows: { y: 0, tilt: 0, arch: 4 } };
+  live: Pick<LiveFace, "lids" | "lips" | "part" | "iris" | "reading"> & { brows: Brows } = {
+    lids: { L: "open", R: "open" }, lips: "smile", part: 1, iris: { x: 0, y: 0 }, reading: 0, brows: { y: 0, tilt: 0, arch: 4 }
+  };
   private readonly roam: [number, number] = [0, 0];
   /** Where a place on her chest or face is now. */
   private carry = (x: number, y: number): [number, number] => [x, y];
 
-  constructor(readonly who: Who, readonly head: HeadRig, readonly body: BodyRig) {
+  readonly headScale: number;
+
+  constructor(readonly who: Who, readonly head: HeadRig, readonly body: BodyRig, readonly art: string = who, readonly outfit = "uniform") {
+    this.headScale = proportions(art).head;
+    this.seam = armSeam(art, outfit, who);
     const pieces: Partial<Record<PartName, Piece>> = {
       back: head.back,
       front: head.front,
@@ -175,7 +219,8 @@ export class Skin {
       const piece = pieces[name];
       if (!piece) continue;
       const [cols, rows] = GRID[name];
-      const grid = { piece, cols, rows, first: points, count: (cols + 1) * (rows + 1), firstIndex: indices, indices: cols * rows * 6 };
+      const cuts = name === "armL" || name === "armR" ? 2 : 0;
+      const grid = { piece, cols, rows, first: points, count: (cols + 1) * (rows + 1), firstIndex: indices, indices: cols * (rows - cuts) * 6 };
       this.parts[name] = grid;
       points += grid.count;
       indices += grid.indices;
@@ -186,6 +231,7 @@ export class Skin {
       this.cover(g);
       let i = g.firstIndex;
       for (let row = 0; row <= g.rows; row++) {
+        if ((g === this.parts.armL || g === this.parts.armR) && cutAfter(row)) continue;
         for (let col = 0; col <= g.cols; col++) {
           if (row === g.rows || col === g.cols) continue;
           const p = g.first + row * (g.cols + 1) + col;
@@ -227,12 +273,21 @@ export class Skin {
   }
 
   /** Puts a prop in her hands: its picture and shape, then middle, size and turn in the drawing. */
-  hold([u0, v0, u1, v1, aspect]: PropPiece, x: number, y: number, size: number, turn: number) {
+  hold([u0, v0, u1, v1, aspect]: PropPiece, x: number, y: number, size: number, turn: number, toss?: Held["toss"]) {
     const g = this.parts.prop;
     if (!g) return;
-    const [mx, my] = this.carry(x, y);
-    const [rx, ry] = this.carry(x + 10, y);
-    const r = Math.atan2(ry - my, rx - mx) + turn * RAD;
+    let mx: number, my: number;
+    let r = turn * RAD;
+    if (toss) {
+      // Flight stays in stage space even as the prop passes the face.
+      const palm = this.spots[toss.hand];
+      mx = mix(palm.x, x, toss.free);
+      my = mix(palm.y, y, toss.free);
+    } else {
+      [mx, my] = this.carry(x, y);
+      const [rx, ry] = this.carry(x + 10, y);
+      r += Math.atan2(ry - my, rx - mx);
+    }
     const [c, s] = [Math.cos(r), Math.sin(r)];
     const [w, h] = aspect > 1 ? [size, size / aspect] : [size * aspect, size];
     [[-1, -1, u0, v0], [1, -1, u1, v0], [-1, 1, u0, v1], [1, 1, u1, v1]].forEach(([i, j, u, v], n) => {
@@ -241,17 +296,21 @@ export class Skin {
     });
   }
 
-  solve(p: Pose, loose: Loose) {
+  solve(p: Pose, loose: Loose, lamp = false) {
     const { body } = this;
     const breath = p.breath;
 
     // Everything ends up here: squash and lean around the feet, then the way she moves.
     const wide = 1 + p.squash * 0.6;
-    const tall = 1 - p.squash;
+    // Short bodies and a round head in the little theatre. Keep the feet planted,
+    // but leave the head, including its face matrix, in its own proportions.
+    const theatre = isTheatre(this.art);
+    const { height: bodyScale, width: bodyWidth, chin } = proportions(this.art);
+    const tall = (1 - p.squash) * bodyScale;
     const leanCos = Math.cos(p.lean * RAD);
     const leanSin = Math.sin(p.lean * RAD);
     const place = (x: number, y: number): [number, number] => {
-      const dx = (x - MIDDLE) * wide;
+      const dx = (x - MIDDLE) * wide * bodyWidth;
       const dy = (y - GROUND) * tall;
       return [MIDDLE + dx * leanCos - dy * leanSin + p.x, GROUND + dx * leanSin + dy * leanCos + p.y];
     };
@@ -282,10 +341,11 @@ export class Skin {
       const step = (chestLength * (1 + breath * 0.006)) / STEPS;
       up.push({ x: prev.x + Math.sin(r) * step, y: prev.y - Math.cos(r) * step, r });
     }
-    // Sitting down, the hem rests on her ankles and the shoes look out.
-    const room = GROUND - 4 - 62 * smooth((p.hipY - 120) / 160) - hipY;
-    const fits = clamp(room / skirtLength, 0.12, 1);
-    const flare = p.skirt + loose.skirtFlare * body.swing + (1 - fits) * 0.42;
+    // Sitting back on her heels, the hem rests on the floor in front of her shoes.
+    const kneel = clamp(p.kneel);
+    const room = GROUND - 4 - 62 * (1 - kneel) * smooth((p.hipY - 120) / 160) - hipY;
+    const fits = clamp(room / skirtLength, 0.12, 1 + 0.08 * kneel);
+    const flare = p.skirt + loose.skirtFlare * body.swing + (1 - fits) * (0.42 - 0.27 * kneel);
     const down: Node[] = [{ x: hipX, y: hipY, r: p.tilt * RAD }];
     for (let i = 1; i <= STEPS; i++) {
       const prev = down[i - 1];
@@ -317,21 +377,33 @@ export class Skin {
       const node = along(down, s);
       const over = Math.max(0, s - 1) * skirtLength * fits;
       u = turned(u, 290) * (1 + flare * Math.pow(clamp(s, 0, 1.1), 1.2));
-      return [node.x + u * Math.cos(node.r) - over * Math.sin(node.r), node.y + u * Math.sin(node.r) + over * Math.cos(node.r)];
+      // The cloth rides over two bent knees and falls between them and at the sides.
+      const fold = kneel * Math.sin(Math.PI * clamp(s));
+      u *= 1 + 0.21 * fold;
+      const lap = 43 * fold * (1 - smooth(Math.abs(Math.abs(u) - 83) / 116))
+        + kneel * smooth(s) * (8 - 26 * smooth((Math.abs(u) - 95) / 178));
+      return [node.x + u * Math.cos(node.r) - over * Math.sin(node.r), node.y + u * Math.sin(node.r) + over * Math.cos(node.r) - lap];
     };
-    if (this.parts.torso) put(this.parts.torso, trunk);
+    if (this.parts.torso) {
+      // The top of the neck is a painted cut edge. Tuck only the first mesh
+      // row under the jaw, keeping the collar and shoulder sockets in place.
+      const topY = body.torso[5];
+      const neckTop = theatre ? 482 : this.who === "sheena" ? 533 : 547;
+      const overlap = this.art === "mahoro2d" ? 0 : Math.max(0, topY - neckTop);
+      put(this.parts.torso, (x, y) => trunk(x, y === topY && (!theatre || Math.abs(x - MIDDLE) < 63) ? y - overlap : y));
+    }
 
     // --- head: moves as one piece, but its surface shifts like a ball that turns
     const top = up[STEPS];
     const headR = top.r * 0.7 + p.headTilt * RAD;
     const neckX = top.x + p.headX + p.turn * 6;
-    const neckY = top.y + p.headY + p.headNod * 6 - breath * 2;
+    const neckY = top.y + p.headY + p.headNod * 6 - breath * 2 + (NECK - chin) * this.headScale / bodyScale;
     const headCos = Math.cos(headR);
     const headSin = Math.sin(headR);
     const onHead = (x: number, y: number): [number, number] => {
-      const dx = x - MIDDLE;
-      const dy = y - NECK;
-      return [neckX + dx * headCos - dy * headSin, neckY + dx * headSin + dy * headCos];
+      const dx = (x - MIDDLE) * this.headScale;
+      const dy = (y - NECK) * this.headScale;
+      return [neckX + (dx * headCos - dy * headSin) / bodyWidth, neckY + (dx * headSin + dy * headCos) / bodyScale];
     };
     const TURN = 50;
     const NOD = 34;
@@ -354,10 +426,21 @@ export class Skin {
     const backLength = backY + backH - backTop;
     /** The longer it is the heavier it hangs. */
     const light = clamp(440 / backLength, 0.6, 1);
+    const roomForHair = Math.max(0, GROUND - 58 - neckY);
+    const tuck = this.art === "mai" ? kneel * clamp(1 - roomForHair * bodyScale / (560 * this.headScale), 0, .85) : 0;
     if (this.parts.back) {
       put(this.parts.back, (x, y) => {
         const [sx, sy] = swing((y - backTop) / backLength, backLength, x - MIDDLE);
-        return onHead(x + sx * light - p.headTurn * 16, y + sy * light - p.headNod * 8);
+        const [hx, hy] = onHead(x + sx * light - p.headTurn * 16, y + sy * light - p.headNod * 8);
+        if (this.art === "mai") {
+          const fold = kneel * smooth((y - 495) / 590);
+          // Compress the whole free length into the lap before the tips
+          // can hit the ground, keeping the curl visible in profile.
+          const length = Math.max(0, hy - neckY);
+          return [hx - (x - MIDDLE) * fold * .19, hy - length * tuck];
+        }
+        const down = Math.max(0, hy - GROUND + 45) * kneel;
+        return [hx + (x - MIDDLE) * down / 440, hy - down * 0.9];
       });
     }
     const [, , , , , frontY, , frontH] = this.head.front;
@@ -370,7 +453,17 @@ export class Skin {
       const d = dome(x, y);
       const u = x - MIDDLE;
       let nx = x + p.headTurn * TURN * d - u * 0.05 * Math.abs(p.headTurn);
-      let ny = y + p.headNod * NOD * d;
+      const pivot = theatre ? smooth((y - 490) / (NECK - 490)) : 0;
+      let ny = y + p.headNod * NOD * d * (1 - pivot * 0.72);
+      if (this.art === "mei" && y > lockTop) {
+        // Let the long side locks settle on the vest between her arms.
+        nx -= u * .39 * smooth((y - lockTop) / 255);
+      }
+      // Round the jaw locally without moving the braid, side locks or neck pivot.
+      if (this.art === "airi" && y > 472 && y < 625) {
+        const cheek = clamp(Math.abs(u) / 140);
+        ny += 26 * cheek * (1 - cheek) * smooth((y - 472) / 65) * smooth((625 - y) / 35);
+      }
       // Hair beside the cheeks is loose, the face itself is not; locks in front of the shoulders hang from the chin.
       const free = smooth((Math.abs(u) - 165) / 90);
       if (free > 0 && y > frontTop) {
@@ -399,8 +492,8 @@ export class Skin {
     const faceDome = dome(MIDDLE, 440);
     const [fx, fy] = place(...onHead(MIDDLE + p.headTurn * TURN * faceDome, 440 + p.headNod * NOD * faceDome));
     const faceR = headR + p.lean * RAD;
-    const narrow = (1 - 0.09 * Math.abs(p.headTurn)) * wide;
-    const short = (1 - 0.05 * Math.abs(p.headNod)) * tall;
+    const narrow = (1 - 0.09 * Math.abs(p.headTurn)) * wide * this.headScale;
+    const short = (1 - 0.05 * Math.abs(p.headNod)) * tall * this.headScale / bodyScale;
     const [fc, fs] = [Math.cos(faceR), Math.sin(faceR)];
     this.face = [
       fc * narrow,
@@ -422,7 +515,19 @@ export class Skin {
       const head = onHead(x, y);
       return [mix(head[0], chest[0], k), mix(head[1], chest[1], k)];
     };
-    this.carry = (x, y) => place(...onBody(x, y));
+    // A rigid book crosses the waist. Continue the chest plane instead of
+    // mapping the two cuffs to different folds over her knees.
+    const page = lamp ? 0 : smooth(p.page);
+    const inHand = (x: number, y: number): [number, number] => {
+      if (lamp) return [x + p.hipX, y + p.hipY];
+      const at = onBody(x, y);
+      if (!page || y <= body.waist) return at;
+      const u = turned(x - MIDDLE, 190);
+      const v = y - body.waist;
+      const c = Math.cos(up[0].r), s = Math.sin(up[0].r);
+      return [mix(at[0], hipX + u * c - v * s, page), mix(at[1], hipY + u * s + v * c, page)];
+    };
+    this.carry = (x, y) => place(...inHand(x, y));
 
     // --- limbs
     /** Bends a part that hangs straight down along two bones and an end piece. */
@@ -458,7 +563,6 @@ export class Skin {
         return [cx + u * Math.cos(r), cy + u * Math.sin(r)];
       };
       if (g) put(g, bend);
-      return { bend, end: nodes[N].r };
     };
 
     const armLength = body.wrist + 40;
@@ -467,7 +571,8 @@ export class Skin {
       const v = (k: "a" | "e" | "w" | "k" | "x" | "y") => p[`${side}${k}`];
       // Raising an arm lifts the shoulder with it.
       const raise = Math.sin(clamp(mix(v("a") / 180, 0.1 + 0.5 * smooth((720 - v("y")) / 160), smooth(v("k")))) * Math.PI * 0.5);
-      const [sx, sy] = trunk(MIDDLE + out * (body.shoulder[0] - raise * 10), body.shoulder[1] - raise * 18 - breath * 3);
+      const spread = this.art === "koito" && this.outfit === "uniform" ? 15 * (1 - raise) : 0;
+      const [sx, sy] = trunk(MIDDLE + out * (body.shoulder[0] + spread - raise * 10), body.shoulder[1] - raise * 18 - breath * 3);
       const base = along(up, (body.waist - body.shoulder[1]) / chestLength).r;
       // Outwards from hanging down, as the pose counts.
       let [upper, lower, s1, s2] = [v("a") * RAD, (v("a") + v("e")) * RAD, 1, 1];
@@ -498,21 +603,50 @@ export class Skin {
       const at: Limb = { r1: base - out * upper, s1, r2: base - out * lower, s2, r3: 0 };
       at.r3 = at.r2 - out * v("w") * RAD;
       const g = side === "L" ? this.parts.armL : this.parts.armR;
-      const { bend, end } = limb(g, sx, sy, at, body.elbow, body.wrist, 62);
+      const amount = smooth(p[`${side}cradle`]);
+      // Props keep their size in stage space. Invert the body's scale for
+      // the two contact offsets only, leaving the cuff in local units.
+      const palmX = v("x") + (lamp ? lampGrip.palmX * (1 / (wide * bodyWidth) - 1) : 0);
+      const palmY = v("y") + (lamp ? lampGrip.below * (1 / tall - 1) : 0);
+      const grip = amount > 0.0001 ? {
+        target: inHand(MIDDLE + out * palmX, palmY), out, base, amount: amount > 0.9999 ? 1 : amount,
+        wristTilt: v("w"), page, instrument: smooth(p.instrument)
+      } : undefined;
+      const arm = this.arms[side] = poseArm(sx, sy, at, body, grip);
+      const joint = place(arm.ex, arm.ey);
+      this.pivots[side] = [place(sx, sy), joint, place(arm.wx, arm.wy)];
+      // Undo the stage's lean and non-uniform scale before comparing the two
+      // contours. Texture coordinates alone cannot account for foreshortening.
+      const local = this.elbowFrame[side];
+      const c = Math.cos(arm.r1) / this.seam[1], s = Math.sin(arm.r1) / this.seam[1];
+      const w = wide * bodyWidth;
+      local[0] = c * leanCos / w - s * leanSin / tall;
+      local[1] = -s * leanCos / w - c * leanSin / tall;
+      local[2] = c * leanSin / w + s * leanCos / tall;
+      local[3] = -s * leanSin / w + c * leanCos / tall;
+      local[4] = -joint[0] * local[0] - joint[1] * local[2];
+      local[5] = -joint[0] * local[1] - joint[1] * local[3];
+      if (g) fitSleeve(g, this.points, body, arm, place, out, this.seam);
       const bag = side === "L" ? this.parts.bagL : this.parts.bagR;
       if (bag) {
-        // Hangs from the forearm straight down, wherever the arm points.
-        const [ax, ay] = bend(0, body.wrist * 0.5);
-        const [bx, by] = bend(0, body.wrist * 0.95);
+        // The hanging sleeve gathers and spreads on the floor as she kneels.
+        const { ex: ax, ey: ay, wx: bx, wy: by } = arm;
         const r = (loose.skirt * 1.5 - p.lean) * RAD * -1;
-        const across = Math.max(0.55, Math.min(1, Math.abs(bx - ax) / (bag.piece[6] * 0.9)));
+        const [, , , , , , width, length] = bag.piece;
+        const across = clamp(Math.abs(bx - ax) / (width * 0.9), 0.55, 1);
+        const tilt = (by - ay) * Math.sign(bx - ax || 1) * 0.6 / width;
+        const spread = Math.max(0, (ay + by) / 2 + length - GROUND);
         put(bag, (u, t) => {
-          const bent = r * (t / bag.piece[7]);
-          return [(ax + bx) / 2 + u * across - Math.sin(bent) * t, (ay + by) / 2 + Math.cos(bent) * t + (u / bag.piece[6]) * (by - ay) * Math.sign(bx - ax || 1) * 0.6];
+          const depth = t / length;
+          const origin = (ay + by) / 2 + u * tilt;
+          const drop = depth * clamp(GROUND - 4 - origin, 0, length);
+          const fold = spread * depth * depth;
+          const dx = u * across + fold * (out * 0.24 + u / width * 0.45);
+          return [(ax + bx) / 2 + dx - Math.sin(r * depth) * drop, origin + Math.cos(r * depth) * drop];
         });
       }
-      const [px, py] = place(...bend(0, body.wrist + 48));
-      this.spots[side] = { x: px, y: py, r: end + p.lean * RAD };
+      const [px, py] = place(arm.wx - Math.sin(arm.r3) * arm.reach, arm.wy + Math.cos(arm.r3) * arm.reach);
+      this.spots[side] = { x: px, y: py, r: arm.r3 + p.lean * RAD };
     }
 
     const ankle = body.ankle;
@@ -521,7 +655,7 @@ export class Skin {
       const [hx0, hy0] = [body.hip[0] * out * turnCos + p.turn * 6, body.hip[1] - body.waist];
       const tilt = p.tilt * RAD * 0.8;
       const jx = hipX + hx0 * Math.cos(tilt) - hy0 * Math.sin(tilt);
-      const jy = hipY + hx0 * Math.sin(tilt) + hy0 * Math.cos(tilt);
+      const jy = hipY + hx0 * Math.sin(tilt) + hy0 * Math.cos(tilt) * (1 - 0.55 * kneel);
       let fx = MIDDLE + out * (body.hip[0] + p[`${side}x`]) + p.turn * 4;
       let fy = body.hip[1] + ankle + p[`${side}y`];
       if (p.dangle > 0) {
@@ -538,7 +672,7 @@ export class Skin {
         d = ankle * 1.03;
       }
       // Bent knees go outwards a little and mostly towards the viewer.
-      const bow = Math.sqrt(Math.max(0, ankle * ankle - d * d)) * 0.2;
+      const bow = Math.sqrt(Math.max(0, ankle * ankle - d * d)) * (0.2 - 0.16 * kneel);
       const nx = (dy / d) * out;
       const ny = (-dx / d) * out;
       const kx = dx / 2 + nx * bow;
@@ -572,14 +706,20 @@ export class Skin {
     lay("base", 0.74);
     lay("blush", 0.95);
     lay("flush", 0.95);
-    roam[0] = live.iris.x * ROAM[0];
-    roam[1] = live.iris.y * ROAM[1];
+    const [spacing, width, height, lift, , gaze] = faceFit(this.art);
+    roam[0] = live.iris.x * (ROAM[0] * gaze + 6 * live.reading);
+    roam[1] = live.iris.y * (ROAM[1] * gaze + 18 * live.reading);
     for (const side of ["L", "R"] as const) {
       const out = side === "L" ? -1 : 1;
       this.wear(`lid${side}`, `${live.lids[side]}${side}`);
-      lay(`ball${side}`, 0.98);
-      lay(`iris${side}`, 0.98, (x, y) => [x + roam[0], y + roam[1]]);
-      lay(`lid${side}`, 0.98);
+      const [, , , , ex, ey, ew, eh] = (parts[`ball${side}`] as Grid).piece;
+      const eye = (x: number, y: number): [number, number] => [
+        x + spacing * out + (x - ex - ew / 2) * (width - 1),
+        y + (y - ey - eh / 2) * (height - 1) + (ey + eh - y) * .30 * live.reading
+      ];
+      lay(`ball${side}`, 0.98, eye);
+      lay(`iris${side}`, 0.98, (x, y) => eye(x + roam[0], y + roam[1]));
+      lay(`lid${side}`, 0.98, eye);
       const { y: up, tilt, arch } = live.brows;
       const [, , , , bx, by, bw, bh] = (parts[`brow${side}`] as Grid).piece;
       const [cx, cy] = [bx + bw / 2, by + bh / 2];
@@ -588,7 +728,7 @@ export class Skin {
         const u = (x - cx) / (bw / 2);
         const dx = x - cx;
         const dy = y - cy - arch * (1 - u * u) + arch * 0.4;
-        return [cx + dx * Math.cos(r) - dy * Math.sin(r), cy - up + dx * Math.sin(r) + dy * Math.cos(r)];
+        return [cx + out * spacing + dx * width * Math.cos(r) - dy * Math.sin(r), cy - up - lift + dx * Math.sin(r) + dy * Math.cos(r)];
       });
       // The tail hangs from its ribbon, whatever the head does.
       const tail = parts[`tail${side}`];
@@ -605,10 +745,13 @@ export class Skin {
             const part = clamp(s - i, 0, 1);
             if (part === 0) break;
             const step = (part * length) / joints;
-            // From one joint to the next the angle changes gradually, so the hair never kinks.
-            r = mix(angles[Math.max(0, i - 1)], angles[i], 0.5 + part / 2) * RAD;
-            px += Math.sin(r) * step;
-            py += Math.cos(r) * step;
+            // Integrate the centreline at the midpoint, but rotate the
+            // cross-section by its own tangent, continuous across joints.
+            const next = mix(r, angles[i] * RAD, part);
+            const mid = (r + next) * 0.5;
+            px += Math.sin(mid) * step;
+            py += Math.cos(mid) * step;
+            r = next;
           }
           const u = x - tx;
           const over = Math.min(0, y - ty);
@@ -625,9 +768,13 @@ export class Skin {
       });
     }
     this.wear("mouth", live.lips);
-    const [, , , , mx, my, mw, mh] = (parts.mouth as Grid).piece;
+    const mouth = (parts.mouth as Grid).piece;
+    const { cx, top, scale } = lipFit(this.art, live.lips, mouth);
     // It opens downwards from the upper lip.
-    lay("mouth", 1, (x, y) => [mx + mw / 2 + (x - mx - mw / 2) * (0.85 + 0.15 * live.part), my + (y - my) * live.part + (mh * (1 - live.part)) * 0.2]);
+    lay("mouth", 1, (x, y) => [
+      cx + (x - cx) * scale * (0.85 + 0.15 * live.part),
+      top + scale * ((y - mouth[5]) * live.part + mouth[7] * (1 - live.part) * 0.2)
+    ]);
     if (!parts.ahoge) return;
     const [, , , , ax, ay, aw, ah] = parts.ahoge.piece;
     const root = [ax + aw * 0.42, ay + ah];

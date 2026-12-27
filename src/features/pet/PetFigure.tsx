@@ -1,7 +1,7 @@
 import { type PointerEvent, useEffect, useRef } from "react";
 import { type MotionValue } from "framer-motion";
 import type { Expression } from "../../components/duo/Face";
-import { girlOf } from "../../components/duo/cast";
+import { girlOf, isTheatrePair } from "../../components/duo/cast";
 import { Body } from "../../components/duo/Body";
 import { MARKS } from "../../components/duo/marks";
 import type { Performer } from "../../components/duo/rig/performer";
@@ -13,7 +13,7 @@ const RATES: [number, number] = [15, 30];
 const ASLEEP: [number, number] = [8, 30];
 
 /** One girl on the desktop, who walks about by herself; `x` is where she stands when she is home. */
-export function PetFigure({ actor, couple, x, walk, scale, outfit, expression, talking, hearts, gestures, onRub }: {
+export function PetFigure({ actor, couple, x, walk, scale, outfit, expression, preferExpression, talking, hearts, gestures, onRub }: {
   actor: Performer;
   couple?: string;
   x: number;
@@ -21,6 +21,7 @@ export function PetFigure({ actor, couple, x, walk, scale, outfit, expression, t
   scale: number;
   outfit: string;
   expression: Expression;
+  preferExpression?: boolean;
   talking: boolean;
   hearts: Array<{ id: number; x: number }>;
   gestures: PetGestures;
@@ -63,14 +64,14 @@ export function PetFigure({ actor, couple, x, walk, scale, outfit, expression, t
 
   return (
     <div ref={place} className="absolute bottom-0" style={{ left: x }}>
-      <Body actor={actor} couple={couple} outfit={outfit} expression={expression} talking={talking} scale={scale} shadow rates={expression === "asleep" ? ASLEEP : RATES} frameRef={follow} />
+      <Body actor={actor} couple={couple} outfit={outfit} expression={expression} preferExpression={preferExpression} talking={talking} scale={scale} shadow rates={expression === "asleep" ? ASLEEP : RATES} frameRef={follow} />
       <button
         ref={touch}
         type="button"
         data-solid
         aria-label={`叫${girlOf(couple, actor.who).name}`}
         className="pet-figure"
-        style={{ width: 560 * scale, height: 1380 * scale }}
+        style={{ width: (isTheatrePair(couple) ? 708 : 560) * scale, height: 1380 * scale }}
         {...gestureHandlers}
       />
       <div ref={above} className="pointer-events-none absolute left-0 whitespace-nowrap font-round font-bold">

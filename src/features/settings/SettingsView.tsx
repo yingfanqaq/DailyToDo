@@ -976,7 +976,7 @@ function PlannerSettingsCard({ draft, setDraft, hours, setHours, save }: {
                     onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value as AppSettings["homeFigure"] }))}
                     className="w-full rounded-row border border-hairline bg-canvas px-3 py-1.5 text-sm text-ink"
                   >
-                    <option value="2d">{isTauriRuntime() ? `${name}：2D` : "2D 绘本形象"}</option>
+                    <option value="2d">{isTauriRuntime() ? `${name}：动态 2D` : "动态 2D 形象"}</option>
                     <option value="3d">{isTauriRuntime() ? `${name}：3D` : "3D 立体模型"}</option>
                   </select>
                 ))}
@@ -1020,6 +1020,14 @@ function PlannerSettingsCard({ draft, setDraft, hours, setHours, save }: {
                 <option value="quiet">不主动，只等我点</option>
               </select>
               <span className="block text-[11px]">计时的时候不会打扰，连续专注太久才会提醒。</span>
+            </label>
+            <label className="space-y-1 text-xs text-ink-muted">
+              <span className="flex items-center gap-2 text-sm text-ink">
+                <input type="checkbox" checked={draft.petAiLines ?? false}
+                  onChange={(e) => setDraft((d) => ({ ...d, petAiLines: e.target.checked }))} />
+                桌宠主动搭话时用 AI 生成台词
+              </span>
+              <span className="block text-[11px]">默认关闭。仅发送角色设定、时间和互动类型，使用快速模型，可能计费。每小时最多触发两次，安静模式下暂停。也可在「陪我玩」里手动生成。</span>
             </label>
           </>
         )}

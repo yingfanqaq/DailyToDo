@@ -130,6 +130,7 @@ pub fn is_mutating_method(method: &str) -> bool {
             | "agent_runs_cmd"
             | "ai_propose_day_plan_cmd"
             | "ai_parse_habit_batch_cmd"
+            | "ai_pet_lines_cmd"
             | "ai_draft_daily_journal_cmd"
     )
 }
@@ -835,6 +836,15 @@ pub async fn dispatch(ctx: &RpcContext, method: &str, params: Value) -> CmdResul
                 ))
             })?;
             to_val(ai::propose_day_plan(&cfg, prompt_ctx).await?)
+        }
+        "ai_pet_lines_cmd" => {
+            #[derive(Deserialize)]
+            struct P {
+                input: ai::pet::Request,
+            }
+            let p: P = de(params)?;
+            let chat = ctx.with_conn(|c| ai::pet::prepare(c, p.input))?;
+            to_val(ai::pet::generate(chat).await?)
         }
         "ai_parse_habit_batch_cmd" => {
             #[derive(Deserialize)]

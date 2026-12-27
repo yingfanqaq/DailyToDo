@@ -59,10 +59,13 @@ pub struct AppSettings {
     #[serde(default = "default_pet_figure")]
     pub pet_figure: String,
     /// The same for couples that come as models.
-    #[serde(default = "default_home_figure")]
+    #[serde(default = "default_pet_figure")]
     pub home_pair_figure: String,
-    #[serde(default = "default_home_figure")]
+    #[serde(default = "default_pet_figure")]
     pub pet_pair_figure: String,
+    /// Opt in to using the quick model for occasional unsolicited dialogue.
+    #[serde(default)]
+    pub pet_ai_lines: bool,
     /// How often they speak up on their own: "lively", "normal" or "quiet" (never).
     #[serde(default = "default_pet_chatter")]
     pub pet_chatter: String,
@@ -182,8 +185,9 @@ impl Default for AppSettings {
             desktop_pet: default_desktop_pet(),
             home_figure: default_home_figure(),
             pet_figure: default_pet_figure(),
-            home_pair_figure: default_home_figure(),
-            pet_pair_figure: default_home_figure(),
+            home_pair_figure: default_pet_figure(),
+            pet_pair_figure: default_pet_figure(),
+            pet_ai_lines: false,
             pet_chatter: default_pet_chatter(),
             pet_scale: default_pet_scale(),
             adaptive_capacity: true,

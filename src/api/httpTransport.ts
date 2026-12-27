@@ -518,6 +518,7 @@ export const httpClient: DataClient = {
   aiProposeDayPlan: (planDate, mode, userPrompt) =>
     rpcCall("ai_propose_day_plan_cmd", { planDate, mode, userPrompt }),
   aiParseHabitBatch: (userText) => rpcCall("ai_parse_habit_batch_cmd", { userText }),
+  aiPetLines: (input) => rpcCall("ai_pet_lines_cmd", { input }),
   aiDraftDailyJournal: (entryDate) => rpcCall("ai_draft_daily_journal_cmd", { entryDate }),
   aiGeneratePeriodReview: (periodType) => rpcCall("ai_generate_period_review_cmd", { periodType }),
 

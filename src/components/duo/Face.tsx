@@ -3,9 +3,11 @@ import { girlOf } from "./cast";
 import { partsOf } from "./features";
 import type { Who } from "./lines";
 import { OwnFace } from "./OwnFace";
+import { EyeRig, EYES, type EyeDrive } from "./EyeRig";
+import { faceFit, MIDDLE, type HeadRig } from "./rig/skin";
 
 /** What a face can show; the scene maps moods and reactions onto these. */
-export type Expression = "smile" | "beam" | "joy" | "calm" | "soft" | "worried" | "ponder" | "asleep" | "shy" | "pout" | "sing" | "surprise";
+export type Expression = "smile" | "beam" | "joy" | "calm" | "soft" | "worried" | "ponder" | "asleep" | "shy" | "pout" | "sing" | "surprise" | "cry";
 
 /** Moves with the gaze; `k` is how far, in the drawing's own pixels. */
 export const drift = (k: number) => ({ transform: `translate(calc(var(--gx, 0) * ${k}px), calc(var(--gy, 0) * ${k * 0.7}px))` });
@@ -68,9 +70,49 @@ export const Sweat = ({ x }: { x: number }) => (
   <path className="duo-sweat" transform={`translate(${x - 134} 0)`} d="M150 -52 C164 -28 168 -12 154 -4 C138 0 132 -12 136 -26 Z" fill="#8fd3f5" stroke="#5fb1dc" strokeWidth="3" />
 );
 
+/** The lower eyelid is the anchor, even on heads with a separate face atlas. */
+export function Tears({ art, head }: { art: string; head: HeadRig }) {
+  const study = EYES[art];
+  const parts = partsOf(art);
+  const ball = head.live?.ballL;
+  if (!ball && (!parts || !study)) return null;
+  const [spacing, , height] = faceFit(art);
+  const x = ball ? MIDDLE - ball[4] - ball[6] / 2 + spacing : study.eye[0];
+  const y = ball ? ball[5] + ball[7] * (1 + height) / 2 : (parts?.eye[1] ?? 440) + study.eye[4] + study.eye[2] * 0.42;
+  const size = art === "renako" ? 1.2 : art === "airi" || art === "mei" ? 0.77 : 1;
+  const moving = typeof window !== "undefined" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (art === "mai") return (
+    <g data-tears="" transform={`translate(${MIDDLE} ${y})`}>
+      {[-1, 1].map((s) => <g key={s} transform={`translate(${s * x} 0) scale(${s} 1)`}>
+        <path d="M-19 -7Q-6 0 23 -10L12 79L-17 84Z" fill="#fffdfb" opacity=".85"/>
+        <path d="M-19 -6Q-23 -13 -3 -8Q12 -16 24 -11Q37 -3 14 1L-4 2Z" fill="#fff"/>
+        <path d="M-12 9L-10 74M17 0L11 68" stroke="#b1d1e3" opacity=".61" strokeWidth="2"/>
+      </g>)}
+      <path d="M-67-21L67-21M-55-12L60-12M-42-3L35-3M-25 6L26 6" stroke="#8c5962" strokeWidth="2.5" opacity=".67"/>
+    </g>
+  );
+  return (
+    <g data-tears="" transform={`translate(${MIDDLE} ${y})`} stroke="#63a6d1" strokeWidth="1.65" strokeLinejoin="round">
+      {[-1, 1].map((s) => <g key={s} transform={`translate(${s * x} 0) scale(${s * size} ${size})`}>
+        <path d="M-23 -4Q-10 -12 3 -6Q13 -10 22 -6Q27 0 17 4Q10 8 10 17Q8 28 1 23Q-3 21-2 12Q-1 4-9 5Q-27 5-23-4Z" fill="#addefc" fillOpacity=".89" />
+        <path d="M-16 -3Q-6 -6 3 -1M3 14V18" stroke="white" strokeWidth="4" strokeLinecap="round"/>
+        <g transform="translate(9 43)">
+          {moving && <>
+            <animateTransform attributeName="transform" type="translate" values="5 12;8 28;14 57" dur={s < 0 ? "1.45s" : "1.82s"} repeatCount="indefinite" />
+            <animate attributeName="opacity" values="0;.95;.95;0" keyTimes="0;.2;.72;1" dur={s < 0 ? "1.45s" : "1.82s"} repeatCount="indefinite" />
+          </>}
+          <path d="M0 -7Q-13 6-2 9Q10 10 0-7Z" fill="#98d7ff"/>
+          <circle cx="-2" cy="3.5" r="2.5" fill="white" stroke="none"/>
+        </g>
+      </g>)}
+    </g>
+  );
+}
+
 /** Eyes, brows, blush and mouth for the blank-faced drawings; goes in their 1024×1536 space. */
-export function Face({ couple, who, expression, talking = false }: { couple?: string; who: Who; expression: Expression; talking?: boolean }) {
+export function Face({ couple, who, expression, talking = false, drive }: { couple?: string; who: Who; expression: Expression; talking?: boolean; drive?: EyeDrive }) {
   const girl = girlOf(couple, who);
   const parts = useMemo(() => partsOf(girl.art), [girl.art]);
+  if (parts && EYES[girl.art]) return <EyeRig key={girl.art} girl={girl} parts={parts} expression={expression} talking={talking} drive={drive} />;
   return parts && <OwnFace girl={girl} parts={parts} expression={expression} talking={talking} />;
 }

@@ -254,8 +254,9 @@ let settings: AppSettings = {
   desktopPet: "both",
   homeFigure: "3d",
   petFigure: "2d",
-  homePairFigure: "3d",
-  petPairFigure: "3d",
+  homePairFigure: "2d",
+  petPairFigure: "2d",
+  petAiLines: false,
   petChatter: "normal",
   petScale: 1,
   adaptiveCapacity: true,
@@ -374,6 +375,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const impl: Partial<DataClient> = {
   getSettings: async () => settings,
+  aiPetLines: async () => { throw new Error("演示模式不连接模型"); },
   saveSettings: async (s) => (settings = s),
   testAiConnection: async () => "演示模式未访问模型服务",
   saveAiConfig: async (cfg) => cfg,

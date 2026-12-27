@@ -15,6 +15,8 @@ const BODY = {
   hx: 0,
   hy: -0.012,
   hz: 0,
+  /** Blend ankle targets into a folded, knees-on-the-floor pose. */
+  kneel: 0,
   /** Hips, back and head: `p` bends forward, `w` turns, `r` tilts. Each goes on top of the one before. */
   hp: 0,
   hw: 0,

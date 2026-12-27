@@ -169,7 +169,12 @@ export const SINGER = {
     draw: (t, me) => {
       const k = hold(t, 4.6, 0.3, 0.5);
       const eager = Math.abs(wave(t, 1.1));
-      return on(me.stance(t, me), { y: -9 * eager * k, hipX: 10 * k, tilt: 2 * k, bend: 4 * k, headTilt: 6 * k, L: HIP, R: { k: 0, a: 20 + 108 * k, e: 36 * k, w: 12 * wave(t, 1.1) * k, z: 1 } });
+      const reach = me.art === "mahoro2d" ? 68 : me.art === "himari" ? 74 : 65;
+      return on(me.stance(t, me), {
+        y: -7 * eager * k, hipX: 7 * k, tilt: k, bend: 2 * k, headTilt: -4 * k,
+        L: { k: 0, a: 18, e: -17, z: 0 },
+        R: { k: 0, a: 18 + reach * k, e: (52 + 5 * eager) * k, w: 12 * k + 4 * wave(t, 1.1) * k, z: 1 }
+      });
     }
   },
   /** There it was. */
@@ -181,7 +186,12 @@ export const SINGER = {
       const hit = curve(t, [[0, 0.4], [0.1, 1], [0.4, 0.5], [1.5, 0]]);
       const y = curve(t, [[0.12, 0], [0.42, -110], [0.72, 0]]);
       const k = hold(t, 1.7, 0.08, 0.5);
-      return on(me.stance(t, me), { y, squash: 0.05 * curve(t, [[0, 0], [0.1, 1], [0.2, -0.6], [0.7, 0], [0.8, 0.9], [1.1, 0]]), headNod: -0.2 * hit, L: { k: 0, a: 20 + 80 * k, e: 40 * k, z: 0 }, R: { k: 0, a: 128 + 26 * hit, e: 36 - 20 * hit, w: -10 * hit, z: 1 } });
+      return on(me.stance(t, me), {
+        y, squash: 0.05 * curve(t, [[0, 0], [0.1, 1], [0.2, -0.6], [0.7, 0], [0.8, 0.9], [1.1, 0]]),
+        headNod: -0.2 * hit, headTilt: -4 * k,
+        L: { k: 0, a: 18 + 50 * k, e: 29 * k, z: 0 },
+        R: { k: 0, a: 86 + 11 * hit, e: 52 - 8 * hit, w: 12 - 17 * hit, z: 1 }
+      });
     }
   },
 

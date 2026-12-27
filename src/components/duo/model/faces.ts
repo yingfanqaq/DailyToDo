@@ -29,6 +29,7 @@ const LOOKS: Looks = {
   calm: { shape: { half: 0.75, smile: 0.55 }, blush: 0.45 },
   soft: { shut: 1, shape: { smile: 1, browHigh: 0.4 }, blush: 0.8 },
   worried: { shape: { browSad: 1, upset: 0.6, half: 0.2 }, blush: 0.3 },
+  cry: { shape: { browSad: 1, upset: 1, open: 0.28 }, blush: 0.86 },
   ponder: { shape: { browHigh: 0.7, flat: 0.8, o: 0.12 }, blush: 0.4, look: [0.45, -0.8] },
   asleep: { nap: 1, shape: { smile: 0.25, o: 0.1 }, blush: 0.6 },
   shy: { shape: { browSad: 0.9, smile: 0.5, half: 0.25, open: 0.15 }, blush: 1.3, look: [-0.8, 0.45] },

@@ -4,9 +4,8 @@ import { Blush, drift, type Expression, Sweat, useBlink } from "./Face";
 import { type Lips, lookOn, type Parts, temperOf } from "./features";
 import { MIDDLE, type Piece } from "./rig/skin";
 
-/** The drawings are small, so eyes and mouth are a little larger than life. */
-const EYES = 1.14;
-const MOUTH = 1.2;
+/** Keep the two singers' own eye sheets in proportion to their faces. */
+const EYES = 1;
 /** Lips that don't move by themselves; while she talks, others take their place. */
 const QUIET: Lips[] = ["rest", "smile", "upset"];
 
@@ -74,7 +73,7 @@ export function OwnFace({ girl, parts, expression, talking }: { girl: Girl; part
             />
           ))}
         </g>
-        <g transform={`translate(0 ${mouth - y}) scale(${MOUTH})`}>
+        <g transform={`translate(0 ${mouth - y}) scale(${girl.art === "kano" ? 0.9 : 0.77})`}>
           <g className={talking ? "duo-talk" : ""}>
             <Part picture={picture} piece={pieces[lips]} />
           </g>

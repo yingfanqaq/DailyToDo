@@ -128,6 +128,7 @@ const FINGERS = [1, 2, 3, 4] as const;
 
 /** The bones we move by hand, and how a pose gets onto them. */
 export class Skeleton {
+  kneel = 0;
   readonly joints: Record<JointName, Joint>;
   private readonly fingers: Array<{ joint: Joint; side: "L" | "R"; s: number; finger: 0 | 1 | 2 | 3 | 4; knuckle: 0 | 1 | 2 }> = [];
   private readonly thumb = new Vector3(0.5, -0.45, 0.75).normalize();
@@ -174,6 +175,7 @@ export class Skeleton {
 
   /** Bends her into `p`; afterwards every joint knows where it is. */
   solve(p: Pose) {
+    this.kneel = clamp(p.kneel);
     const j = this.joints;
     const { body } = this;
     const size = this.fit?.legs ?? 1;
@@ -294,10 +296,17 @@ export class Skeleton {
     goal.add(a1.copy(foot.rest).sub(toe.rest).applyQuaternion(foot.turn));
 
     thigh.carry();
-    // Sitting on the floor 鹿乃's legs are under the skirt, where there is no room for all of them.
-    if (!this.fit) thigh.bone.scale.setScalar(1 - 0.99 * smooth((-p.hy - 0.55) / 0.2));
     pole.set(s * (v("k") + 0.5 * sin(v("t") * DEG)), 0, 1).normalize().applyQuaternion(body);
     reach(thigh.at, goal, calf.rest.distanceTo(thigh.rest), foot.rest.distanceTo(calf.rest), pole);
+    // In a deep fold the ankle nearly meets the hip. The ankle IK pole can flip the
+    // knees through the floor, so finish the bend from knee contact instead.
+    const folded = smooth((this.kneel - 0.2) / 0.8);
+    if (folded > 0) {
+      const drop = clamp((thigh.at.y - (p.y + 0.085) * size) / calf.rest.distanceTo(thigh.rest), 0.2, 0.64);
+      high.lerp(a1.set(-s * 0.045, -drop, sqrt(1 - drop * drop)).normalize().applyQuaternion(body), folded).normalize();
+      low.lerp(a1.set(s * 0.045, 0.11, -1).normalize().applyQuaternion(body), folded).normalize();
+      across.crossVectors(high, low).normalize();
+    }
     const straight = (joint: Joint, way: Vector3) => {
       a2.copy(way).negate();
       a3.crossVectors(across, a2).normalize();

@@ -9,6 +9,7 @@ import { outfitFor } from "./outfits";
 import { LIVE_LOOKS, liveLook } from "./rig/live";
 import { lookOf } from "./rig/rigs";
 import { SONGS, songOf, songTalks, sings } from "./songs";
+import { lipFit } from "./rig/skin";
 
 /** Two girls each, and drawn. */
 const PAIRS = Object.keys(COUPLES).filter((key) => !COUPLES[key].solo);
@@ -76,7 +77,7 @@ it("has a head and a uniform of her own for every girl, and lends out the other 
 it("gives everyone whose head was not drawn in layers a face of her own, with everything a mood needs", () => {
   const girls = PAIRS.flatMap((key) => (["sheena", "mimi"] as const).filter((who) => !lookOf(key, who, "uniform").head.live).map((who) => girlOf(key, who)));
   expect(girls.length).toBe(8);
-  const moods: Expression[] = ["smile", "beam", "joy", "calm", "soft", "worried", "ponder", "asleep", "shy", "pout", "sing", "surprise"];
+  const moods: Expression[] = ["smile", "beam", "joy", "calm", "soft", "worried", "ponder", "asleep", "shy", "pout", "sing", "surprise", "cry"];
   for (const { art } of girls) {
     const parts = partsOf(art);
     expect(parts?.picture, art).toBeTruthy();
@@ -126,6 +127,13 @@ it("has every lid, mouth and brow a mood needs, all cut from one picture", () =>
     const looks = moods.map((mood) => liveLook(girlOf(couple, who).art, mood));
     for (const { lids, lips } of looks) {
       for (const part of [`${lids}L`, `${lids}R`, lips, "browL", "browR", "irisL", "irisR"]) expect(live, `${couple} ${who}`).toHaveProperty(part);
+      const piece = live![lips];
+      const fit = lipFit(girlOf(couple, who).art, lips, piece);
+      if (couple === "mahoro2d") expect(fit.scale).toBe(1);
+      else {
+        expect(piece[6] * fit.scale).toBeLessThanOrEqual(77.01);
+        expect(piece[7] * fit.scale).toBeLessThanOrEqual(52.01);
+      }
     }
     expect(new Set(looks.map((l) => JSON.stringify(l))).size).toBe(moods.length);
   }

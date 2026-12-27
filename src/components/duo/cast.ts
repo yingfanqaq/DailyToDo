@@ -94,7 +94,7 @@ export const COUPLES: Record<string, Couple> = {
     work: "歌手・VTuber 鹿乃",
     girls: {
       sheena: { art: "kano", name: "鹿乃", brow: "#7d543c" },
-      mimi: { art: "mahoro", name: "まほろ", brow: "#c97f78" }
+      mimi: { art: "mahoro", name: "まほろ", brow: "#936466" }
     }
   }
 };
@@ -140,5 +140,6 @@ export const placed = (couple: string | undefined, who: Who): Who => (coupleOf(c
 /** Someone on her own, who stands in the middle and only has the clothes she came in. */
 export const isSolo = (couple: string | undefined) => Boolean(coupleOf(couple).solo);
 export const isModel = (couple: string | undefined) => Boolean(coupleOf(couple).model);
+export const isTheatrePair = (couple: string | undefined) => baseOf(couple) === "adashima" && !isModel(couple);
 /** 她 or 她们. */
 export const themOf = (couple: string | undefined) => (coupleOf(couple).solo ? "她" : "她们");

@@ -1,20 +1,6 @@
 import type { Loose } from "./skin";
 import { clamp, type Pose } from "./pose";
-
-interface Spring {
-  at: number;
-  speed: number;
-}
-
-/** Pulls towards a target; `hz` how fast it swings, `damping` 1 stops without swinging back. */
-function pull(s: Spring, target: number, hz: number, damping: number, dt: number) {
-  const w = hz * Math.PI * 2;
-  s.speed += (w * w * (target - s.at) - 2 * damping * w * s.speed) * dt;
-  s.at += s.speed * dt;
-}
-
-const spring = (): Spring => ({ at: 0, speed: 0 });
-const STEP = 1 / 120;
+import { pull, spring, STEP } from "./puppetMotion.mjs";
 
 /**
  * Hair, skirt and dangling legs. They hang from the body and are late for everything it

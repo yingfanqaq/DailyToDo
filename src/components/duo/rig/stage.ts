@@ -167,11 +167,10 @@ const SCENES: Record<string, Scene[]> = {
       await both(s, "startle", "startle");
       await both(s, "scratch", "shy");
     }, "walk"),
-    // Hand in hand, one of them close to fainting.
-    (s) => near(s, async () => {
-      await both(s, "hold");
-      await both(s, "yawn", "hide");
-    }, "walk")
+    async (s) => {
+      await both(s, "wave", "wave");
+      await both(s, "nod", "shy");
+    }
   ],
   // 真唯 & 玲奈子
   mai: [
@@ -253,7 +252,9 @@ export class Director {
   private busy = false;
   private take = 0;
 
-  constructor(readonly stage: Stage, private readonly roll: () => number = Math.random) {}
+  constructor(readonly stage: Stage, private readonly roll: () => number = Math.random) {
+    for (const actor of Object.values(stage.cast)) actor.self.close = stage.room ? stage.close : stage.apart;
+  }
 
   get free() {
     return !this.busy && Object.values(this.stage.cast).every((a) => a.idle);

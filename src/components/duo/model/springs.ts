@@ -75,7 +75,11 @@ class Link {
     if (strand.skirt && up === this.skeleton.joints.hips) this.drape(rest);
     rest.applyQuaternion(up.turn);
     // Below the first fold the cloth hangs down again, whatever holds it up there.
-    if (strand.skirt && up !== this.skeleton.joints.hips) rest.lerp(w.copy(way).applyQuaternion(this.skeleton.joints.hips.turn), 0.8).normalize();
+    if (strand.skirt && up !== this.skeleton.joints.hips) {
+      // A skirt with a second row of bones needs to drape over the knees before turning down.
+      const front = smooth((strand.tail[2] - 0.05) / 0.1);
+      rest.lerp(w.copy(way).applyQuaternion(this.skeleton.joints.hips.turn), 0.8 * (1 - front * this.skeleton.kneel)).normalize();
+    }
     if (this.fresh) {
       this.fresh = false;
       end.copy(rest).multiplyScalar(long).add(joint.at);
@@ -119,7 +123,7 @@ class Link {
       // On top of her thigh, most of the way to the knee, seen from where the cloth starts.
       v.copy(thigh.at).sub(joint.at).applyQuaternion(back).addScaledVector(leg, 0.36);
       w.set(out.x, 1, out.z).addScaledVector(leg, -(out.x * leg.x + leg.y + out.z * leg.z)).normalize();
-      v.addScaledVector(w, 0.12);
+      v.addScaledVector(w, 0.12 + 0.025 * this.skeleton.kneel);
       const need = v.angleTo(DOWN) - hang;
       v.y = 0;
       const beside = v.lengthSq() < 1e-4 ? 0 : v.angleTo(out);

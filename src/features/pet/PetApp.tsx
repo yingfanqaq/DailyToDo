@@ -8,7 +8,7 @@ import { MOOD_FACES } from "../../components/duo/Girl";
 import { type Cue, type Line, linesFor, pauseAfter, type Who } from "../../components/duo/lines";
 import { SpokenLine } from "../../components/duo/SpokenLine";
 import { useCouple, useMoment, useOutfit } from "../../components/duo/useOutfit";
-import { baseOf, girlOf, isModel, isSolo, placed, placesOf } from "../../components/duo/cast";
+import { baseOf, girlOf, isModel, isSolo, isTheatrePair, placed, placesOf } from "../../components/duo/cast";
 import { useFigureSwitch } from "../../components/duo/FigureSwitch";
 import { movesFor } from "../../components/duo/rig/cues";
 import type { MotionName } from "../../components/duo/rig/motions";
@@ -29,6 +29,7 @@ import { PetFigure } from "./PetFigure";
 import { petLayout } from "./petLayout";
 import { dragWindow, getPetVisibleBounds, onPetBounds, onPetDropped, onWindowMove, setPetOpen, showMain, useDesktopPointer, type VisibleBounds, windowDropped } from "./petWindow";
 import { PetPlayMenu } from "./PetPlayMenu";
+import { gestureOf } from "../../components/duo/rig/gestures";
 import { styles, type Activity } from "./petPlay";
 import { usePetGestures, type PetGestures } from "./usePetGestures";
 
@@ -42,12 +43,13 @@ interface Fit {
   headroom: number;
 }
 const PAIR: Fit = { scale: 0.135, margin: 58, headroom: 200 };
+const LITTLE: Fit = { scale: 0.135, margin: 82, headroom: 184 };
 /** On her own there is room for more of her, and for hair that reaches far out. */
 const SOLO: Fit = { scale: 0.16, margin: 96, headroom: 242 };
 /** A model is as tall as a grown-up. */
 const MODEL: Fit = { scale: 0.135, margin: 104, headroom: 304 };
 const MODELS: Fit = { scale: 0.135, margin: 84, headroom: 282 };
-const fitOf = (couple: string): Fit => (isModel(couple) ? (isSolo(couple) ? MODEL : MODELS) : isSolo(couple) ? SOLO : PAIR);
+const fitOf = (couple: string): Fit => (isModel(couple) ? (isSolo(couple) ? MODEL : MODELS) : isSolo(couple) ? SOLO : isTheatrePair(couple) ? LITTLE : PAIR);
 /** From one girl to the other. */
 const APART = 104;
 const MIN_PET_SCALE = 0.55;
@@ -60,6 +62,7 @@ const HOUR = 3_600_000;
 const DOZE_AFTER = 5 * 60_000;
 const QUIET_KEY = "dailytodo.petQuietUntil";
 const ENERGY_KEY = "dailytodo.petEnergyAsked";
+const AI_CHAT_KEY = "dailytodo.petAiChatAt";
 
 const remembered = (key: string) => {
   try {
@@ -87,7 +90,8 @@ function makeTroupe(couple: string, who: Who[]) {
   const cast = castOf(couple, who);
   const walk = { sheena: motionValue(0), mimi: motionValue(0) };
   const reach = (w: Who): [number, number] => [(margin - home[w]) / scale, (right - home[w]) / scale];
-  return { cast, home, walk, director: new Director({ cast, room: { sheena: reach("sheena"), mimi: reach("mimi") }, apart: APART / scale, close: isModel(couple) ? 500 : 610 }) };
+  const close = isModel(couple) ? 500 : isTheatrePair(couple) ? 710 : 610;
+  return { cast, home, walk, director: new Director({ cast, room: { sheena: reach("sheena"), mimi: reach("mimi") }, apart: APART / scale, close }) };
 }
 
 /** What is in the bubble: a passing remark, a question of their own, or the whole panel. */
@@ -125,7 +129,10 @@ export function PetApp() {
 
   const [talk, setTalk] = useState<Talk | null>(null);
   const [speaker, setSpeaker] = useState<Who | null>(null);
+  const [generating, setGenerating] = useState(false);
+  const request = useRef({ busy: false, turn: 0 });
   const [faces, setFaces] = useState<Partial<Record<Who, Expression>>>({});
+  const [chosenFaces, setChosenFaces] = useState<Partial<Record<Who, Expression>>>({});
   /** Set while they are off their feet: how far, and whether they are on the way down. */
   const [offset, setOffset] = useState({ x: 0, y: 0, falling: false });
   const bounds = useMotionValue<VisibleBounds>({
@@ -163,6 +170,7 @@ export function PetApp() {
   // --- talking ---------------------------------------------------------------------------
 
   const hush = useCallback(() => {
+    request.current.turn++;
     timers.current.forEach((t) => window.clearTimeout(t));
     timers.current = [];
     setFaces({});
@@ -171,9 +179,9 @@ export function PetApp() {
   }, []);
 
   const speak = useCallback(
-    (cue: Cue, about: Who, react: Partial<Record<Who, Expression>> = {}) => {
+    (cue: Cue, about: Who, react: Partial<Record<Who, Expression>> = {}, dialogue?: Line[]) => {
       const by = placed(live.current.moment.couple, about);
-      const lines = linesFor(cue, by, live.current.moment);
+      const lines = dialogue ?? linesFor(cue, by, live.current.moment);
       if (lines.length === 0) return;
       hush();
       setFaces(react);
@@ -227,7 +235,51 @@ export function PetApp() {
     setNow(Date.now());
     setTalk({ kind: "panel", by });
   };
-  const closePlay = useCallback(() => setTalk((t) => t?.kind === "play" ? null : t), []);
+  const closePlay = useCallback(() => {
+    request.current.turn++;
+    setTalk((t) => t?.kind === "play" ? null : t);
+  }, []);
+  const improvise = useCallback(async (by: Who, automatic: boolean) => {
+    const slot = request.current;
+    if (slot.busy) return;
+    const { settings: current } = useAppStore.getState();
+    const react = { sheena: "smile", mimi: "beam" } as const;
+    if (automatic) {
+      const now = Date.now();
+      if (!current.petAiLines || now - Number(remembered(AI_CHAT_KEY)) < HOUR / 2) return speak("talk", by, react);
+      remember(AI_CHAT_KEY, String(now));
+      // Fail closed if persistent storage isn't available.
+      if (remembered(AI_CHAT_KEY) !== String(now)) return speak("talk", by, react);
+    }
+    const turn = ++slot.turn;
+    const origin = live.current.talk;
+    slot.busy = true;
+    setGenerating(true);
+    let dialogue: Line[] | undefined;
+    try {
+      const lines = await dataClient.aiPetLines({ couple: baseOf(couple), who: by, automatic });
+      const other = by === "sheena" ? "mimi" : "sheena";
+      const duet = !mochi && cast.includes(other);
+      if (lines.length === (duet ? 2 : 1)) {
+        dialogue = lines.map(({ ja, zh }, i) => ({ who: i === 0 ? by : other, ja, zh }));
+      }
+    } catch {
+      // Never put a provider's raw error in a desktop bubble.
+    } finally {
+      slot.busy = false;
+      setGenerating(false);
+    }
+    const s = useAppStore.getState();
+    if (turn !== slot.turn || live.current.talk !== origin || dragging.current || document.hidden ||
+        s.settings.desktopPet !== current.desktopPet || s.settings.companionStyle !== current.companionStyle) return;
+    if (automatic && (!s.settings.petAiLines || s.settings.petChatter === "quiet" || s.timer?.startedAt ||
+        s.agentRunning || s.inlineReply || Date.now() < spoken.current.quietUntil || Date.now() - movedAt.current > 120_000)) return;
+    if (!automatic) {
+      closePlay();
+      if (!dialogue) s.pushToast({ tone: "error", message: "没生成新台词，先用预设台词。请检查 AI 快速模型设置。" });
+    }
+    speak("talk", by, react, dialogue);
+  }, [couple, cast, mochi, closePlay, movedAt, speak]);
   const close = useCallback(() => {
     setTalk(null);
     useAppStore.getState().clearInlineReply();
@@ -306,9 +358,11 @@ export function PetApp() {
   useEffect(() => {
     closePlay();
     hush();
+    setChosenFaces({});
     encore.current = false;
     setMochiMove(null);
     return () => {
+      request.current.turn++;
       window.clearTimeout(mochiTimer.current);
       timers.current.forEach((id) => window.clearTimeout(id));
     };
@@ -327,6 +381,20 @@ export function PetApp() {
     playSfx("tap");
     perform(by, move);
   };
+
+  const showExpression = (by: Who, face?: Expression) => {
+    setChosenFaces((current) => ({ ...current, [by]: face }));
+    if (who.length === 1) closePlay();
+  };
+
+  // Keep both choices live while the menu is open. Dialogue has its own
+  // timers and should never clear the other girl's expression mid-selection.
+  const choosingFaces = talk?.kind === "play";
+  useEffect(() => {
+    if (choosingFaces || !(chosenFaces.sheena || chosenFaces.mimi)) return;
+    const id = window.setTimeout(() => setChosenFaces({}), 4300);
+    return () => window.clearTimeout(id);
+  }, [choosingFaces, chosenFaces]);
 
   const holdPet = (by: Who) => {
     if (dragging.current || (talk && talk.kind !== "line")) return;
@@ -573,11 +641,13 @@ export function PetApp() {
         playSfx("reply");
       } else if (maySpeak("chat", state)) {
         spoken.current.chat = at;
-        speak("talk", "mimi", { sheena: "soft", mimi: "beam" });
+        if (s.settings.petAiLines && !document.hidden) {
+          void improvise(cast === "sheena" ? "sheena" : "mimi", true);
+        } else speak("talk", "mimi", { sheena: "soft", mimi: "beam" });
       }
     }, 20_000);
     return () => window.clearInterval(id);
-  }, [initialized, movedAt, speak, director]);
+  }, [initialized, movedAt, speak, director, improvise, cast]);
 
   useEffect(() => {
     if (talk?.kind !== "plan") return;
@@ -640,7 +710,7 @@ export function PetApp() {
     }
   };
 
-  const face = (g: Who): Expression => faces[g] ?? troupe.cast[g]?.face ?? MOOD_FACES[mood][g];
+  const face = (g: Who): Expression => chosenFaces[g] ?? faces[g] ?? troupe.cast[g]?.face ?? MOOD_FACES[mood][g];
 
   // The bubble is over whoever speaks, clamped inside the on-screen portion of the window.
   const zoom = clampPetScale(settings.petScale ?? 1);
@@ -706,6 +776,10 @@ export function PetApp() {
                   {talk?.kind === "line" && (mochi ? <p className="text-sm text-ink">{talk.line.zh}</p> : <SpokenLine line={talk.line} />)}
                   {talk?.kind === "play" && (
                     <PetPlayMenu key={near} name={mochi ? settings.mascotName : girlOf(couple, near).name} style={playStyle(near)}
+                      greeting={mochi ? undefined : gestureOf(girlOf(couple, near).art).title}
+                      expressions={mochi || isModel(couple) ? undefined : who.map((w) => ({ who: w, name: girlOf(couple, w).name, face: chosenFaces[w] }))}
+                      onExpression={showExpression}
+                      onImprovise={() => void improvise(near, false)} generating={generating}
                       onChoose={(move) => chooseMove(near, move)} onReact={(move) => perform(near, move)} onClose={closePlay} />
                   )}
                   {(talk?.kind === "plan" || (panel && !answering)) && <PetAsk {...question} onChoose={(c) => void choose(c)} />}
@@ -774,6 +848,7 @@ export function PetApp() {
                 scale={scale}
                 outfit={outfit}
                 expression={face(actor.who)}
+                preferExpression={!!chosenFaces[actor.who]}
                 talking={speaker === actor.who}
                 hearts={hearts.filter((h) => h.who === actor.who)}
                 gestures={gestures(actor.who)}

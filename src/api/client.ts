@@ -170,6 +170,7 @@ export interface DataClient {
 
   aiProposeDayPlan(planDate: string, mode: "plan" | "disruption", userPrompt: string): Promise<AiPlanResponse>;
   aiParseHabitBatch(userText: string): Promise<AiHabitBatchResponse>;
+  aiPetLines(input: { couple: string; who: "sheena" | "mimi"; automatic: boolean }): Promise<Array<{ ja: string; zh: string }>>;
   aiDraftDailyJournal(entryDate: string): Promise<string>;
   aiGeneratePeriodReview(periodType: "week" | "month"): Promise<AiReviewRecord>;
 

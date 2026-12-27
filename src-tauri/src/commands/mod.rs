@@ -718,6 +718,15 @@ pub async fn ai_propose_day_plan_cmd(
 }
 
 #[tauri::command]
+pub async fn ai_pet_lines_cmd(
+    state: State<'_, AppState>,
+    input: ai::pet::Request,
+) -> CmdResult<Vec<ai::pet::Line>> {
+    let chat = with_conn(&state, |c| ai::pet::prepare(c, input))?;
+    ai::pet::generate(chat).await
+}
+
+#[tauri::command]
 pub async fn ai_parse_habit_batch_cmd(
     state: State<'_, AppState>,
     user_text: String,

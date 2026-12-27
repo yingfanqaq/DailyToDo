@@ -1,7 +1,10 @@
 import { type Held, hold, inner, mix, type Motion, on, outer, type Prop, type Self, sideOf, type Timing } from "./making";
 import { clamp, curve, type Sketch, smooth, wave } from "./pose";
-import { OWN, snack } from "./signature";
+import { cradle, OWN, snack } from "./signature";
+import { gestureOf, greeting, mug, straighten } from "./gestures";
 import { SINGER } from "./singer";
+import { isTheatre } from "./skin";
+import { bookAt, reading, readingGaze } from "./reading";
 
 export type { Held, Motion, Prop, Self, Timing };
 
@@ -100,17 +103,14 @@ export const walking = (gait: Gait): Motion => ({ length: gait.length, stride: g
 
 const sitting = (t: number, me: Self, hz = 0.2): Sketch => {
   const s = wave(t, mix(me, 0.1, 0.16));
-  const tap = 5 * mix(me, 0.8, 1.2);
+  const solo = me.art === "mahoro2d";
+  const breath = 0.5 + 0.5 * wave(t, hz);
+  const folded = me.art === "mei" || me.art === "touko" || me.art === "mai" || me.art === "airi";
+  const lap = gestureOf(me.art ?? me.who).lap(t);
   return {
-    hipY: 352,
-    bend: 1.6 * s,
-    tilt: 0.8 * s,
-    headTilt: 2.4 * s,
-    breath: 0.5 + 0.5 * wave(t, hz),
-    arms: { k: 1, x: 40, y: 905 + 3 * wave(t, hz) },
-    // Feet out in front, tapping against each other.
-    l: { x: 26 + tap * wave(t, 0.4), y: 4, t: 20 + 2.4 * tap * wave(t, 0.4) },
-    r: { x: 26 - tap * wave(t, 0.4), y: 4, t: 20 - 2.4 * tap * wave(t, 0.4) }
+    ...lap, hipY: solo ? 350 : folded ? 405 : 415, kneel: 1, skirt: solo ? 0.12 : 0.065,
+    bend: (lap.bend ?? 0) + 1.3 * s, hipX: 3 * s, headTilt: (lap.headTilt ?? 0) + mix(me, 1.6, 3.2) * s, breath,
+    legs: solo ? { x: -9, y: -3, t: 7 } : { x: 6, y: -4, t: 5 }
   };
 };
 
@@ -132,17 +132,17 @@ export const MOTIONS = {
     }
   },
 
-  /** Straighten the collar with both hands, then check it and nod. */
+  /** Straighten a collar or tie, then check it and nod. */
   collar: {
     length: 3,
     once: true,
     face: { sheena: "calm", mimi: "soft" },
     draw: (t, me) => {
-      const k = hold(t, 2.25, 0.52, 0.52);
-      const smoothOut = curve(t, [[0.55, 0], [1, 1], [1.28, 0.25], [1.78, 1]]);
+      const { k, L, R } = straighten(t, me);
+      const hand = (h: typeof L) => h ? { k: 1, x: 30 + (31 + h.x) * h.k, y: 918 - (273 - h.y) * h.k, w: -10 * h.k } : undefined;
       return on(me.stance(t, me), {
         headNod: 0.58 * k + 0.29 * hold(t - 2.25, 0.52, 0.2, 0.3), gaze: 1 - k,
-        arms: { k: 1, x: 25 + (38 + 56 * smoothOut) * k, y: 918 - (298 - 34 * smoothOut) * k, w: -10 * k }
+        L: hand(L), R: hand(R)
       });
     }
   },
@@ -222,21 +222,10 @@ export const MOTIONS = {
   },
 
   wave: {
-    length: 2.3,
+    length: 2.8,
     once: true,
     face: { mimi: "beam", sheena: "soft" },
-    draw: (t, me) => {
-      const k = hold(t, 2.3);
-      const shake = wave(t, mix(me, 1.9, 2.6));
-      const s = sideOf(me);
-      return on(me.stance(t, me), {
-        hipX: 12 * s * k,
-        bend: -5 * s * k + 1.2 * shake * k,
-        headTilt: -6 * s * k,
-        y: -10 * Math.max(0, me.pep) * Math.abs(shake) * k,
-        [outer(me)]: { k: 0, a: 16 + 92 * k, e: 44 * k + 24 * shake * k, w: 16 * shake * k, z: t > 0.2 && t < 2.05 ? 1 : 0 }
-      });
-    }
+    draw: greeting
   },
 
   /** A small gesture while she says something. */
@@ -332,13 +321,13 @@ export const MOTIONS = {
     draw: (t, me) => {
       const sink = curve(t, [[0, 0.55], [4.6, 1], [5, 0.35], [6.4, 0.6], [11, 0.55]]);
       const side = me.to || (me.who === "mimi" ? 1 : -1);
-      return on(sitting(t, me, 0.13), {
-        bend: side * (3 + 3.4 * sink),
-        headTilt: side * (5 + 9 * sink),
-        headNod: 0.35 + 0.5 * sink,
+      const rest = sitting(t * 0.35, me, 0.38);
+      return on(rest, {
+        bend: (rest.bend ?? 0) * 0.6 + side * (3 + 3.4 * sink),
+        headTilt: (rest.headTilt ?? 0) + side * (5 + 9 * sink),
+        headNod: (rest.headNod ?? 0) * 0.4 + 0.35 + 0.5 * sink,
         headY: 10 * sink,
-        gaze: 0,
-        arms: { k: 1, x: 30, y: 918 }
+        gaze: 0
       });
     }
   },
@@ -523,41 +512,22 @@ export const MOTIONS = {
 
   /** Reading while you work. */
   read: {
-    eyes: () => [0, 0.95],
+    follow: readingGaze,
     length: 12,
     calm: true,
     face: { mimi: "calm", sheena: "calm" },
-    draw: (t, me) => {
-      const turnPage = curve(t, [[6, 0], [6.4, 1], [6.9, 0]]);
-      return on(sitting(t, me), {
-        headNod: 0.46 + 0.05 * wave(t, 0.25),
-        headTurn: 0.14 * wave(t, 0.17),
-        gaze: 0.15,
-        L: { k: 1, x: 104, y: 838 + 3 * wave(t, 0.2) },
-        R: { k: 1, x: 104 - 90 * turnPage, y: 838 - 96 * turnPage + 3 * wave(t, 0.2) }
-      });
-    },
-    held: (t) => ({ what: "book", x: 0, y: 822 + 3 * wave(t, 0.2), size: 262, over: true })
+    draw: (t, me) => on(sitting(t, me), reading(t, me, true)),
+    held: (t, me) => bookAt(t, me, true)
   },
 
   /** The same on her feet, for the window at the top of the page. */
   study: {
-    eyes: () => [0, 0.95],
+    follow: readingGaze,
     length: 12,
     calm: true,
     face: { mimi: "calm", sheena: "calm" },
-    draw: (t, me) => {
-      const turnPage = curve(t, [[6, 0], [6.4, 1], [6.9, 0]]);
-      return on(me.stance(t, me), {
-        y: 0,
-        headNod: 0.4 + 0.05 * wave(t, 0.25),
-        headTurn: 0.14 * wave(t, 0.17),
-        gaze: 0.2,
-        L: { k: 1, x: 104, y: 800 + 3 * wave(t, 0.2) },
-        R: { k: 1, x: 104 - 90 * turnPage, y: 800 - 96 * turnPage + 3 * wave(t, 0.2) }
-      });
-    },
-    held: (t) => ({ what: "book", x: 0, y: 782 + 3 * wave(t, 0.2), size: 262, over: true })
+    draw: (t, me) => on(me.stance(t, me), { y: 0, ...reading(t, me, false) }),
+    held: (t, me) => bookAt(t, me, false)
   },
 
   /** Asleep on her feet, or on her friend's shoulder. */
@@ -581,20 +551,20 @@ export const MOTIONS = {
     once: true,
     face: { mimi: "soft", sheena: "soft" },
     draw: (t, me) => {
-      const k = hold(t, 6, 0.6, 0.5);
-      const sip = curve(t, [[1.2, 0], [1.8, 1], [2.9, 1], [3.5, 0]]);
+      const { k, x, y, support, sip } = mug(t, me);
+      const base = support === "base";
       return on(me.stance(t, me), {
         headNod: (0.2 - 0.3 * sip) * k,
         headTilt: 3 * wave(t, 0.2) * k,
         gaze: 1 - 0.6 * k,
         breath: 0.5 + 0.5 * wave(t, 0.3),
-        arms: { k: 1, a: 16, x: 24 + 26 * k, y: 922 - (182 + 132 * sip) * k, z: k > 0.7 ? 1 : 0 }
+        L: support === "free" ? undefined : cradle((base ? 48 : 53) - x, y + (base ? 118 : 91), base ? -55 - 19 * sip : -66 - 16 * sip, 1),
+        R: cradle(x + 69, y + 76, -65 - 20 * sip, 1)
       });
     },
-    held: (t) => {
-      const k = hold(t, 6, 0.6, 0.5);
-      const sip = curve(t, [[1.2, 0], [1.8, 1], [2.9, 1], [3.5, 0]]);
-      return k < 0.1 ? null : { what: "cocoa", x: 6, y: 896 - (190 + 132 * sip) * k, size: 146 * (0.4 + 0.6 * k), over: k > 0.7 };
+    held: (t, me) => {
+      const { x, y, k } = mug(t, me);
+      return k < 0.1 ? null : { what: "cocoa", x, y, size: (isTheatre(me.art) ? 114 : 146) * (0.4 + 0.6 * k), over: true };
     }
   },
 
@@ -610,10 +580,18 @@ export const MOTIONS = {
   look: {
     length: 3.3,
     once: true,
+    follow: (t, me) => me.art === "adachi" ? [-0.85 + 0.25 * wave(t, 0.31), -0.86 * hold(t, 3.3, 1.23, 1.25)] : undefined,
     face: { mimi: "beam", sheena: "ponder" },
     draw: (t, me) => {
       const k = hold(t, 3.3, 0.4, 0.45);
       const scan = curve(t, [[0.4, 0], [1, -1], [2.1, 1], [2.8, 0]]);
+      if (me.art === "adachi") {
+        const up = hold(t - 0.61, 2.43, 0.83, 0.71);
+        return on(me.stance(t, me), {
+          headTurn: -0.46 * k - 0.17 * up, headTilt: 6 * up, headNod: -0.46 * up,
+          lean: -1.2 * k, gaze: 0, L: cradle(85, 841 - 43 * up, -35), R: { k: 0, a: 10, e: -10, z: 0 }
+        });
+      }
       return on(me.stance(t, me), {
         y: -12 * k,
         turn: 0.5 * scan * k,
@@ -775,6 +753,13 @@ export const MOTIONS = {
     face: { mimi: "beam", sheena: "soft" },
     draw: (t, me) => {
       const s = wave(t, 0.42);
+      if (isTheatre(me.art)) {
+        const k = hold(t, 4.8, 0.45, 0.55);
+        return on(me.stance(t, me), {
+          headTilt: me.to * (2 + s) * k, headTurn: me.to * 0.28 * k, gaze: 0.5,
+          headNod: me.art === "adachi" ? 0.32 * k : 0.04, arms: { k: 0, a: 9, e: -7, z: 0 }
+        });
+      }
       return on(me.stance(t, me), {
         hipX: 10 * s,
         headTilt: (me.to || 1) * (4 + 2 * wave(t, 0.21)),

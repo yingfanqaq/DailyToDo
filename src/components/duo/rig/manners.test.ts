@@ -3,6 +3,8 @@ import { COUPLES, type Figure, figureOf, girlOf, isModel, isSolo } from "../cast
 import type { Who } from "../lines";
 import { ModelActor } from "../model/actor";
 import { Actor } from "./actor";
+import { gestureOf } from "./gestures";
+import { poseOf } from "./pose";
 import { mannerOf, selfOf } from "./manners";
 import { motionOf } from "./motions";
 import type { Performer } from "./performer";
@@ -14,6 +16,23 @@ const GIRLS: Who[] = ["sheena", "mimi"];
 /** Everyone as she is on stage, built where there is a model, and drawn. */
 const FIGURES = [...new Set(Object.keys(COUPLES).flatMap((key) => (["3d", "2d"] as Figure[]).map((figure) => figureOf(key, figure))))];
 const PAIRS = FIGURES.filter((key) => !isSolo(key));
+
+it("gives all 19 roles their own hand positions at the same points in the action", () => {
+  const cast = Object.keys(COUPLES).flatMap((key) => (isSolo(key) ? (["mimi"] as const) : GIRLS).map((who) => {
+    const art = girlOf(figureOf(key, "2d"), who).art;
+    return selfOf(mannerOf(art, who), who, who === "sheena" ? 1 : -1, art);
+  }));
+  expect(cast).toHaveLength(19);
+  expect(new Set(cast.map((me) => gestureOf(me.art!).title)).size).toBe(cast.length);
+  for (const name of ["sit", "sleep", "read", "study", "wave", "collar", "cocoa"] as const) {
+    const motion = motionOf(name);
+    const paths = cast.map((me) => [0.16, 0.34, 0.5, 0.72, 0.87].flatMap((p) => {
+      const a = poseOf(motion.draw(motion.length * p, me));
+      return [a.La, a.Le, a.Lw, a.Lx, a.Ly, a.Ra, a.Re, a.Rw, a.Rx, a.Ry].map(Math.round);
+    }).join());
+    expect(new Set(paths).size, name).toBe(cast.length);
+  }
+});
 
 describe("little scenes", () => {
   const stage = (couple: string) => ({

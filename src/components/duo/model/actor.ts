@@ -55,6 +55,23 @@ export class ModelActor extends Performer<Move> {
     this.moved = (this.x - from) / PER_METRE;
     const { target, seen, wind } = this;
     poseOf(this.motion.draw(this.t, this.self), target);
+    const reaction = this.reaction;
+    if (reaction) {
+      const { shift = 0, turn = 0, nod = 0, tilt = 0, left = 0, right = 0 } = reaction;
+      target.nr += tilt;
+      target.np += 22 * nod;
+      target.nw += 35 * turn;
+      if (this.name !== "hold" && this.name !== "hug" && !this.motion.front) {
+        target.hx += shift / 1000;
+        target.br -= 0.16 * shift;
+        if (!this.motion.carried) {
+          target.Lx += left / 480;
+          target.Rx += right / 480;
+          target.Lex += left / 60;
+          target.Rex += right / 60;
+        }
+      }
+    }
     const { gaze } = target;
     target.nw += seen.x * 32 * gaze;
     target.np += seen.y * 17 * gaze;

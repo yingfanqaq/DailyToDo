@@ -1,13 +1,16 @@
 import { type MutableRefObject, useEffect, useMemo, useRef, useState } from "react";
-import { type Expression, Face } from "../Face";
+import { type Expression, Face, Tears } from "../Face";
 import { useGaze } from "../gaze";
 import { Actor } from "./actor";
 import { join } from "./clock";
-import { type Frame, type Layer, onArrival, Painter } from "./gl";
+import { mug } from "./gestures";
+import { type Frame, imageOf, type Layer, onArrival, Painter } from "./gl";
 import { LiveFace } from "./live";
 import type { Performer } from "./performer";
+import { debugPivots as defaultPivots, drawPivots, handPicture, mouthAt } from "./puppetMotion.mjs";
 import { dress, PROPS_PICTURE } from "./rigs";
 import { GROUND, MIDDLE, type Skin } from "./skin";
+import { type EyeDrive } from "../EyeRig";
 
 /** The area of the drawing a canvas shows: room for raised arms, jumps and swinging hair. */
 const FRAME: Frame = [-120, -190, 1264, 1750];
@@ -40,15 +43,19 @@ export function useActor(make: () => Actor): Actor {
  * between, so that hands can go in front of it. She stands on the bottom middle of the
  * element around her; `scale` is screen pixels per pixel of the drawing.
  */
-export function Puppet({ actor, couple, outfit, expression, talking = false, scale, shadow = false, rates = RATES, frameRef }: {
+export function Puppet({ actor, couple, outfit, expression, preferExpression = false, talking = false, scale, shadow = false, rates = RATES, frameRef, debugPivots = defaultPivots }: {
   actor: Actor;
   /** Which couple she is one of; the first one if left out. */
   couple?: string;
   outfit: string;
   expression: Expression;
+  /** A face chosen by hand takes priority over the movement's own mood. */
+  preferExpression?: boolean;
   talking?: boolean;
   scale: number;
   shadow?: boolean;
+  /** Overlay both actual bone chains in drawing space. */
+  debugPivots?: boolean;
   rates?: [calm: number, lively: number];
   /** Runs after each drawn frame, for whatever has to go along with her. */
   frameRef?: MutableRefObject<((actor: Performer) => void) | null>;
@@ -57,24 +64,43 @@ export function Puppet({ actor, couple, outfit, expression, talking = false, sca
   const worn = useMemo(() => dress(couple, who, outfit), [couple, who, outfit]);
   const back = useRef<HTMLCanvasElement>(null);
   const front = useRef<HTMLCanvasElement>(null);
+  const guides = useRef<HTMLCanvasElement>(null);
   const face = useRef<SVGSVGElement>(null);
+  const drive: EyeDrive = useRef(null);
   const shade = useRef<HTMLDivElement>(null);
-  const live = useRef({ talking, rates, scale, expression });
-  live.current = { talking, rates, scale, expression };
+  const live = useRef({ talking, rates, scale, expression, preferExpression });
+  live.current = { talking, rates, scale, expression, preferExpression };
   const [failed, setFailed] = useState(false);
+  const repaintStill = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    repaintStill.current?.();
+  }, [expression, scale]);
+
+  // A still puppet has no animation tick to repaint a newly enabled guide.
+  useEffect(() => {
+    if (guides.current) drawPivots(guides.current, worn.skin.pivots, FRAME);
+  }, [debugPivots, worn, scale]);
 
   const eyes = useRef<SVGGElement>(null);
-  useGaze(eyes, { x: actor.self.to * 0.85, y: 0.06 }, (x, y) => {
+  useGaze(eyes, { x: actor.self.to * (worn.skin.head.live ? 0.85 : 0.42), y: 0.06 }, (x, y) => {
     actor.look = { x, y };
   });
 
   useEffect(() => {
-    const { skin, head, body } = worn;
+    const { skin, head, body, torso = body } = worn;
+    const tone = outfit === "uniform" ? actor.art : "";
+    const palm = handPicture(tone, false), raised = handPicture(tone, true);
+    imageOf(palm);
+    imageOf(raised);
+    if (PROPS_PICTURE) imageOf(PROPS_PICTURE);
     /** Her own face, if she was taken apart; everyone else has one drawn in between the canvases. */
     const own = skin.head.live ? new LiveFace(actor.art) : null;
     if (own) skin.live = own;
     const f = front.current?.getContext("2d");
     if (!back.current || !f) return;
+    // A reused slot may still contain the previous actor's hand or prop.
+    f.clearRect(0, 0, f.canvas.width, f.canvas.height);
     const canvas = back.current;
     let painter: Painter;
     try {
@@ -86,6 +112,7 @@ export function Puppet({ actor, couple, outfit, expression, talking = false, sca
     let shown = "";
     let high = -1;
     let last = 0;
+    let seconds = actor.who === "mimi" ? 0.91 : 0;
     const gaze = { x: 0, y: 0 };
     /** How far her eyes still have to go. */
     const astray = () => {
@@ -95,6 +122,7 @@ export function Puppet({ actor, couple, outfit, expression, talking = false, sca
 
     /** Her shadow stays on the ground and gets smaller when she jumps. */
     const lower = () => {
+      if (guides.current) drawPivots(guides.current, skin.pivots, FRAME);
       const up = Math.min(1, Math.max(0, actor.height / -260));
       if (!shade.current || up === high) return;
       high = up;
@@ -105,44 +133,67 @@ export function Puppet({ actor, couple, outfit, expression, talking = false, sca
       const { L, R } = actor.arms;
       const { held } = actor;
       const cape = skin.body.cape;
-      const arm = (side: "L" | "R"): Layer[] => [
-        [`bag${side}`, body],
-        [`arm${side}`, body]
-      ];
-      const props: Layer[] = held && PROPS_PICTURE ? [["prop", PROPS_PICTURE]] : [];
+      const arm = (side: "L" | "R", section: "upper" | "lower" | "both"): Layer[] => {
+        const limb = `arm${side}` as const;
+        const layers: Layer[] = [];
+        if (section !== "lower") layers.push([limb, body, 1, undefined, "upper"]);
+        if (section !== "upper") {
+          if (skin.parts[`bag${side}`]) layers.push([`bag${side}`, body]);
+          // The palm extends under the cuff, hiding the cut end of the wrist.
+          const high = actor.name === "highfive" || actor.name === "slap";
+          const outward = (side === "L" ? 1 : -1) * skin.arms[side]!.r2;
+          const open = (high && side === "R") || (actor.name === "wave" && outward > 1.9);
+          layers.push([limb, open ? raised : palm, 1, undefined, "hand"], [limb, body, 1, undefined, "forearm"]);
+        }
+        return layers;
+      };
+      const props: Layer[] = held && PROPS_PICTURE ? [["prop", PROPS_PICTURE, actor.propOpacity]] : [];
+      const overHair = actor.art === "mei" || (held?.over && held.what !== "book");
       const behind = (z: number) => z < -0.5 || (cape && z < 0.5);
-      const before = (z: number) => !behind(z) && z < 0.5;
+      const aboveFace = (z: number) => !behind(z) && (actor.art === "mei" || (z > 0.5 && held?.what !== "lamp" && held?.what !== "book"));
+      const before = (z: number) => !behind(z) && !aboveFace(z);
+      const underCape = (side: "L" | "R", z: number) => behind(z) ? arm(side, "both") : cape ? arm(side, "upper") : [];
       const under: Layer[] = [
         ["back", head],
         ["tailL", head],
         ["tailR", head],
-        ...(behind(L) ? arm("L") : []),
-        ...(behind(R) ? arm("R") : []),
+        ...underCape("L", L),
+        ...underCape("R", R),
         ["legL", body],
         ["legR", body],
-        ["torso", body],
-        ...(held && !held.over ? props : []),
-        ...(before(L) ? arm("L") : []),
-        ...(before(R) ? arm("R") : []),
+        ["torso", torso],
+        ...(!cape && !behind(L) ? arm("L", "upper") : []),
+        ...(!cape && !behind(R) ? arm("R", "upper") : []),
+        ...(!cape ? [["torso", torso, 1, undefined, "collar"] as Layer] : []),
+        ...(!overHair ? props : []),
+        ...(before(L) ? arm("L", "lower") : []),
+        ...(before(R) ? arm("R", "lower") : []),
         ...(own ? faceOf(own, skin, head) : []),
         ["front", head],
         ["hat", body],
         ...CROWN.map((part): Layer => [part, head])
       ];
-      const over: Layer[] = [...(held?.over ? props : []), ...(L > 0.5 ? arm("L") : []), ...(R > 0.5 ? arm("R") : [])];
+      const over: Layer[] = [
+        ...(overHair ? props : []),
+        ...(aboveFace(L) ? arm("L", "lower") : []),
+        ...(aboveFace(R) ? arm("R", "lower") : [])
+      ];
       painter.pose();
-      if (own) {
+      if (own && live.current.expression !== "cry") {
         painter.paint([...under, ...over]);
         lower();
         frameRef?.current?.(actor);
         return;
       }
       // What is in front of her face is rare, so it is copied from the same canvas.
-      const covering = over.length > 0 && painter.paint(over);
+      const covering = !own && over.length > 0 && painter.paint(over);
       if (covering || !empty) f.clearRect(0, 0, f.canvas.width, f.canvas.height);
       if (covering) f.drawImage(canvas, 0, 0);
       empty = !covering;
-      painter.paint(under);
+      const ready = painter.paint(own ? [...under, ...over] : under);
+      if (face.current && face.current.style.visibility !== (ready ? "visible" : "hidden")) {
+        face.current.style.visibility = ready ? "visible" : "hidden";
+      }
       // Moving the face as a whole is cheap; anything that changes inside has it painted again.
       const [xx, xy, yx, yy, dx, dy] = skin.face;
       const { scale } = live.current;
@@ -160,13 +211,17 @@ export function Puppet({ actor, couple, outfit, expression, talking = false, sca
     if (calmly()) {
       // One still picture, as soon as there is something to draw.
       const still = () => {
-        own?.step(0, live.current.expression, { x: 0, y: 0 }, false);
+        const [x, y] = actor.glance ?? [0, 0];
+        own?.step(0, live.current.expression, { x, y }, false, 0, 1, -1, actor.name === "read" || actor.name === "study");
+        drive.current?.(0, live.current.expression, 0);
         actor.step(0, skin, false);
         draw();
       };
+      repaintStill.current = still;
       still();
       const stop = onArrival(still);
       return () => {
+        repaintStill.current = null;
         stop();
         painter.close();
       };
@@ -174,7 +229,14 @@ export function Puppet({ actor, couple, outfit, expression, talking = false, sca
     const run = (now: number) => {
       const dt = Math.min(0.1, Math.max(0, now - last) / 1000);
       last = now;
-      own?.step(dt, actor.mood ?? live.current.expression, gaze, live.current.talking, actor.wink);
+      const eyeOpen = actor.driver.eyes(dt);
+      seconds += dt;
+      const expression = live.current.expression;
+      const mood = live.current.preferExpression || expression === "cry" ? expression : actor.mood ?? expression;
+      const jaw = actor.name === "cocoa" ? 0.42 * mug(actor.motionTime, actor.self).sip : mouthAt(actor.name, actor.motionTime, mood, seconds);
+      actor.driver.params.ParamMouthOpenY = jaw;
+      own?.step(dt, mood, gaze, live.current.talking, actor.wink, eyeOpen, jaw, actor.name === "read" || actor.name === "study");
+      drive.current?.(dt, mood, actor.wink, eyeOpen, jaw, actor.name === "look" && actor.art === "adachi");
       actor.step(dt, skin, live.current.talking);
       const { x, y } = astray();
       const catchUp = 1 - Math.exp(-GLANCE * dt);
@@ -194,7 +256,7 @@ export function Puppet({ actor, couple, outfit, expression, talking = false, sca
       leave();
       painter.close();
     };
-  }, [actor, worn, frameRef]);
+  }, [actor, worn, outfit, frameRef]);
 
   const [x, y, w, h] = FRAME;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -216,14 +278,16 @@ export function Puppet({ actor, couple, outfit, expression, talking = false, sca
         ref={face}
         viewBox={FRAME.join(" ")}
         className="pointer-events-none absolute max-w-none overflow-visible"
-        style={{ ...box, transformOrigin: `${-x * scale}px ${-y * scale}px`, willChange: "transform" }}
+        style={{ ...box, visibility: "hidden", transformOrigin: `${-x * scale}px ${-y * scale}px`, willChange: "transform" }}
         aria-hidden
       >
         <g ref={eyes} className="duo-puppet">
-          {drawn && <Face couple={couple} who={who} expression={expression} talking={talking} />}
+          {drawn && <Face couple={couple} who={who} expression={expression} talking={talking} drive={drive} />}
+          {expression === "cry" && <Tears art={actor.art} head={worn.skin.head} />}
         </g>
       </svg>
       <canvas ref={front} {...(drawn ? size : { width: 1, height: 1 })} className="pointer-events-none absolute max-w-none" style={box} />
+      {debugPivots && <canvas ref={guides} data-pivots aria-hidden {...size} className="pointer-events-none absolute max-w-none" style={box} />}
     </>
   );
 }

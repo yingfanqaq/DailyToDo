@@ -1,10 +1,18 @@
 import { type Held, hold, inner, mix, type Motion, on, outer, type Prop, type Self, sideOf } from "./making";
 import { type ArmKey, clamp, curve, smooth, wave } from "./pose";
+import { lampGrip } from "./puppetMotion.mjs";
 
 type Hand = Partial<Record<ArmKey, number>>;
 
+function lampAt(t: number) {
+  const up = curve(t, [[1.3, 0], [2, 1], [3.9, 1], [4.6, 0]]);
+  return { up, y: 842 - 38 * up };
+}
+
 /** A hand at (x, y): outwards from the middle, and in front of the face unless told otherwise. */
 export const at = (x: number, y: number, z = 1): Hand => ({ k: 1, a: 16, x, y, z });
+/** Cuff position and hand angle from horizontal, positive down. */
+export const cradle = (x: number, y: number, w = 0, z = 0): Hand => ({ k: 0, a: 11, e: -6, w, z, cradle: 1, x, y });
 /** On her hip, elbow out. */
 export const HIP: Hand = { k: 0, a: 56, e: -106, w: -10 };
 /** In the pocket of her skirt. */
@@ -21,6 +29,7 @@ export const carried = (what: Prop, size: number, place: (t: number, me: Self) =
 /** Two bites of something good. */
 export function snack(whole: Prop, bitten: Prop): Motion {
   const biting = (t: number) => curve(t, [[0.7, 0], [1, 1], [1.4, 0], [2.6, 0], [2.9, 1], [3.3, 0]]);
+  const lift = (me: Self) => me.art === "yu" ? 169 : me.art === "mahoro2d" || me.art === "himari" ? 143 : 157;
   return {
     length: 5.4,
     once: true,
@@ -34,12 +43,12 @@ export function snack(whole: Prop, bitten: Prop): Motion {
         headTilt: 3 * wave(t, 0.5) * k,
         hipY: 5 * chew,
         gaze: 1 - 0.7 * k,
-        arms: { k: 1, a: 16, x: 24 + 34 * k, y: 922 - (262 + 42 * bite) * k, z: k > 0.7 ? 1 : 0 }
+        arms: cradle(80, 947 - (136 + lift(me) * bite) * k, -50 - 13 * bite, 1)
       });
     },
-    held: (t) => {
+    held: (t, me) => {
       const k = hold(t, 5.4, 0.45, 0.4);
-      return k < 0.1 ? null : { what: t < 1 ? whole : bitten, x: 0, y: 900 - (270 + 42 * biting(t)) * k, size: 150 * (0.4 + 0.6 * k), over: k > 0.7 };
+      return k < 0.1 ? null : { what: t < 1 ? whole : bitten, x: 0, y: 900 - (146 + lift(me) * biting(t)) * k, size: 150 * (0.4 + 0.6 * k), over: k > 0.7 };
     }
   };
 }
@@ -81,7 +90,10 @@ export const OWN = {
         headNod: -0.3 * Math.max(0, toss),
         hipX: -12 * s * hold(t, 2.3),
         gaze: 0.4,
-        [outer(me)]: { ...at(curve(t, [[0, 120], [0.42, 158], [0.8, 262], [1.2, 318], [2.1, 180]]), curve(t, [[0, 840], [0.42, 566], [0.8, 500], [1.2, 566], [2.1, 850]])), w: 24 * Math.max(0, toss) }
+        [outer(me)]: {
+          k: 0, z: 1, a: curve(t, [[0, 13], [0.44, 46], [0.96, 75], [1.35, 71], [2.2, 13]]),
+          e: curve(t, [[0, -9], [0.44, 107], [0.88, 80], [1.45, 49], [2.2, -9]]), w: 9 * toss
+        }
       });
     }
   },
@@ -508,14 +520,14 @@ export const OWN = {
         headTilt: -5 + 4 * slow,
         headTurn: -0.18,
         gaze: 0.2,
-        // The neck of the guitar is always on the left of the picture.
-        L: at(curve(t, [[0, 176], [0.6, 176], [0.72, 200], [1.25, 200], [1.36, 146], [1.9, 146], [2.02, 188], [2.6, 176]]), 800, 0),
-        R: at(158, 872 + 30 * wave(t, 1 / 0.65), 0),
+        instrument: 1,
+        L: cradle(curve(t, [[0, 154], [0.6, 154], [0.8, 171], [1.21, 171], [1.49, 129], [1.88, 129], [2.09, 163], [2.6, 154]]), 849, 17, 1),
+        R: cradle(148, 891 + 21 * wave(t, 1 / 0.65), 36, 1),
         l: { x: 10, t: 6 },
         r: { x: 14, y: -9 * beat, t: 18 * beat }
       });
     },
-    held: () => ({ what: "guitar", x: 6, y: 850, size: 590, turn: 11 })
+    held: () => ({ what: "guitar", x: 6, y: 884, size: 560, turn: 11 })
   },
 
   /** A song with a microphone, and one hand for the last row. */
@@ -551,15 +563,18 @@ export const OWN = {
     draw: (t, me) => {
       const k = hold(t, 4.4, 0.4, 0.45);
       const s = sideOf(me);
+      const swipe = curve(t, [[0, 0], [0.9, 0], [1.22, 1], [1.9, 0], [2.42, 0], [2.68, 1], [3.28, 0]]);
+      const check = hold(t - 1.58, 0.78, 0.28, 0.33);
       return on(me.stance(t, me), {
-        headNod: 0.42 * k,
-        headTilt: 4 * s * k,
+        headNod: 0.4 * k - 0.23 * check,
+        headTilt: (3 + 3 * swipe) * s * k,
+        headTurn: -0.23 * check * s,
         gaze: 0,
-        [outer(me)]: at(52, 744),
-        [inner(me)]: at(8 + 9 * wave(t, 2.3), 728 + 7 * wave(t, 4.6))
+        [outer(me)]: cradle(87, 832 - 12 * check - 7 * swipe, -42),
+        [inner(me)]: cradle(75 - 16 * swipe, 806 - 36 * swipe - 12 * check, -28 - 9 * swipe)
       });
     },
-    held: carried("phone", 178, (_, me) => ({ x: -26 * sideOf(me), y: 696, turn: -5 * sideOf(me) }), 4.4)
+    held: carried("phone", 160, (t, me) => ({ x: -5 * sideOf(me), y: 755 - 12 * hold(t - 1.58, 0.78, 0.28, 0.33), turn: -4 * sideOf(me) }), 4.4)
   },
 
   selfie: {
@@ -646,17 +661,23 @@ export const OWN = {
         headNod: -0.35 * away,
         headTilt: -4 * s * away,
         gaze: 1 - hold(t, 4.8),
-        [outer(me)]: at(curve(t, [[0, 120], [0.5, 128], [0.85, 300], [1.5, 170], [2.9, 200], [3.4, 246], [4.4, 180]]), curve(t, [[0, 850], [0.5, 520], [0.85, 610], [1.5, 860], [2.9, 760], [3.4, 610], [4.4, 800]]))
+        [outer(me)]: {
+          k: 0, z: 1,
+          a: curve(t, [[0, 15], [0.53, 38], [0.91, 96], [1.65, 16], [2.65, 23], [3.34, 71], [3.6, 47], [4.58, 14]]),
+          e: curve(t, [[0, -16], [0.53, 77], [0.89, 12], [1.65, 0], [2.65, 14], [3.32, 30], [3.58, 67], [4.58, -15]])
+        }
       });
     },
     held: (t, me) => {
       const s = sideOf(me);
       const u = clamp((t - 0.85) / 2.55);
       if (t < 0.12 || t > 4.6) return null;
-      // Before and after the flight it is in her hand.
-      const x = t < 0.85 ? curve(t, [[0, 120], [0.5, 136], [0.85, 310]]) : t > 3.4 ? curve(t, [[3.4, 256], [4.4, 190]]) : 310 - 54 * u + 215 * Math.sin(u * Math.PI);
-      const y = t < 0.85 ? curve(t, [[0, 830], [0.5, 490], [0.85, 590]]) : t > 3.4 ? curve(t, [[3.4, 590], [4.4, 780]]) : 590 - 330 * Math.sin(u * Math.PI * 1.5) * (1 - 0.35 * u) - 120 * u * (1 - u);
-      return { what: "boomerang", x: -s * x, y, size: 190 * hold(t, 4.8, 0.45, 0.4), turn: -s * (1800 * u + 30), over: true };
+      const arc = Math.sin(u * Math.PI);
+      return {
+        what: "boomerang", x: -s * (355 + 97 * arc), y: 938 - 476 * arc,
+        size: 154 * hold(t, 4.8, 0.45, 0.4), turn: -s * (1800 * u + 30), over: true,
+        toss: { hand: outer(me), free: smooth(u / 0.12) * smooth((1 - u) / 0.14) }
+      };
     }
   },
 
@@ -667,17 +688,18 @@ export const OWN = {
     face: { mimi: "soft", sheena: "soft" },
     draw: (t, me) => {
       const k = hold(t, 5, 0.5, 0.5);
-      const up = curve(t, [[1.3, 0], [2, 1], [3.9, 1], [4.6, 0]]);
+      const { up, y } = lampAt(t);
       return on(me.stance(t, me), {
         headNod: (0.32 - 0.72 * up) * k,
         headTilt: 5 * wave(t, 0.22) * k,
         headTurn: 0.4 * wave(t, 0.2, 0.8) * up,
         gaze: 1 - k,
         breath: 0.5 + 0.5 * wave(t, 0.2),
-        arms: at(70, 822 - 16 * up, 0)
+        hipX: 0, tilt: 0, bend: 0, turn: 0, lean: 0,
+        arms: cradle(lampGrip.palmX + lampGrip.inset, y + lampGrip.below, 0, 1)
       });
     },
-    held: carried("lamp", 250, (t) => ({ x: 0, y: 752 - 16 * curve(t, [[1.3, 0], [2, 1], [3.9, 1], [4.6, 0]]) }), 5)
+    held: (t) => t < 0.4 || t > 4.75 ? null : { what: "lamp", x: 0, y: lampAt(t).y, size: 2 * lampGrip.radius, fade: true }
   },
 
   /** The big scene of the play, for an audience of one. */

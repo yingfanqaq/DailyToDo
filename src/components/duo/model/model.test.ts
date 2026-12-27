@@ -16,6 +16,21 @@ const BUILT: [art: string, who: Who][] = [
   ...["adashima", "sakura", "watanare"].flatMap((key) => (["sheena", "mimi"] as const).map((who): [string, Who] => [COUPLES[key].girls[who].art, who]))
 ];
 const facing = (art: string, who: Who) => (art === "mahoro3d" ? 0 : who === "sheena" ? 1 : -1);
+
+it("retargets distinct wrist paths to the models without relying on playback speed", () => {
+  for (const name of ["wave", "sit", "sleep", "read", "study", "cocoa", "collar"] as const) {
+    const paths = BUILT.map(([art, who]) => {
+      const me = selfOf(mannerOf(art, who), who, facing(art, who), art);
+      const action = moveOf(name, art);
+      return [0.2, 0.47, 0.8].flatMap((phase) => {
+        const p = poseOf(action.draw(action.length * phase, me));
+        if (name === "read" || name === "study") expect(p.kneel, art).toBe(name === "read" ? 1 : 0);
+        return [p.Lx, p.Ly, p.Rx, p.Ry].map((x) => Math.round(x * 1000));
+      }).join();
+    });
+    expect(new Set(paths).size, name).toBe(BUILT.length);
+  }
+});
 const askedOf = ({ habits, seasons = [], focus, sleepy, arrive, cues = {} }: Manner) => [...[...habits, ...seasons.flatMap((s) => s.habits), ...focus, ...sleepy, ...Object.values(cues)].flat(), ...arrive];
 
 describe.each(BUILT)("%s", (art, who) => {
@@ -39,6 +54,17 @@ describe.each(BUILT)("%s", (art, who) => {
 
   it("smiles with a face the model has", () => {
     for (const look of Object.values(waysOf(art).looks ?? {})) for (const shape of Object.keys(look?.shape ?? {})) expect(SHAPES).toContain(shape);
+  });
+
+  it("rests on folded legs when seated, never during a normal step", () => {
+    for (const name of ["sit", "sleep"] as const) {
+      const pose = poseOf(moveOf(name, art).draw(1, me));
+      expect(pose.kneel).toBe(1);
+      expect(pose.hy).toBeGreaterThan(-0.8);
+      expect(pose.lp).toBeGreaterThan(140);
+      expect(pose.rp).toBe(pose.lp);
+    }
+    expect(poseOf(moveOf("walk", art).draw(0.2, me)).kneel).toBe(0);
   });
 });
 

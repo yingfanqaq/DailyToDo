@@ -100,6 +100,7 @@ export const tauriClient: DataClient = {
   aiProposeDayPlan: (planDate, mode, userPrompt) =>
     invoke("ai_propose_day_plan_cmd", { planDate, mode, userPrompt }),
   aiParseHabitBatch: (userText) => invoke("ai_parse_habit_batch_cmd", { userText }),
+  aiPetLines: (input) => invoke("ai_pet_lines_cmd", { input }),
   aiDraftDailyJournal: (entryDate) => invoke("ai_draft_daily_journal_cmd", { entryDate }),
   aiGeneratePeriodReview: (periodType) => invoke("ai_generate_period_review_cmd", { periodType }),
 
@@ -191,7 +192,7 @@ const DESKTOP_ONLY_METHODS = new Set<keyof DataClient>([
 
 const LOCAL_CHANGE = "app://changed";
 /** Calls that leave the data as it is. */
-const READS = /^(get|list|test|preview|export|on[A-Z])|^(agent(Portrait|Confirmations|Messages|Runs|ListThreads)|reviewQueue|routineHealth|weekBudget|companionState)$/;
+const READS = /^(get|list|test|preview|export|on[A-Z])|^(agent(Portrait|Confirmations|Messages|Runs|ListThreads)|reviewQueue|routineHealth|weekBudget|companionState|aiPetLines)$/;
 
 /** The app has two windows (the planner and the figures): after a change, one tells the other. */
 function announced(key: keyof DataClient) {

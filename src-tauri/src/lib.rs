@@ -145,6 +145,7 @@ pub fn run() {
             commands::import_data_v2_cmd,
             commands::ai_propose_day_plan_cmd,
             commands::ai_parse_habit_batch_cmd,
+            commands::ai_pet_lines_cmd,
             commands::ai_draft_daily_journal_cmd,
             commands::ai_generate_period_review_cmd,
             commands::ensure_day_initialized_cmd,

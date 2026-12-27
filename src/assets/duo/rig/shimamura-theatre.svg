@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="1280" viewBox="0 0 1280 800">
+  <defs>
+    <linearGradient id="hair" x2="0" y2="1">
+      <stop stop-color="#e2ceba"/>
+      <stop offset=".29" stop-color="#c7b29f"/>
+      <stop offset=".66" stop-color="#b6a193"/>
+      <stop offset="1" stop-color="#c9b4a6"/>
+    </linearGradient>
+    <linearGradient id="under" x2="0" y2="1">
+      <stop stop-color="#715d5b"/>
+      <stop offset=".73" stop-color="#89736b"/>
+      <stop offset="1" stop-color="#b39b8c"/>
+    </linearGradient>
+    <linearGradient id="skin" x2="0" y2="1">
+      <stop stop-color="#f3b8a2"/>
+      <stop offset=".6" stop-color="#fff0db"/>
+      <stop offset=".92" stop-color="#ffefdd"/>
+      <stop offset="1" stop-color="#ffe5d0"/>
+    </linearGradient>
+  </defs>
+  <!-- Back hair and the shorter locks under the ears. -->
+  <g transform="translate(640)" stroke="#4a3534" stroke-width="2.8" stroke-linejoin="round">
+    <path fill="url(#under)" d="M315 148C131 141 76 255 78 445Q92 556 66 653Q57 709 106 740Q93 723 97 700Q114 731 146 743L135 713Q163 750 216 751Q193 743 195 725Q245 762 306 743Q381 752 417 722Q409 739 397 748Q456 742 478 704Q483 722 454 745Q522 734 536 679Q547 707 528 725C586 678 550 581 558 495C577 278 509 145 315 148Z"/>
+    <g fill="#604c4b" opacity=".47" stroke="none">
+      <path d="M130 435Q190 582 153 704Q186 655 182 602L208 704L239 507Z"/>
+      <path d="M493 393Q436 567 493 697Q442 647 441 573L432 646L397 505Z"/>
+    </g>
+    <path d="M112 508C141 601 88 654 133 716M491 512C463 603 552 637 499 725" fill="none" stroke="#644f4b" stroke-width="2"/>
+  </g>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <!-- Face, ears and the shadow under the fringe. -->
+    <path fill="#f5c5a9" stroke="#633f39" stroke-width="2.5" d="M146 426C90 384 84 493 149 503M496 423C552 384 557 485 501 495"/>
+    <path fill="url(#skin)" stroke="#593934" stroke-width="2.8" d="M316 166C137 157 111 290 133 427C148 499 128 519 171 550C231 594 381 617 473 556C528 518 492 488 510 408C526 259 464 153 316 166Z"/>
+    <path fill="#efb6a4" opacity=".49" d="M128 428Q230 362 255 300Q253 357 290 377L266 410Q319 404 353 367L340 392Q378 374 388 301Q440 398 505 424L513 287L321 146L110 317Z"/>
+    <!-- Side part, bangs and loose strands. -->
+    <path fill="url(#hair)" stroke="#44302f" stroke-width="3.2" d="M321 91C291 76 253 89 228 103C104 133 64 265 65 374C66 440 96 466 76 570C59 641 75 697 122 731C104 702 97 674 108 635C113 689 158 711 137 745C182 706 141 627 148 573Q157 541 146 491Q162 516 194 512C147 484 164 440 149 407C204 375 235 314 254 251Q248 344 287 376L272 397Q335 379 354 345L344 379Q384 345 385 267Q423 358 493 391C497 438 476 500 490 560C509 633 490 686 462 729Q497 716 511 674Q510 708 487 743C540 720 556 641 542 595C580 668 549 696 552 709C614 631 557 567 573 457C579 391 593 348 565 259C536 159 462 107 392 99Q363 81 321 91Z"/>
+    <g fill="#69504b" opacity=".34">
+      <path d="M253 201C213 251 243 323 149 406Q208 371 254 252L261 214Z"/>
+      <path d="M254 244Q243 345 287 376Q283 356 297 290Q280 317 278 342Q254 314 254 244Z"/>
+      <path d="M272 397Q335 379 354 345L344 379Q389 333 385 267Q424 357 494 391L477 368Q403 309 386 238Q376 317 359 333L365 298Q339 355 272 397Z"/>
+      <path d="M150 401C145 458 150 486 193 512Q144 510 136 449L117 469Q129 433 130 367Z"/>
+      <path d="M96 457Q114 556 84 627L98 612Q84 656 116 723Q101 684 108 635Q154 556 129 492L123 525Z"/>
+      <path d="M490 392Q517 458 501 508Q494 553 516 589L511 558Q541 657 487 743Q555 691 528 600Q502 500 527 383L510 404L490 352Z"/>
+      <path d="M544 490C539 588 599 628 555 702C582 627 531 600 544 490Z"/>
+    </g>
+    <g fill="none" stroke="#593c36" stroke-width="2">
+      <path d="M228 103Q202 117 184 144M392 99Q421 113 439 138"/>
+      <path d="M149 407C126 315 169 223 207 173M254 251Q265 191 286 167M385 267Q383 202 364 176"/>
+      <path d="M287 376Q290 338 304 303M354 345L362 321M493 391Q501 258 438 181"/>
+      <path d="M116 337C111 417 146 517 107 635M511 674C527 608 480 539 516 442M552 303C568 401 521 503 542 595"/>
+      <path d="M75 328C37 420 77 497 55 554Q42 598 72 669M571 422C615 536 532 619 542 670"/>
+      <path d="M146 491C143 457 127 444 132 398M148 573Q147 597 155 625M490 559Q478 584 480 608"/>
+    </g>
+    <!-- Two parallel pins and the soft light across the crown. -->
+    <g fill="#75605d" stroke="#453033" stroke-width="3">
+      <path d="M96 347Q90 339 99 338L151 372Q157 380 148 382Z"/>
+      <path d="M92 392Q85 384 94 383L146 405Q151 412 143 414Z"/>
+    </g>
+    <g fill="#fff6dd" opacity=".74">
+      <ellipse cx="141" cy="209" rx="6.2" ry="10.4" transform="rotate(29 141 209)"/>
+      <circle cx="156" cy="216" r="3.6"/><circle cx="301" cy="219" r="3"/>
+      <ellipse cx="323" cy="221" rx="6.7" ry="8.9"/><circle cx="342" cy="221" r="2.6"/>
+      <ellipse cx="479" cy="209" rx="4.5" ry="7" transform="rotate(-28 479 209)"/>
+      <path d="M501 195Q511 196 514 209Q512 219 505 209Z"/>
+    </g>
+  </g>
+</svg>

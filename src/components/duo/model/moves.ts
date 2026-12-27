@@ -1,4 +1,7 @@
 import type { MotionName, Self } from "../rig/motions";
+import { gestureOf, mug, straighten } from "../rig/gestures";
+import { readerAt, readingGaze } from "../rig/reading";
+import { HIP as DRAWN_HIP } from "../rig/signature";
 import { clamp, curve, smooth, wave } from "../rig/pose";
 import { foot, walking } from "./going";
 import { type Arm, type Move, PER_METRE, beats, CHIN, EASY, FIST, FLAT, FOLDED, HEART, HIP, hold, MIC, PEACE, RAISED, SIDE } from "./hands";
@@ -42,28 +45,33 @@ function skip(t: number, { dir }: Self): Sketch {
 
 /** On her knees, the feet under her. */
 function kneeling(t: number, me: Self): Sketch {
-  const lap: Arm = { x: 0.085, y: 1.1, z: 0.3, ex: 1, ey: 0, ez: -0.4, k: 1, fx: -0.35, fy: -0.25, fz: 0.9, px: -0.1, py: -1, pz: -0.2, ...EASY, hips: 1 };
+  const tied = me.art === "renako";
+  const pose = gestureOf(me.art ?? me.who).lap(t);
+  const lap: Arm = { x: 0.094, y: tied ? 1.105 : 1.04, z: tied ? 0.32 : 0.255, ex: 1, ey: 0, ez: -0.4, k: 1, fx: -0.25, fy: -0.12, fz: 0.96, px: -0.1, py: -1, pz: -0.2, ...EASY, hips: 1 };
   return {
-    hy: -0.785,
+    hy: -0.71,
+    kneel: 1,
     hx: 0.008 * wave(t, 0.08),
-    yaw: way(me) * 20,
+    yaw: way(me) * 10 + 28 * (pose.turn ?? 0),
     bp: 1,
-    br: 2 * wave(t, 0.08),
-    np: 3,
-    nr: 4 * wave(t, 0.09, 0.2),
+    br: (pose.bend ?? 0) + 2 * wave(t, 0.08),
+    np: 3 + 20 * (pose.headNod ?? 0),
+    nr: (pose.headTilt ?? 0) + 2 * wave(t, 0.09, 0.2),
+    nw: 32 * (pose.headTurn ?? 0),
     breath: 0.5 + 0.5 * wave(t, 0.22),
-    L: lap,
-    R: lap,
-    legs: { x: -0.045, y: 0.02, z: -0.4, p: 150, k: -0.13 }
+    L: { ...lap, x: (pose.L?.x ?? 94) / 1000, y: (lap.y ?? 1) + (962 - (pose.L?.y ?? 962)) / 1750 },
+    R: { ...lap, x: (pose.R?.x ?? 91) / 1000, y: (lap.y ?? 1) + (968 - (pose.R?.y ?? 968)) / 1750 },
+    legs: { x: -0.015, y: 0.035, z: -0.34, p: 154, k: -0.05 }
   };
 }
 
 /** Down on the floor, the skirt spread around her. */
 function sitting(t: number, me: Self): Sketch {
   if (me.art !== "mahoro3d") return kneeling(t, me);
-  const lap: Arm = { x: 0.06, y: 1.1, z: 0.26, ex: 1, ey: 0, ez: -0.5, k: 1, fx: -0.55, fy: -0.35, fz: 0.75, px: -0.1, py: -1, pz: -0.3, ...EASY, hips: 1 };
+  const lap: Arm = { x: 0.105, y: 1.12, z: 0.31, ex: 1, ey: 0, ez: -0.5, k: 1, fx: -0.42, fy: -0.15, fz: 0.82, px: -0.1, py: -1, pz: -0.3, ...EASY, hips: 1 };
   return {
-    hy: -0.86,
+    hy: -0.735,
+    kneel: 1,
     hx: 0.012 * wave(t, 0.08),
     bp: 2,
     br: 2 * wave(t, 0.08),
@@ -71,12 +79,52 @@ function sitting(t: number, me: Self): Sketch {
     nr: 4 * wave(t, 0.09, 0.2),
     breath: 0.5 + 0.5 * wave(t, 0.22),
     L: lap,
-    R: { ...lap, x: 0.03, y: 1.115, z: 0.27 },
-    legs: { x: 0.01, y: -0.04, z: -0.3, p: 120, k: 0.2 }
+    R: { ...lap, x: 0.09, y: 1.13 },
+    legs: { x: -0.015, y: 0.035, z: -0.34, p: 154, k: -0.05 }
   };
 }
 
 const nod = (t: number, at: number, depth = 11) => depth * beats(t, at, at + 0.5, 1);
+
+/** The same cues as on paper, with actual wrist targets and palms for the models. */
+function hello(t: number, me: Self): Sketch {
+  const pose = gestureOf(me.art ?? me.who).hello(t);
+  const hand = (arm: typeof pose.L): Arm => {
+    if (!arm || arm.z === -1) return SIDE;
+    if (arm.cradle) return { ...HEART, y: 1.36 + (840 - (arm.y ?? 840)) / 800 };
+    if (arm === DRAWN_HIP) return HIP;
+    const a = (arm.a ?? 0) * Math.PI / 180;
+    const b = a + (arm.e ?? 0) * Math.PI / 180;
+    const palm = b + (arm.w ?? 0) * Math.PI / 180;
+    return {
+      ...RAISED, x: 0.18 + 0.23 * Math.sin(a) + 0.22 * Math.sin(b), y: 1.48 - 0.24 * Math.cos(a) - 0.24 * Math.cos(b),
+      z: 0.18, fx: Math.sin(palm), fy: -Math.cos(palm), fz: 0.08, spread: 0.35
+    };
+  };
+  return on(stand(t, me), {
+    L: hand(pose.L), R: hand(pose.R), hx: (pose.hipX ?? 0) / 900, hy: -0.012 - (pose.hipY ?? 0) / 900,
+    y: -(pose.y ?? 0) / 1000, bw: (pose.turn ?? 0) * 25, br: pose.bend ?? 0, nr: pose.headTilt ?? 0,
+    np: 24 * (pose.headNod ?? 0), nw: 37 * (pose.headTurn ?? 0),
+    l: { y: -(pose.l?.y ?? 0) / 650, x: (pose.l?.x ?? 0) / 700, t: pose.l?.t ?? 6 },
+    r: { y: -(pose.r?.y ?? 0) / 650, x: (pose.r?.x ?? 0) / 700, t: pose.r?.t ?? 6 }
+  });
+}
+
+const readBook = (seated: boolean): Move => ({
+  length: 12, calm: true, face: { mimi: "smile" }, follow: readingGaze,
+  draw(t, me) {
+    const { x, y, roll, left, right, nod, tilt, turn } = readerAt(t, me);
+    const hand = (side: number, down: number): Arm => ({
+      x: 0.13 + side * x / 1000, y: 1.26 + (870 - y - down - side * 1.85 * roll) / 1000, z: 0.31,
+      ex: 0.55, ey: -0.8, ez: -0.25, k: 1, fx: -0.3, fy: 0.8, fz: 0.24, px: -0.5, py: 0.25, pz: -0.8,
+      i: 0.25, m: 0.25, o: 0.3, t: 0.5
+    });
+    return on(seated ? sitting(t, me) : stand(t, me), {
+      np: 7 + 19 * nod, nw: turn * 35, nr: tilt, bp: 2, gaze: 0.2, L: hand(-1, left), R: hand(1, right)
+    });
+  },
+  carried: (t, me) => ({ what: "book", hand: "both", wide: 0.27, turn: readerAt(t, me).roll, off: [0, 0.045, -0.042] })
+});
 
 /** 鹿乃まほろ's own movements: a singer who is on stage all day, and a little proud of it. */
 export const MOVES: Partial<Record<MotionName, Move>> = {
@@ -101,11 +149,15 @@ export const MOVES: Partial<Record<MotionName, Move>> = {
     once: true,
     face: { sheena: "calm", mimi: "soft" },
     draw: (t, me) => {
-      const k = hold(t, 2.25, 0.52, 0.52);
-      const smoothOut = curve(t, [[0.55, 0], [1, 1], [1.28, 0.25], [1.78, 1]]);
-      const hand = { ...HEART, x: 0.05 + 0.07 * smoothOut, y: 1.41 - 0.04 * smoothOut, z: 0.19, fx: -0.4, fy: 0.75 };
+      const { k, L, R } = straighten(t, me);
       const base = stand(t, me);
-      return on(between(base, { ...base, L: hand, R: hand }, k), {
+      const hand = (side: "L" | "R", h: typeof L) => {
+        if (!h) return base[side];
+        const cuff = { ...HEART, x: 0.05 + h.x / 900, y: 1.41 - h.y / 1000, z: 0.19, fx: -0.4, fy: 0.75 };
+        return between(base, { ...base, [side]: cuff }, h.k)[side];
+      };
+      return on(base, {
+        L: hand("L", L), R: hand("R", R),
         np: 17 * k + nod(t, 2.25, 8), bp: 5 * k, gaze: 1 - k
       });
     }
@@ -166,22 +218,11 @@ export const MOVES: Partial<Record<MotionName, Move>> = {
     }
   },
 
-  /** Up on her toes, the whole arm. */
   wave: {
-    length: 2.6,
+    length: 2.8,
     once: true,
     face: { mimi: "beam" },
-    draw: (t, me) => {
-      const k = hold(t, 2.6, 0.45, 0.5);
-      const s = Math.sin(t * 11) * smooth((t - 0.3) / 0.3);
-      return on(between(stand(t, me), { ...stand(t, me), R: { ...RAISED, x: 0.33 + 0.07 * s, fx: 0.1 + 0.42 * s } }, k), {
-        hr: 2.5 * k,
-        br: -5 * k,
-        nr: 7 * k,
-        bw: -5 * k,
-        l: { p: 12 * k, z: -0.03 * k }
-      });
-    }
+    draw: hello
   },
 
   /** Explaining, with an open hand. */
@@ -434,25 +475,8 @@ export const MOVES: Partial<Record<MotionName, Move>> = {
     carried: () => ({ what: "memo", hand: "L", wide: 0.15, turn: -4, off: [0.04, 0.03, 0.03] })
   },
 
-  read: {
-    length: 24,
-    calm: true,
-    face: { mimi: "smile" },
-    eyes: () => [0, 0.75],
-    draw: (t, me) => {
-      const book: Arm = { x: 0.09, y: 1.24, z: 0.26, ex: 1, ey: -0.6, ez: -0.2, k: 1, fx: -0.25, fy: 0.8, fz: 0.45, px: -0.5, py: 0.25, pz: -0.8, i: 0.25, m: 0.25, o: 0.3, t: 0.5 };
-      return on(stand(t, me), { np: 15 + 1.5 * wave(t, 0.1), nr: 3 * wave(t, 0.06), bp: 2, gaze: 0.3, L: book, R: { ...book, x: 0.09 - 0.12 * beats(t, 11, 12, 1), y: 1.24 + 0.05 * beats(t, 11, 12, 1) } });
-    },
-    carried: () => ({ what: "book", hand: "both", wide: 0.27, off: [0, 0.045, 0.02] })
-  },
-  study: {
-    length: 24,
-    calm: true,
-    face: { mimi: "smile" },
-    eyes: () => [0, 0.75],
-    draw: (t, me) => moveOf("read").draw(t, me),
-    carried: () => ({ what: "book", hand: "both", wide: 0.27, off: [0, 0.045, 0.02] })
-  },
+  read: readBook(true),
+  study: readBook(false),
   drowse: {
     length: 8,
     calm: true,
@@ -477,16 +501,22 @@ export const MOVES: Partial<Record<MotionName, Move>> = {
   },
 
   cocoa: {
-    length: 4.8,
+    length: 6,
     once: true,
     face: { mimi: "soft" },
     draw: (t, me) => {
-      const k = hold(t, 4.8, 0.45, 0.5);
-      const sip = beats(t, 1.4, 3, 1);
-      const hand: Arm = { x: 0.06, y: 1.34 + 0.13 * sip, z: 0.25 - 0.03 * sip, ex: 1, ey: -0.6, ez: -0.1, k: 1, fx: -0.5, fy: 0.5, fz: 0.5, px: -0.8, py: 0, pz: -0.5, i: 0.45, m: 0.45, o: 0.5, t: 0.4, head: 0.4 };
-      return on(between(stand(t, me), { ...stand(t, me), L: hand, R: hand }, k), { np: 5 * k - 4 * sip, nr: 3 * k, breath: k, gaze: 1 - 0.6 * k });
+      const { k, x, y, sip, support } = mug(t, me);
+      const hand = { y: 1.47 - (y - 582) / 1050, z: 0.25 - 0.03 * sip, ex: 1, ey: -0.6, ez: -0.1, k: 1, fx: -0.5, fy: 0.5, fz: 0.5, px: -0.8, py: 0, pz: -0.5, i: 0.45, m: 0.45, o: 0.5, t: 0.4, head: 0.4 };
+      const base = stand(t, me);
+      const L = support === "free" ? base.L : { ...hand, x: 0.08 - x / 1000, y: hand.y - (support === "base" ? 0.06 : 0) };
+      const R = { ...hand, x: 0.08 + x / 1000 };
+      return on(between(base, { ...base, L, R }, k), { np: 5 * k - 4 * sip, nr: 3 * k, breath: k, gaze: 1 - 0.6 * k });
     },
-    carried: (t) => (t > 0.3 && t < 4.3 ? { what: "cocoa", hand: "both", wide: 0.13, off: [0, 0.045, 0.0] } : null)
+    carried: (t, me) => {
+      const { support, k } = mug(t, me);
+      const single = support === "free";
+      return k > 0.45 ? { what: "cocoa", hand: single ? "R" : "both", wide: 0.13, off: [single ? -0.037 : 0, 0.045, 0] } : null;
+    }
   },
 
   /** With her rabbit, swaying. */

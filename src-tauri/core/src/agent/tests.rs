@@ -1485,6 +1485,23 @@ fn serve(responses: Vec<Vec<Vec<u8>>>) -> String {
 }
 
 #[tokio::test]
+async fn pet_exchange_uses_a_single_quick_completion() {
+    let content = r#"{"lines":[{"ja":"{風|かぜ}がいいね。","zh":"风真舒服呀。"},{"ja":"そうね。","zh":"是呀。"}]}"#;
+    let response = serde_json::json!({"choices":[{"message":{"role":"assistant","content":content},"finish_reason":"stop"}]});
+    let body = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{response}");
+    let config = AiConfig { api_key: "test".into(), base_url: serve(vec![vec![body.into_bytes()]]), ..AiConfig::default() };
+    let conn = Connection::open_in_memory().unwrap();
+    init_schema(&conn).unwrap();
+    crate::db::set_kv(&conn, crate::db::KV_AI_CONFIG, &config, "synced").unwrap();
+    crate::db::set_kv(&conn, "companion", &serde_json::json!({"couple":"sakura"}), "synced").unwrap();
+    let input = serde_json::from_str(r#"{"couple":"sakura","who":"mimi","automatic":false}"#).unwrap();
+    let chat = crate::ai::pet::prepare(&conn, input).unwrap();
+    drop(conn);
+    let lines = crate::ai::pet::generate(chat).await.unwrap();
+    assert_eq!(serde_json::to_value(lines).unwrap(), serde_json::from_str::<serde_json::Value>(content).unwrap()["lines"]);
+}
+
+#[tokio::test]
 async fn streaming_over_http_handles_split_characters_and_a_dropped_connection() {
     let head = b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n".to_vec();
     let line = |t: &str| format!("data: {{\"choices\":[{{\"delta\":{{\"content\":\"{t}\"}}}}]}}\n\n").into_bytes();
