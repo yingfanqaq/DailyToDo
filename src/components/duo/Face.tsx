@@ -74,13 +74,28 @@ export const Sweat = ({ x }: { x: number }) => (
 export function Tears({ art, head }: { art: string; head: HeadRig }) {
   const study = EYES[art];
   const parts = partsOf(art);
-  const ball = head.live?.ballL;
-  if (!ball && (!parts || !study)) return null;
+  const ball = study?.anchors ? undefined : head.live?.ballL;
+  if (!ball && (!study || (!parts && !study.anchors))) return null;
   const [spacing, , height] = faceFit(art);
   const x = ball ? MIDDLE - ball[4] - ball[6] / 2 + spacing : study.eye[0];
-  const y = ball ? ball[5] + ball[7] * (1 + height) / 2 : (parts?.eye[1] ?? 440) + study.eye[4] + study.eye[2] * 0.42;
-  const size = art === "renako" ? 1.2 : art === "airi" || art === "mei" ? 0.77 : 1;
+  const eyeY = study?.anchors?.[0] ?? parts?.eye[1] ?? 440;
+  const y = ball ? ball[5] + ball[7] * (1 + height) / 2 : eyeY + study.eye[4] + study.eye[2] * (study.anchors ? .35 : .42);
+  const size = art === "airi" || art === "mei" ? 0.77 : 1;
   const moving = typeof window !== "undefined" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (art === "renako") return (
+    <g data-tears="" transform={`translate(${MIDDLE} ${y - 3})`}>
+      {[-1, 1].map((s) => <g key={s} transform={`translate(${s * (x + 44)} 0) scale(${s} 1)`}>
+        <path d="M-10 -6Q13 -9 16 4C19 15 -12 15 -10 -6Z" fill="#fffaff" fillOpacity=".94" stroke="#977a97" strokeWidth="2.3"/>
+        <g transform="translate(17 23)">
+          {moving && <>
+            <animateTransform attributeName="transform" type="translate" values="7 8;19 20;27 48" dur={s < 0 ? "1.27s" : "1.06s"} repeatCount="indefinite" />
+            <animate attributeName="opacity" values="0;1;.96;0" dur={s < 0 ? "1.27s" : "1.06s"} repeatCount="indefinite" />
+          </>}
+          <circle r="5.8" fill="#fff" stroke="#988498" strokeWidth="1.4"/>
+        </g>
+      </g>)}
+    </g>
+  );
   if (art === "mai") return (
     <g data-tears="" transform={`translate(${MIDDLE} ${y})`}>
       {[-1, 1].map((s) => <g key={s} transform={`translate(${s * x} 0) scale(${s} 1)`}>
@@ -113,6 +128,6 @@ export function Tears({ art, head }: { art: string; head: HeadRig }) {
 export function Face({ couple, who, expression, talking = false, drive }: { couple?: string; who: Who; expression: Expression; talking?: boolean; drive?: EyeDrive }) {
   const girl = girlOf(couple, who);
   const parts = useMemo(() => partsOf(girl.art), [girl.art]);
-  if (parts && EYES[girl.art]) return <EyeRig key={girl.art} girl={girl} parts={parts} expression={expression} talking={talking} drive={drive} />;
+  if (EYES[girl.art]) return <EyeRig key={girl.art} girl={girl} parts={parts} expression={expression} talking={talking} drive={drive} />;
   return parts && <OwnFace girl={girl} parts={parts} expression={expression} talking={talking} />;
 }

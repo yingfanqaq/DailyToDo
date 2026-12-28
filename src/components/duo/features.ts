@@ -136,18 +136,45 @@ export const TEMPERS: Record<string, Temper> = {
       pout: { eyes: "half", mouth: "upset", brow: -10, blush: 0.9, look: [0.9, 0.1] }
     }
   },
+  airi: {
+    brow: brow(29, 45, 2.4, 0, 3),
+    blush: .6,
+    looks: {
+      smile: { eyes: "open", mouth: "smile", blush: .76 },
+      beam: { eyes: "open", mouth: "mouth", blush: .88, brow: 3 },
+      joy: { eyes: "arc", mouth: "laugh", brow: 3, blush: .98 },
+      shy: { eyes: "half", mouth: "smile", brow: 7, blush: 1.18, look: [.94, .15] },
+      cry: { eyes: "open", mouth: "upset", brow: 15, blush: 1.12, look: [.62, .15] },
+      surprise: { eyes: "wide", mouth: "oh", brow: 5, blush: .29 },
+      pout: { eyes: "half", mouth: "rest", brow: -11, look: [-.62, -.11] }
+    }
+  },
+  hinako: {
+    brow: brow(34, 44, 3, 10, 4),
+    blush: .84,
+    looks: {
+      smile: { eyes: "open", mouth: "mouth", blush: .9, brow: 4 },
+      beam: { eyes: "wink", mouth: "mouth", brow: 1, blush: .89 },
+      joy: { eyes: "arc", mouth: "mouth", brow: 7, blush: 1.04 },
+      shy: { eyes: "open", mouth: "upset", brow: 14, blush: 1.32, look: [-.75, -.2] },
+      cry: { eyes: "open", mouth: "upset", brow: 21, blush: 1.18, look: [-.28, -.4] },
+      surprise: { eyes: "wide", mouth: "oh", brow: 11, sweat: true },
+      pout: { eyes: "half", mouth: "upset", brow: 2, look: [.72, .61] }
+    }
+  },
   // Born for the front page.
   mai: {
-    brow: brow(30, 60, 3.2, -6, 9),
+    brow: brow(30, 60, 3.2, -1, 9),
     blush: 0.3,
     looks: {
-      smile: { eyes: "open", mouth: "mouth", blush: .92, brow: 4 },
-      cry: { eyes: "open", mouth: "upset", brow: 22, blush: .72, look: [0, .87] },
+      smile: { eyes: "open", mouth: "mouth", blush: .87, brow: 1 },
+      cry: { eyes: "open", mouth: "upset", brow: 26, blush: .72, look: [0, 1] },
       soft: { eyes: "open", mouth: "smile", blush: 0.6, brow: 3, look: [0.7, 0.35] },
       beam: { eyes: "open", mouth: "mouth" },
       worried: { eyes: "half", mouth: "upset", brow: 12 },
-      shy: { eyes: "half", mouth: "smile", brow: 8, blush: 1.1, look: [-0.7, 0.3] },
-      surprise: { eyes: "wide", mouth: "mouth", brow: 5 }
+      shy: { eyes: "half", mouth: "smile", brow: 11, blush: 1.26, look: [-.85, .42] },
+      surprise: { eyes: "wide", mouth: "oh", brow: 17 },
+      pout: { eyes: "half", mouth: "upset", brow: -8, blush: .83, look: [.95, .12] }
     }
   },
   // むりむり: half a grin away from panic at any time.
@@ -155,9 +182,10 @@ export const TEMPERS: Record<string, Temper> = {
     brow: brow(30, 46, 3.6, 9, 5),
     blush: 0.5,
     looks: {
+      smile: { eyes: "open", mouth: "mouth", blush: .94, brow: -2 },
       beam: { eyes: "open", mouth: "mouth", blush: 0.98, brow: -9, look: [-0.32, 0.14] },
       joy: { eyes: "arc", mouth: "laugh", blush: 1.25, brow: -6 },
-      cry: { eyes: "wide", mouth: "upset", brow: 11, blush: 1.42, look: [0, -0.25] },
+      cry: { eyes: "arc", mouth: "upset", brow: 14, blush: 1.36 },
       calm: { eyes: "half", mouth: "smile", brow: 4 },
       worried: { eyes: "wide", mouth: "upset", brow: 14, sweat: true },
       ponder: { eyes: "open", mouth: "rest", brow: 8, look: [0.9, -0.5], sweat: true },
@@ -174,6 +202,8 @@ export const TEMPERS: Record<string, Temper> = {
       soft: { eyes: "nap", mouth: "smile", blush: 0.8 },
       beam: { eyes: "open", mouth: "smile", blush: 0.7 },
       joy: { eyes: "arc", mouth: "mouth", blush: 0.95 },
+      shy: { eyes: "half", mouth: "smile", brow: 12, blush: 1.12, look: [.65, .43] },
+      surprise: { eyes: "wide", mouth: "oh", brow: 8, blush: .36 },
       sing: { eyes: "nap", mouth: "oh", brow: 4, blush: 0.7 }
     }
   },
@@ -182,7 +212,9 @@ export const TEMPERS: Record<string, Temper> = {
     brow: brow(30, 50, 3.2, -4, 9),
     blush: 0.6,
     looks: {
-      smile: { eyes: "open", mouth: "smile", blush: 0.82 },
+      smile: { eyes: "open", mouth: "mouth", blush: 0.82 },
+      shy: { eyes: "open", mouth: "smile", brow: 14, blush: 1.22, look: [-.87, .2] },
+      joy: { eyes: "arc", mouth: "laugh", blush: .93, brow: 6 },
       beam: { eyes: "wink", mouth: "smile", blush: 0.8 },
       calm: { eyes: "half", mouth: "rest" },
       pout: { eyes: "half", mouth: "upset", brow: -10, blush: 1.1 }

@@ -40,8 +40,8 @@
   <g stroke="#71494b" stroke-width="3.7" stroke-linecap="round" stroke-linejoin="round">
     <path fill="url(#porcelain)" d="M83 330C-27 224 154 52 316 53C489 45 658 201 562 332L486 312L458 154L189 177L146 318Z"/>
     <path fill="#d6daeb" stroke="none" d="M67 301C73 91 511 36 581 287C506 105 164 95 67 301Z"/>
-    <path fill="#707fbe" d="M86 292C104 101 513 54 554 280L552 323L104 312Z" stroke="#585675"/>
-    <path fill="none" stroke="#fff" stroke-width="7" d="M104 255C167 105 477 99 542 256"/>
+    <path fill="#8794c2" d="M86 292C133 123 278 104 316 102C399 103 512 143 554 280L552 323L104 312Z" stroke="#676583"/>
+    <path fill="none" stroke="#fff" stroke-width="7" d="M104 267C145 167 243 121 316 120C412 121 497 175 542 265"/>
     <use href="#ear"/><use href="#ear" transform="translate(640) scale(-1 1)"/>
     <path fill="url(#skin)" d="M128 392C131 497 150 558 296 590Q320 599 344 590C466 562 517 506 509 390L423 250L208 267Z"/>
     <path fill="#eab3a4" stroke="none" opacity=".53" d="M139 415Q183 427 224 338Q220 387 281 395L269 374Q304 410 367 389L357 371L424 401L453 349L483 453L505 325L327 202L150 307Z"/>
@@ -49,6 +49,9 @@
     <path fill="#84545c" opacity=".63" stroke="none" d="M318 157Q261 141 218 237Q266 164 317 171ZM331 154Q403 140 452 236Q390 161 340 166ZM220 286Q157 354 168 453Q152 359 185 316ZM469 420Q488 473 438 551Q500 497 469 420ZM133 434Q162 515 110 557Q188 513 133 434ZM260 281Q274 369 338 375Q265 345 260 281"/>
     <path d="M237 331Q229 251 267 207M253 321Q248 275 262 248M340 354Q306 279 312 244M334 216Q346 277 384 339M432 381Q403 290 395 274M155 265Q91 357 128 443Q157 510 136 530M162 592Q187 551 161 487M489 582Q461 556 500 477M521 480Q502 487 515 535M310 185Q295 156 323 156" stroke="#946367" stroke-width="2.5" fill="none"/>
     <path fill="#b4d8f6" stroke="#82646e" stroke-width="2.1" d="M176 242Q108 351 163 486C194 560 148 588 138 597Q169 564 152 500C118 388 108 324 176 242Z"/>
+    <path fill="#9dbddd" stroke="#82646e" stroke-width="2" d="M191 625Q222 582 191 505Q250 578 191 625ZM461 562Q463 604 510 624Q468 621 461 562"/>
+    <path fill="none" stroke="#80585d" stroke-width="2.4" d="M141 477Q135 549 63 552M166 567Q160 630 105 623M479 532Q495 610 553 609M497 451Q512 570 582 539M543 386Q518 466 550 507"/>
+    <path fill="none" stroke="#f3c3b3" stroke-width="4" d="M179 545Q180 576 162 598M463 486Q459 510 438 528M479 552Q492 592 539 596M210 265Q162 344 170 379"/>
     <path fill="#f6d4bf" stroke="none" opacity=".77" d="M133 271Q171 228 211 220L204 228L211 240L178 255L173 245L149 268ZM236 212L260 200L252 224L231 229ZM275 205Q337 184 395 205L407 223L357 214L351 221L339 214L303 216L295 222L292 214L269 223ZM429 218Q467 230 491 262L462 251L450 247Z"/>
     <path fill="#af817f" d="M438 185Q476 185 486 225Q515 233 510 267Q532 291 515 320Q530 339 507 366Q513 392 486 418L479 358L476 292Z"/>
     <path fill="none" stroke-width="3" d="M486 225L457 221M510 267Q479 249 470 278M515 320Q485 287 479 311M507 366Q483 329 480 358"/>
@@ -58,12 +61,15 @@
     <use href="#blossom" transform="translate(89 237) scale(.65)"/>
     <g transform="translate(492 273) rotate(12)">
       <path fill="url(#silver)" stroke="#695469" d="M-47-9L-35-19L-38-36L-27-31L-21-42L-16-22L-7-13L28-17L40-28L38-11L46 8L40 31L33 29L32 13L21 6L17 36L10 37L5 9L-15 11L-18 35L-27 35L-27 5L-35 17L-42 15L-34 0L-47-2Z"/>
-      <path stroke="#fefcff" d="M-9-6L26-8" stroke-width="3"/>
+      <path stroke="#fefcff" fill="none" d="M-38-13L-28-17L-24-24M-9-6L26-8M14 13L13 31" stroke-width="3"/>
+      <circle cx="-32" cy="-8" r="2.6" fill="#7a6e85" stroke="none"/>
       <g fill="#ead8e4" stroke-width="1.8"><circle cy="25" r="3"/><circle cy="36" r="3"/><circle cy="47" r="3"/></g>
       <path fill="url(#berry)" d="M0 59Q-28 52-13 86Q-2 102 10 83Q31 51 0 59Z"/>
       <path fill="#a0b970" stroke-width="2.2" d="M-19 61L-4 53L-3 45L1 51L12 51L8 57L15 66L1 62L-4 69L-8 62Z"/>
       <path stroke="#ffebd7" d="M-11 71L-11 74M-4 81L-4 83M6 71L6 72M5 78L5 79" stroke-width="2.7"/>
+      <path stroke="#fff5f3" d="M-10 66Q-15 70-11 75" stroke-width="4" fill="none"/>
       <circle cy="107" r="10" fill="url(#porcelain)" stroke-width="2.5"/>
+      <circle cx="-3" cy="104" r="3.4" stroke="none" fill="#fff"/>
     </g>
   </g>
 </svg>

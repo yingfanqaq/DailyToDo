@@ -219,7 +219,7 @@ const MANNERS: Record<string, Manner> = {
     pep: 0.7,
     tempo: 0.94,
     clings: true,
-    stance: (t, me) => rest(t, { hz: 0.07, sway: 5, hip: -24 * sideOf(me) }, { headNod: -0.1, headTilt: 5 * sideOf(me) + 1.5 * wave(t, 0.08), turn: 0.18 * sideOf(me), [outer(me)]: HIP, [inner(me)]: { k: 0, a: 19 + 2 * wave(t, 0.24), e: -9, w: 16 }, [me.to < 0 ? "l" : "r"]: { x: 24, t: 18 } }),
+    stance: (t, me) => rest(t, { hz: 0.07, sway: 5, hip: -24 * sideOf(me) }, { headNod: -0.04, headTilt: 1.7 * sideOf(me) + 1.1 * wave(t, 0.08), turn: 0.18 * sideOf(me), [outer(me)]: HIP, [inner(me)]: { k: 0, a: 19 + 2 * wave(t, 0.24), e: -9, w: 16 }, [me.to < 0 ? "l" : "r"]: { x: 24, t: 18 } }),
     habits: [["flip"], ["offer"], ["curtsy"], ["pose"], ["twirl", "flip"], ["curl"], ["wave"]],
     focus: [["cocoa"], ["flip", "nod"]],
     sleepy: [["yawn"], ["curl"]],

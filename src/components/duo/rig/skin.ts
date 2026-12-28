@@ -186,6 +186,9 @@ export class Skin {
   /** Where the middle of the head and the hands ended up. */
   readonly spots = { head: { x: 0, y: 0 }, L: { x: 0, y: 0, r: 0 }, R: { x: 0, y: 0, r: 0 } };
   face: Matrix = [1, 0, 0, 1, 0, 0];
+  faceTurn = 0;
+  /** A vector face can use just the blank skin from a layered head. */
+  baseOnly = false;
   /** What her face does, if it was taken apart. */
   live: Pick<LiveFace, "lids" | "lips" | "part" | "iris" | "reading"> & { brows: Brows } = {
     lids: { L: "open", R: "open" }, lips: "smile", part: 1, iris: { x: 0, y: 0 }, reading: 0, brows: { y: 0, tilt: 0, arch: 4 }
@@ -431,7 +434,8 @@ export class Skin {
     if (this.parts.back) {
       put(this.parts.back, (x, y) => {
         const [sx, sy] = swing((y - backTop) / backLength, backLength, x - MIDDLE);
-        const [hx, hy] = onHead(x + sx * light - p.headTurn * 16, y + sy * light - p.headNod * 8);
+        const fall = this.art === "airi" ? smooth((y - 418) / 490) : 0;
+        const [hx, hy] = onHead(x + sx * light - p.headTurn * 16 + (x - MIDDLE) * .23 * fall, y + sy * light - p.headNod * 8);
         if (this.art === "mai") {
           const fold = kneel * smooth((y - 495) / 590);
           // Compress the whole free length into the lap before the tips
@@ -458,6 +462,17 @@ export class Skin {
       if (this.art === "mei" && y > lockTop) {
         // Let the long side locks settle on the vest between her arms.
         nx -= u * .39 * smooth((y - lockTop) / 255);
+      }
+      if (this.art === "airi") {
+        // A curved fringe at the temples and two free locks below the jaw.
+        const fringe = smooth((y - 194) / 190) * smooth((470 - y) / 75);
+        ny += fringe * (19 * smooth(Math.abs(u) / 125) + 4 * Math.sin(u / 19));
+        nx += u * .12 * smooth((y - 412) / 330);
+      }
+      if (this.art === "hinako") {
+        const tips = smooth((y - 276) / 220);
+        nx -= u * .086 * tips;
+        ny += 28 * smooth((y - 243) / 145) * smooth((167 - Math.abs(u)) / 87);
       }
       // Round the jaw locally without moving the braid, side locks or neck pivot.
       if (this.art === "airi" && y > 472 && y < 625) {
@@ -490,6 +505,7 @@ export class Skin {
     if (this.head.live) this.putLive(p, loose, put, onHead, dome);
 
     const faceDome = dome(MIDDLE, 440);
+    this.faceTurn = p.headTurn;
     const [fx, fy] = place(...onHead(MIDDLE + p.headTurn * TURN * faceDome, 440 + p.headNod * NOD * faceDome));
     const faceR = headR + p.lean * RAD;
     const narrow = (1 - 0.09 * Math.abs(p.headTurn)) * wide * this.headScale;
@@ -704,6 +720,7 @@ export class Skin {
       });
     };
     lay("base", 0.74);
+    if (this.baseOnly) return;
     lay("blush", 0.95);
     lay("flush", 0.95);
     const [spacing, width, height, lift, , gaze] = faceFit(this.art);

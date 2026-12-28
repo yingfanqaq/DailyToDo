@@ -71,7 +71,7 @@ export const COUPLES: Record<string, Couple> = {
   watanare: {
     work: "わたしが恋人になれるわけないじゃん、ムリムリ!",
     girls: {
-      sheena: { art: "mai", name: "真唯", brow: "#b58f50" },
+      sheena: { art: "mai", name: "真唯", brow: "#846252" },
       mimi: { art: "renako", name: "玲奈子", brow: "#b4526f" }
     }
   },

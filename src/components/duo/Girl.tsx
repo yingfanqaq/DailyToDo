@@ -2,6 +2,7 @@ import { useId, useRef } from "react";
 import type { MascotMood } from "../../types";
 import { baseOf, girlOf, isModel, isSolo, isTheatrePair } from "./cast";
 import { type Expression, Face, Tears } from "./Face";
+import { EYES } from "./EyeRig";
 import { useGaze } from "./gaze";
 import type { Who } from "./lines";
 import { liveLook } from "./rig/live";
@@ -87,6 +88,7 @@ export function Girl({ couple, who, outfit, expression }: { couple?: string; who
   const [hip, thigh] = body.hip;
   const { live } = head;
   const { art } = girlOf(couple, who);
+  const painted = live && !EYES[art]?.anchors;
   const shape = proportions(art);
   const fit = shape.head !== 1 ? `translate(${MIDDLE} ${shape.chin}) scale(${shape.width / shape.head} ${shape.height / shape.head}) translate(${-MIDDLE} ${-NECK})` : undefined;
   return (
@@ -101,10 +103,10 @@ export function Girl({ couple, who, outfit, expression }: { couple?: string; who
         <Cut picture={bodyPicture} piece={body.armR} x={MIDDLE + out} y={top} turn={-13} />
         <Cut picture={torsoPicture ?? bodyPicture} piece={body.torso} />
       </g>
-      {live && <LiveFace art={art} picture={headPicture} pieces={live} expression={expression} />}
+      {painted ? <LiveFace art={art} picture={headPicture} pieces={live} expression={expression} /> : <Cut picture={headPicture} piece={live?.base} />}
       <Cut picture={headPicture} piece={head.front} />
       <Cut picture={bodyPicture} piece={body.hat} />
-      {live ? <LiveCrown art={art} picture={headPicture} pieces={live} expression={expression} /> : <Face couple={couple} who={who} expression={expression} />}
+      {painted ? <LiveCrown art={art} picture={headPicture} pieces={live} expression={expression} /> : <Face couple={couple} who={who} expression={expression} />}
       {expression === "cry" && <Tears art={art} head={head} />}
     </g>
   );
@@ -114,6 +116,9 @@ export function Girl({ couple, who, outfit, expression }: { couple?: string; who
 const STILLS = import.meta.glob(["../../assets/duo/mahoro/{card,face}-*.webp", "../../assets/duo/built/{card,face}-*.webp"], { eager: true, query: "?url", import: "default" }) as Record<string, string>;
 const cardOf = (couple: string | undefined, name: "hello" | "heart") => STILLS[isSolo(couple) ? `../../assets/duo/mahoro/card-${name}.webp` : `../../assets/duo/built/card-${baseOf(couple)}-${name}.webp`];
 const faceOf = (couple: string | undefined, who: Who, face: Expression) => STILLS[isSolo(couple) ? `../../assets/duo/mahoro/face-${face}.webp` : `../../assets/duo/built/face-${girlOf(couple, who).art}-${face}.webp`];
+
+// Leave room for the bob, braids and deer ears beside the other face.
+const wideHeads = (couple?: string) => isTheatrePair(couple) || ["watanare", "kano", "kitakawa"].includes(baseOf(couple));
 
 /** The two side by side in a wide card, for banners and shop entries. */
 export function Pair({ couple, outfit, faces, className = "" }: { couple?: string; outfit: string; faces: Record<Who, Expression>; className?: string }) {
@@ -134,13 +139,13 @@ export function Pair({ couple, outfit, faces, className = "" }: { couple?: strin
       </svg>
     );
   }
-  const little = isTheatrePair(couple);
+  const wide = wideHeads(couple);
   return (
     <svg viewBox="0 0 190 124" className={`rounded-row bg-terracotta-soft ${className}`} aria-hidden>
-      <g transform={little ? "translate(51 69) scale(.6)" : "translate(56 74) scale(0.72)"}>
+      <g transform={wide ? "translate(51 69) scale(.6)" : "translate(56 74) scale(0.72)"}>
         <Girl couple={couple} who="sheena" outfit={outfit} expression={faces.sheena} />
       </g>
-      <g transform={little ? "translate(139 70) scale(.6)" : "translate(132 78) scale(0.72)"}>
+      <g transform={wide ? "translate(139 70) scale(.6)" : "translate(132 78) scale(0.72)"}>
         <Girl couple={couple} who="mimi" outfit={outfit} expression={faces.mimi} />
       </g>
     </svg>
@@ -153,7 +158,7 @@ export function Portrait({ mood, couple, outfit, size }: { mood: MascotMood; cou
   const ref = useRef<SVGSVGElement>(null);
   useGaze(ref);
   const faces = MOOD_FACES[mood];
-  const little = isTheatrePair(couple);
+  const wide = wideHeads(couple);
   return (
     <svg ref={ref} viewBox="0 0 120 120" width={size} height={size}>
       <clipPath id={id}>
@@ -180,10 +185,10 @@ export function Portrait({ mood, couple, outfit, size }: { mood: MascotMood; cou
           </g>
         ) : (
           <>
-            <g transform={little ? "translate(34 64) scale(.41)" : "translate(39 65) scale(0.56)"}>
+            <g transform={wide ? "translate(34 64) scale(.41)" : "translate(39 65) scale(0.56)"}>
               <Girl couple={couple} who="sheena" outfit={outfit} expression={faces.sheena} />
             </g>
-            <g transform={little ? "translate(86 67) scale(.41)" : "translate(80 72) scale(0.56)"}>
+            <g transform={wide ? "translate(86 67) scale(.41)" : "translate(80 72) scale(0.56)"}>
               <Girl couple={couple} who="mimi" outfit={outfit} expression={faces.mimi} />
             </g>
           </>

@@ -10,7 +10,7 @@ import type { Performer } from "./performer";
 import { debugPivots as defaultPivots, drawPivots, handPicture, mouthAt } from "./puppetMotion.mjs";
 import { dress, PROPS_PICTURE } from "./rigs";
 import { GROUND, MIDDLE, type Skin } from "./skin";
-import { type EyeDrive } from "../EyeRig";
+import { EYES, type EyeDrive } from "../EyeRig";
 
 /** The area of the drawing a canvas shows: room for raised arms, jumps and swinging hair. */
 const FRAME: Frame = [-120, -190, 1264, 1750];
@@ -62,6 +62,7 @@ export function Puppet({ actor, couple, outfit, expression, preferExpression = f
 }) {
   const { who } = actor;
   const worn = useMemo(() => dress(couple, who, outfit), [couple, who, outfit]);
+  const drawn = !worn.skin.head.live || !!EYES[actor.art]?.anchors;
   const back = useRef<HTMLCanvasElement>(null);
   const front = useRef<HTMLCanvasElement>(null);
   const guides = useRef<HTMLCanvasElement>(null);
@@ -94,8 +95,9 @@ export function Puppet({ actor, couple, outfit, expression, preferExpression = f
     imageOf(palm);
     imageOf(raised);
     if (PROPS_PICTURE) imageOf(PROPS_PICTURE);
-    /** Her own face, if she was taken apart; everyone else has one drawn in between the canvases. */
-    const own = skin.head.live ? new LiveFace(actor.art) : null;
+    // The two vector overlays on layered heads only need the base underneath the hair.
+    skin.baseOnly = drawn && !!skin.head.live;
+    const own = drawn ? null : new LiveFace(actor.art);
     if (own) skin.live = own;
     const f = front.current?.getContext("2d");
     if (!back.current || !f) return;
@@ -168,10 +170,10 @@ export function Puppet({ actor, couple, outfit, expression, preferExpression = f
         ...(!overHair ? props : []),
         ...(before(L) ? arm("L", "lower") : []),
         ...(before(R) ? arm("R", "lower") : []),
-        ...(own ? faceOf(own, skin, head) : []),
+        ...(own ? faceOf(own, skin, head) : skin.baseOnly ? [["base", head] as Layer] : []),
         ["front", head],
         ["hat", body],
-        ...CROWN.map((part): Layer => [part, head])
+        ...(own ? CROWN.map((part): Layer => [part, head]) : [])
       ];
       const over: Layer[] = [
         ...(overHair ? props : []),
@@ -213,8 +215,8 @@ export function Puppet({ actor, couple, outfit, expression, preferExpression = f
       const still = () => {
         const [x, y] = actor.glance ?? [0, 0];
         own?.step(0, live.current.expression, { x, y }, false, 0, 1, -1, actor.name === "read" || actor.name === "study");
-        drive.current?.(0, live.current.expression, 0);
         actor.step(0, skin, false);
+        drive.current?.(0, live.current.expression, 0, 1, -1, false, skin.faceTurn);
         draw();
       };
       repaintStill.current = still;
@@ -235,9 +237,12 @@ export function Puppet({ actor, couple, outfit, expression, preferExpression = f
       const mood = live.current.preferExpression || expression === "cry" ? expression : actor.mood ?? expression;
       const jaw = actor.name === "cocoa" ? 0.42 * mug(actor.motionTime, actor.self).sip : mouthAt(actor.name, actor.motionTime, mood, seconds);
       actor.driver.params.ParamMouthOpenY = jaw;
-      own?.step(dt, mood, gaze, live.current.talking, actor.wink, eyeOpen, jaw, actor.name === "read" || actor.name === "study");
-      drive.current?.(dt, mood, actor.wink, eyeOpen, jaw, actor.name === "look" && actor.art === "adachi");
+      const reading = actor.name === "read" || actor.name === "study";
+      own?.step(dt, mood, gaze, live.current.talking, actor.wink, eyeOpen, jaw, reading);
+      const follow = (actor.name === "look" && actor.art === "adachi")
+        || (reading && (skin.baseOnly || actor.art === "mai" || actor.art === "renako"));
       actor.step(dt, skin, live.current.talking);
+      drive.current?.(dt, mood, actor.wink, eyeOpen, jaw, follow, skin.faceTurn);
       const { x, y } = astray();
       const catchUp = 1 - Math.exp(-GLANCE * dt);
       gaze.x += x * catchUp;
@@ -256,13 +261,12 @@ export function Puppet({ actor, couple, outfit, expression, preferExpression = f
       leave();
       painter.close();
     };
-  }, [actor, worn, outfit, frameRef]);
+  }, [actor, worn, outfit, frameRef, drawn]);
 
   const [x, y, w, h] = FRAME;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const size = { width: Math.round(w * scale * dpr), height: Math.round(h * scale * dpr) };
   const box = { left: `calc(50% + ${(x - MIDDLE) * scale}px)`, bottom: (GROUND - (y + h)) * scale, width: w * scale, height: h * scale } as const;
-  const drawn = !worn.skin.head.live;
   if (failed) return null;
   return (
     <>
