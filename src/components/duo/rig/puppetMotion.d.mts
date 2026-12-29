@@ -4,7 +4,10 @@ import type { Frame } from "./gl";
 
 export const debugPivots: boolean;
 export function mouthAt(move: string, t: number, mood: string, seconds: number): number;
-export function handPicture(art: string, open: boolean): string;
+export type HandPose = "relaxed" | "open" | "peace" | "point" | "heart" | "paw" | "fist" | "grip";
+export const handPoses: readonly HandPose[];
+export function handPicture(art: string, pose?: HandPose | boolean, lineColor?: string): string;
+export function handPose(move: string, side: "L" | "R", outer: "L" | "R"): HandPose;
 export const palmRig: Readonly<{ reach: number; hold: number; read: number }>;
 export const STEP: number;
 export function spring(): { at: number; speed: number };

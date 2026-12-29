@@ -4,7 +4,7 @@ import { type Sketch, smooth } from "./pose";
 
 export type Prop =
   | "onigiri" | "bitten" | "cocoa" | "book" | "memo" | "pencil" | "clock" | "mic" | "puppy" | "rabbit" | "flowers" | "heart"
-  | "guitar" | "bear" | "phone" | "rose" | "gamepad" | "cupcake" | "doughnut" | "blossom" | "lamp" | "boomerang" | "letter" | "script"
+  | "guitar" | "bear" | "phone" | "rose" | "gamepad" | "cupcake" | "doughnut" | "matcha" | "matcha_bitten" | "blossom" | "lamp" | "boomerang" | "letter" | "script"
   | "umbrella" | "strawberry" | "tamagoyaki" | "sushi" | "headphones" | "fawn" | "compass" | "penlight" | "cake" | "star" | "score" | "radio";
 
 export interface Self {

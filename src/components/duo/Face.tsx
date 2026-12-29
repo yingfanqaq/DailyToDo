@@ -80,32 +80,8 @@ export function Tears({ art, head }: { art: string; head: HeadRig }) {
   const x = ball ? MIDDLE - ball[4] - ball[6] / 2 + spacing : study.eye[0];
   const eyeY = study?.anchors?.[0] ?? parts?.eye[1] ?? 440;
   const y = ball ? ball[5] + ball[7] * (1 + height) / 2 : eyeY + study.eye[4] + study.eye[2] * (study.anchors ? .35 : .42);
-  const size = art === "airi" || art === "mei" ? 0.77 : 1;
+  const size = art === "airi" || art === "mei" || art === "mai" ? 0.77 : 1;
   const moving = typeof window !== "undefined" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (art === "renako") return (
-    <g data-tears="" transform={`translate(${MIDDLE} ${y - 3})`}>
-      {[-1, 1].map((s) => <g key={s} transform={`translate(${s * (x + 44)} 0) scale(${s} 1)`}>
-        <path d="M-10 -6Q13 -9 16 4C19 15 -12 15 -10 -6Z" fill="#fffaff" fillOpacity=".94" stroke="#977a97" strokeWidth="2.3"/>
-        <g transform="translate(17 23)">
-          {moving && <>
-            <animateTransform attributeName="transform" type="translate" values="7 8;19 20;27 48" dur={s < 0 ? "1.27s" : "1.06s"} repeatCount="indefinite" />
-            <animate attributeName="opacity" values="0;1;.96;0" dur={s < 0 ? "1.27s" : "1.06s"} repeatCount="indefinite" />
-          </>}
-          <circle r="5.8" fill="#fff" stroke="#988498" strokeWidth="1.4"/>
-        </g>
-      </g>)}
-    </g>
-  );
-  if (art === "mai") return (
-    <g data-tears="" transform={`translate(${MIDDLE} ${y})`}>
-      {[-1, 1].map((s) => <g key={s} transform={`translate(${s * x} 0) scale(${s} 1)`}>
-        <path d="M-19 -7Q-6 0 23 -10L12 79L-17 84Z" fill="#fffdfb" opacity=".85"/>
-        <path d="M-19 -6Q-23 -13 -3 -8Q12 -16 24 -11Q37 -3 14 1L-4 2Z" fill="#fff"/>
-        <path d="M-12 9L-10 74M17 0L11 68" stroke="#b1d1e3" opacity=".61" strokeWidth="2"/>
-      </g>)}
-      <path d="M-67-21L67-21M-55-12L60-12M-42-3L35-3M-25 6L26 6" stroke="#8c5962" strokeWidth="2.5" opacity=".67"/>
-    </g>
-  );
   return (
     <g data-tears="" transform={`translate(${MIDDLE} ${y})`} stroke="#63a6d1" strokeWidth="1.65" strokeLinejoin="round">
       {[-1, 1].map((s) => <g key={s} transform={`translate(${s * x} 0) scale(${s * size} ${size})`}>

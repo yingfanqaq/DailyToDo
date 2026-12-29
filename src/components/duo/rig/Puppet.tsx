@@ -6,8 +6,9 @@ import { join } from "./clock";
 import { mug } from "./gestures";
 import { type Frame, imageOf, type Layer, onArrival, Painter } from "./gl";
 import { LiveFace } from "./live";
+import { outer } from "./making";
 import type { Performer } from "./performer";
-import { debugPivots as defaultPivots, drawPivots, handPicture, mouthAt } from "./puppetMotion.mjs";
+import { debugPivots as defaultPivots, drawPivots, type HandPose, handPicture, handPose, handPoses, mouthAt } from "./puppetMotion.mjs";
 import { dress, PROPS_PICTURE } from "./rigs";
 import { GROUND, MIDDLE, type Skin } from "./skin";
 import { EYES, type EyeDrive } from "../EyeRig";
@@ -90,10 +91,11 @@ export function Puppet({ actor, couple, outfit, expression, preferExpression = f
 
   useEffect(() => {
     const { skin, head, body, torso = body } = worn;
-    const tone = outfit === "uniform" ? actor.art : "";
-    const palm = handPicture(tone, false), raised = handPicture(tone, true);
-    imageOf(palm);
-    imageOf(raised);
+    const hands = {} as Record<HandPose, string>;
+    for (const name of handPoses) {
+      hands[name] = handPicture(actor.art, name);
+      imageOf(hands[name]);
+    }
     if (PROPS_PICTURE) imageOf(PROPS_PICTURE);
     // The two vector overlays on layered heads only need the base underneath the hair.
     skin.baseOnly = drawn && !!skin.head.live;
@@ -142,17 +144,16 @@ export function Puppet({ actor, couple, outfit, expression, preferExpression = f
         if (section !== "upper") {
           if (skin.parts[`bag${side}`]) layers.push([`bag${side}`, body]);
           // The palm extends under the cuff, hiding the cut end of the wrist.
-          const high = actor.name === "highfive" || actor.name === "slap";
-          const outward = (side === "L" ? 1 : -1) * skin.arms[side]!.r2;
-          const open = (high && side === "R") || (actor.name === "wave" && outward > 1.9);
-          layers.push([limb, open ? raised : palm, 1, undefined, "hand"], [limb, body, 1, undefined, "forearm"]);
+          const free = actor.name === "cocoa" && side === "L" && mug(actor.motionTime, actor.self).support === "free";
+          const pose = free ? "relaxed" : handPose(actor.name, side, outer(actor.self));
+          layers.push([limb, hands[pose], 1, undefined, "hand"], [limb, body, 1, undefined, "forearm"]);
         }
         return layers;
       };
       const props: Layer[] = held && PROPS_PICTURE ? [["prop", PROPS_PICTURE, actor.propOpacity]] : [];
-      const overHair = actor.art === "mei" || (held?.over && held.what !== "book");
+      const overHair = held?.over && held.what !== "book";
       const behind = (z: number) => z < -0.5 || (cape && z < 0.5);
-      const aboveFace = (z: number) => !behind(z) && (actor.art === "mei" || (z > 0.5 && held?.what !== "lamp" && held?.what !== "book"));
+      const aboveFace = (z: number) => !behind(z) && z > 0.5 && held?.what !== "lamp" && held?.what !== "book";
       const before = (z: number) => !behind(z) && !aboveFace(z);
       const underCape = (side: "L" | "R", z: number) => behind(z) ? arm(side, "both") : cape ? arm(side, "upper") : [];
       const under: Layer[] = [
@@ -172,7 +173,7 @@ export function Puppet({ actor, couple, outfit, expression, preferExpression = f
         ...(before(R) ? arm("R", "lower") : []),
         ...(own ? faceOf(own, skin, head) : skin.baseOnly ? [["base", head] as Layer] : []),
         ["front", head],
-        ["hat", body],
+        ...(skin.parts.hat ? [["hat", body] as Layer] : []),
         ...(own ? CROWN.map((part): Layer => [part, head]) : [])
       ];
       const over: Layer[] = [

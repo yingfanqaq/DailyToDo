@@ -52,7 +52,7 @@ export const SINGER = {
       const k = hold(t, 2.8, 0.25, 0.45);
       const beat = beats(t, 0.3, 1.5, 2);
       const go = curve(t, [[1.45, 0], [1.65, 1], [2.2, 0.9], [2.7, 0]]);
-      return on(me.stance(t, me), { y: -34 * go, squash: 0.03 * beat, hipY: 9 * beat * k, headNod: (0.16 * beat - 0.2 * go) * k, headTilt: 4 * go, L: HIP, R: { ...at(178 + 40 * go, 600 - 34 * beat - 60 * go), a: 130 } });
+      return on(me.stance(t, me), { y: -34 * go, squash: 0.03 * beat, hipY: 9 * beat * k, headNod: (0.16 * beat - 0.2 * go) * k, headTilt: 4 * go, L: HIP, R: { ...at(178 + 40 * go, 600 - 34 * beat - 60 * go), outside: 1 } });
     }
   },
 
@@ -66,7 +66,7 @@ export const SINGER = {
       const k = hold(t, 5.4, 0.45, 0.45);
       const s = wave(t, 0.75);
       const down = smooth((t - 1.7) / 0.5) * smooth((4.4 - t) / 0.4);
-      return on(me.stance(t, me), { hipX: 13 * s * k, bend: -3 * s * k, hipY: 6 * Math.abs(s) * k, headTilt: 6 * wave(t, 0.75, -0.08) * k, headNod: (0.08 + 0.1 * Math.abs(s)) * k, gaze: 1 - k, L: at(214, 520), R: { ...at(214 - 150 * down, 520 + 190 * down), z: down > 0.4 ? 0 : 1 } });
+      return on(me.stance(t, me), { hipX: 13 * s * k, bend: -3 * s * k, hipY: 6 * Math.abs(s) * k, headTilt: 6 * wave(t, 0.75, -0.08) * k, headNod: (0.08 + 0.1 * Math.abs(s)) * k, gaze: 1 - k, L: { ...at(214, 520), outside: 1 }, R: { ...at(214 - 72 * down, 520 + 244 * down, down > .74 ? 0 : 1), outside: 1 } });
     },
     // Behind the head: only the band and the outer halves of the cups look out.
     held: carried("headphones", 600, () => ({ x: 0, y: 322 }), 5.4)
@@ -106,10 +106,10 @@ export const SINGER = {
     face: { mimi: "beam", sheena: "soft" },
     wink: (t) => (t > 3.7 && t < 4.3 ? 1 : 0),
     draw: (t, me) => {
-      const k = hold(t, 4.8, 0.35, 0.45);
+      const k = hold(t, 4.8, .56, .6);
       const side = Math.sin((t / 1.2) * Math.PI * 2);
-      const bounce = Math.abs(Math.sin((t / 0.6) * Math.PI));
-      const arm = (s: number) => ({ k: 0, a: (36 + 62 * clamp(s)) * k + 14 * (1 - k), e: (26 + 58 * clamp(s)) * k, w: 14 * bounce * k, z: 0 });
+      const bounce = side * side;
+      const arm = (s: number) => ({ k: 0, a: 14 + (47 + 29 * s) * k, e: (41 + 22 * s) * k, w: 14 * bounce * k, z: 0 });
       return on(me.stance(t, me), { hipX: 26 * side * k, hipY: 13 * (1 - bounce) * k, tilt: 3 * side * k, bend: -6 * side * k, headTilt: 7 * side * k, headNod: 0.12 * (1 - bounce) * k, gaze: 0.6, L: arm(-side), R: arm(side), l: { y: -12 * clamp(side) * bounce, t: 10 }, r: { y: -12 * clamp(-side) * bounce, t: 10 } });
     }
   },
@@ -148,10 +148,10 @@ export const SINGER = {
     face: { mimi: "worried", sheena: "worried" },
     follow: (t) => (t < 3.4 ? [Math.cos(t * 4.2), -0.4 + 0.5 * Math.sin(t * 6.1)] : undefined),
     draw: (t, me) => {
-      const k = hold(t, 4.6, 0.25, 0.5);
+      const k = hold(t, 4.6, .5, .55);
       const at_ = Math.cos(t * 4.2) * smooth((3.4 - t) / 0.4);
       const flap = Math.sin(t * 17) * smooth((t - 0.8) / 0.2) * smooth((3 - t) / 0.3);
-      return on(me.stance(t, me), { headTurn: 0.7 * at_ * k, headTilt: -5 * at_ * k, bend: -5 * at_ * k, hipX: -16 * at_ * k, hipY: 14 * k, headNod: -0.1 * k, gaze: 0, L: { ...at(150 + 34 * flap, 640 + 26 * flap), k }, R: { ...at(150 - 34 * flap, 640 - 26 * flap), k } });
+      return on(me.stance(t, me), { headTurn: 0.7 * at_ * k, headTilt: -5 * at_ * k, bend: -5 * at_ * k, hipX: -16 * at_ * k, hipY: 14 * k, headNod: -0.1 * k, gaze: 0, L: { ...at(150 + 34 * flap, 640 + 26 * flap), k, outside: 1 }, R: { ...at(150 - 34 * flap, 640 - 26 * flap), k, outside: 1 } });
     }
   },
 
@@ -183,14 +183,14 @@ export const SINGER = {
     once: true,
     face: { mimi: "joy", sheena: "joy" },
     draw: (t, me) => {
-      const hit = curve(t, [[0, 0.4], [0.1, 1], [0.4, 0.5], [1.5, 0]]);
-      const y = curve(t, [[0.12, 0], [0.42, -110], [0.72, 0]]);
-      const k = hold(t, 1.7, 0.08, 0.5);
+      const hit = curve(t, [[0, 0], [.26, .12], [.52, 1], [.8, .4], [1.5, 0]]);
+      const y = curve(t, [[.39, 0], [.69, -88], [1, 0]]);
+      const k = hold(t, 1.7, .48, .56);
       return on(me.stance(t, me), {
-        y, squash: 0.05 * curve(t, [[0, 0], [0.1, 1], [0.2, -0.6], [0.7, 0], [0.8, 0.9], [1.1, 0]]),
+        y, squash: .035 * curve(t, [[0, 0], [.32, 1], [.56, -.6], [.94, 0], [1.1, .9], [1.4, 0]]),
         headNod: -0.2 * hit, headTilt: -4 * k,
-        L: { k: 0, a: 18 + 50 * k, e: 29 * k, z: 0 },
-        R: { k: 0, a: 86 + 11 * hit, e: 52 - 8 * hit, w: 12 - 17 * hit, z: 1 }
+        L: { k: 0, a: 18 + 43 * k, e: 24 * k, z: 0 },
+        R: { k: 0, a: 18 + 66 * k + 11 * hit, e: 52 * k - 8 * hit, w: 12 * k - 17 * hit, z: 1 }
       });
     }
   },
@@ -237,7 +237,7 @@ export const SINGER = {
       const k = hold(t, 5.2, 0.5, 0.5);
       const s = wave(t, 0.38);
       const feel = smooth((t - 1) / 0.5) * smooth((3.7 - t) / 0.5);
-      return on(me.stance(t, me), { hipX: 9 * s * k, bend: -2 * s * k, headTilt: (-3 + 3 * s) * k, headTurn: -0.3 * feel, headNod: -0.12 * feel, gaze: 0.5, R: { ...at(222, 612, 1), k }, L: { k: 0, a: 16 + 40 * feel, e: 34 * feel, w: 26 * feel + 6 * beats(t, 1.6, 3, 2) } });
+      return on(me.stance(t, me), { hipX: 9 * s * k, bend: -2 * s * k, headTilt: (-3 + 3 * s) * k, headTurn: -0.3 * feel, headNod: -0.12 * feel, gaze: 0.5, R: { ...at(222, 612, 1), k, outside: 1 }, L: { k: 0, a: 16 + 40 * feel, e: 34 * feel, w: 26 * feel + 6 * beats(t, 1.6, 3, 2) } });
     },
     held: carried("umbrella", 730, (t) => ({ x: 130 + 4 * wave(t, 0.38), y: 276, turn: -15 + 1.6 * wave(t, 0.38), over: true }), 5.2)
   },
@@ -250,9 +250,14 @@ export const SINGER = {
     face: { mimi: "smile", sheena: "smile" },
     follow: (t) => (t < 2.5 ? [0.45, -1] : undefined),
     draw: (t, me) => {
-      const up = smooth(t / 0.7) * smooth((2.7 - t) / 0.45);
-      const keep = smooth((t - 2.5) / 0.45) * smooth((4.4 - t) / 0.45);
-      return on(me.stance(t, me), { y: -20 * up, tilt: 2 * up, bend: 3 * up, headNod: -0.62 * up + 0.24 * keep, headTilt: 6 * up + 4 * keep, headTurn: 0.25 * up, gaze: 1 - up, R: keep > 0.02 ? { ...at(22, 770, 0), k: keep } : { k: 0, a: 16 + 112 * up, e: 2 * up, w: 10 * wave(t, 0.9) * up, z: up > 0.4 ? 1 : 0 }, L: { ...at(18, 786, 0), k: Math.max(0.6 * up, keep) }, legs: { t: 6 } });
+      const up = hold(t, 2.92, .82, .8);
+      const keep = hold(t - 2.56, 1.84, .62, .56);
+      return on(me.stance(t, me), {
+        y: -20 * up, tilt: 2 * up, bend: 3 * up, headNod: -.62 * up + .24 * keep,
+        headTilt: 6 * up + 4 * keep, headTurn: .25 * up, gaze: 1 - up,
+        R: { k: keep, x: 22, y: 770, a: 16 + 112 * up, e: 2 * up, w: 10 * wave(t, .9) * up, z: up > .22 ? 1 : 0 },
+        L: { ...at(18, 786, 0), k: .6 * up * (1 - keep) + keep }, legs: { t: 6 }
+      });
     }
   },
   /** One she could reach. */
@@ -276,9 +281,9 @@ export const SINGER = {
     face: { mimi: "beam", sheena: "beam" },
     mood: (t) => (t > 3.2 && t < 4.4 ? "joy" : undefined),
     draw: (t, me) => {
-      const k = hold(t, 5, 0.4, 0.5);
+      const k = hold(t, 5, .58, .6);
       const s = Math.sin((t / 1.25) * Math.PI * 2);
-      return on(me.stance(t, me), { y: -12 * Math.abs(s) * k, hipX: 14 * s * k, bend: -3 * s * k, headTilt: 6 * s * k, L: { ...at(70, 770, 0), k }, R: { ...at(268 + 46 * s, 560), k } });
+      return on(me.stance(t, me), { y: -12 * Math.abs(s) * k, hipX: 14 * s * k, bend: -3 * s * k, headTilt: 6 * s * k, L: { ...at(70, 770, 0), k }, R: { ...at(268 + 46 * s, 560), k, outside: 1 } });
     },
     held: carried("penlight", 300, (t) => {
       const s = Math.sin((t / 1.25) * Math.PI * 2);
@@ -326,7 +331,7 @@ export const SINGER = {
       const step = [0.55, 1.15, 1.75, 2.35, 2.95].reduce((sum, from) => sum + smooth((t - from) / 0.16), 0) / 5;
       const down = smooth((t - 3.7) / 0.5);
       const high = step * (1 - down);
-      return on(me.stance(t, me), { y: -12 * high, headNod: (0.16 - 0.46 * high) * k, headTilt: 4 * high * k, breath: 1.2 * high, gaze: 0.3, R: { ...at(20, 858, 0), k }, L: { ...at(206, 900 - 380 * high, high > 0.5 ? 1 : 0), k } });
+      return on(me.stance(t, me), { y: -12 * high, headNod: (0.16 - 0.46 * high) * k, headTilt: 4 * high * k, breath: 1.2 * high, gaze: 0.3, R: { ...at(20, 858, 0), k }, L: { ...at(206, 900 - 380 * high, high > 0.5 ? 1 : 0), k, outside: 1 } });
     }
   },
 

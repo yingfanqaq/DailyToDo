@@ -47,7 +47,7 @@ export class Physics {
     while (this.rest >= STEP) {
       this.rest -= STEP;
       // Hair hangs towards the ground however the head is tilted, and lags behind.
-      const pulled = clamp(headAngle * 0.62 - hx * 0.02 - r * 0.03, -34, 34);
+      const pulled = clamp(headAngle * 0.62 - hx * 0.02 - r * 0.03, -28, 28);
       this.hair.forEach((s, i) => pull(s, i === 0 ? pulled : this.hair[i - 1].at, 2.5 - i * 0.18, 0.34, STEP));
       // Twintails are long and heavy: slow, and with a breeze of their own that runs down to the tips.
       this.time += STEP;
@@ -69,7 +69,7 @@ export class Physics {
       pull(this.legs, clamp(-wx * 0.05 - p.lean * 0.8, -40, 40), 1.1, 0.12, STEP);
     }
     const out = this.loose;
-    this.hair.forEach((s, i) => (out.hair[i] = clamp(s.at, -48, 48)));
+    this.hair.forEach((s, i) => (out.hair[i] = clamp(s.at, -28, 28)));
     for (const side of ["L", "R"] as const) this.tails[side].forEach((s, i) => (out.tails[side][i] = clamp(s.at, -46, 46)));
     out.hairFlare = clamp(this.hairFlare.at, -0.14, 0.34);
     out.skirt = clamp(this.skirt.at, -30, 30);

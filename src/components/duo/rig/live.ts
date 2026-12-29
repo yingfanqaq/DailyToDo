@@ -48,7 +48,7 @@ const OWN_LOOKS: Record<string, Partial<Record<Expression, Partial<Look>>>> = {
     joy: { lips: "beam", y: 5, tilt: 3, arch: 8 },
     worried: { y: 1, tilt: 10, arch: 3, blush: 0.6, look: [0.5, 0.5] },
     ponder: { look: [-0.6, 0.7], y: -2, tilt: 3 },
-    shy: { lips: "wavy", look: [0.85, 0.6], blush: 1.9 },
+    shy: { lips: "wavy", look: [0.68, 0.35], blush: 1.55 },
     pout: { look: [0.85, 0.1], y: -3, tilt: -7, blush: 1.3 },
     surprise: { lips: "dot", y: 10, tilt: 5 }
   },
@@ -63,7 +63,7 @@ const OWN_LOOKS: Record<string, Partial<Record<Expression, Partial<Look>>>> = {
   mei: {
     smile: { lips: "tiny", tilt: -3, arch: 2, blush: 0.19 },
     beam: { lips: "tiny", y: 2, tilt: -1, arch: 3, blush: 0.35, look: [0.45, 0.1] },
-    joy: { lids: "open", lips: "chirp", y: 3, tilt: 1, arch: 3, blush: 0.57, look: [0.52, 0.16] },
+    joy: { lids: "open", lips: "smile", y: 3, tilt: 0, arch: 4, blush: 0.65, look: [0.42, 0.12] },
     calm: { lids: "open", lips: "flat", y: -2, tilt: -3, arch: 1, blush: 0, look: [0, 0.28] },
     soft: { lids: "nap", lips: "tiny", y: 1, tilt: 1, arch: 3, blush: 0.8 },
     worried: { lips: "flat", y: 0, tilt: 9, arch: 1, blush: 0.1, look: [-0.5, 0.5] },
@@ -80,7 +80,7 @@ const OWN_LOOKS: Record<string, Partial<Record<Expression, Partial<Look>>>> = {
     soft: { lips: "beam", y: 8, arch: 10 },
     worried: { lips: "timid", y: 6, tilt: 18, arch: 4 },
     ponder: { lips: "pout", y: 6, look: [0.6, -0.95] },
-    shy: { lips: "timid", y: 5, tilt: 11, blush: 1.35, look: [-0.6, 0.55] },
+    shy: { lips: "smile", y: 4, tilt: 10, blush: 1.55, look: [-0.65, 0.35] },
     pout: { y: -5, tilt: -18, arch: 3, blush: 1.4 },
     surprise: { y: 19, arch: 14, blush: 0.9 }
   },
@@ -107,7 +107,7 @@ const OWN_LOOKS: Record<string, Partial<Record<Expression, Partial<Look>>>> = {
     worried: { lips: "timid", y: 4, tilt: 16, arch: 4, blush: 0.7, look: [-0.4, 0.6] },
     ponder: { lips: "smile", y: 5, arch: 6, look: [0.7, -0.35] },
     shy: { y: 5, tilt: 14, blush: 1.9, look: [-0.7, 0.7] },
-    pout: { y: 1, tilt: 13, arch: 3, blush: 1.2 },
+    pout: { y: -3, tilt: -6, arch: 2, blush: 1.25 },
     surprise: { tilt: 8, blush: 1.1 }
   },
   // Cool, until 阳鞠 says anything at all.
@@ -137,33 +137,117 @@ const OWN_LOOKS: Record<string, Partial<Record<Expression, Partial<Look>>>> = {
   },
   // Sweet as long as someone is watching.
   airi: {
-    smile: { y: 1, tilt: -1, arch: 4, blush: 0.86, lips: "tiny", look: [0.25, 0.1] },
-    beam: { y: 2, tilt: -3, arch: 5, blush: 1.04, lips: "chirp" },
-    cry: { lips: "timid", tilt: 10, y: 4, arch: 4, blush: 1.45, look: [0.59, 0.04] },
-    joy: { y: 7, tilt: -4, arch: 7, blush: 0.8 },
-    calm: { lips: "smile", tilt: -7, arch: 2, blush: 0.2 },
-    soft: { lids: "half", lips: "beam", y: 0, tilt: -6, arch: 4, blush: 0.6 },
-    worried: { lips: "flat", tilt: 10, blush: 0.2 },
+    smile: { lips: "tiny", y: 1, tilt: -1, arch: 4, blush: 0.55, look: [0.22, 0.08] },
+    beam: { lips: "chirp", y: 2, tilt: -2, arch: 5, blush: 0.72 },
+    joy: { lids: "arc", lips: "chirp", y: 5, tilt: -2, arch: 6, blush: 0.85 },
+    calm: { lips: "smile", y: -2, tilt: -7, arch: 2, blush: 0.2 },
+    soft: { lids: "half", lips: "smile", y: 0, tilt: -4, arch: 4, blush: 0.65 },
+    worried: { lips: "flat", y: 1, tilt: 10, arch: 2, blush: 0.25 },
+    cry: { lids: "open", lips: "wavy", y: 4, tilt: 14, arch: 4, blush: 1.35, look: [0.35, 0.1] },
     ponder: { lips: "smile", y: 1, tilt: -7, arch: 4, blush: 0.3, look: [0.85, -0.05] },
-    shy: { lips: "wavy", tilt: 4, blush: 1.6, look: [-0.9, 0.3] },
-    pout: { lids: "open", y: -5, tilt: -11, blush: 0.2, look: [0.63, -0.08] },
-    surprise: { lips: "dot", y: 12, tilt: 3, arch: 8, blush: 0.4 }
+    shy: { lids: "open", lips: "timid", y: 2, tilt: 7, arch: 3, blush: 1.45, look: [-0.8, 0.35] },
+    pout: { lids: "open", lips: "flat", y: -5, tilt: -11, arch: 1, blush: 0.25, look: [0.6, -0.08] },
+    surprise: { lids: "wow", lips: "dot", y: 6, tilt: 3, arch: 6, blush: 0.45 }
   },
   // Always half afraid, even of being happy.
   hinako: {
-    smile: { y: 4, tilt: 7, arch: 5, blush: 1.28, look: [-0.42, 0.1] },
-    cry: { lids: "open", lips: "oh", tilt: 22, arch: 7, blush: 1.85, look: [-0.42, -0.37] },
-    beam: { y: 5, tilt: 11, arch: 5, blush: 1.3 },
-    joy: { lips: "chirp", y: 6, tilt: 10, arch: 6, blush: 1.3 },
-    calm: { y: -1, tilt: 10, blush: 0.9 },
-    soft: { y: 5, tilt: 11, arch: 5, blush: 1.3 },
-    worried: { lips: "pout", y: 4, tilt: 23, blush: 0.8, look: [0, 0.6] },
-    ponder: { tilt: 13, blush: 0.9, look: [-0.4, 0.8] },
+    smile: { lids: "open", lips: "smile", y: 3, tilt: 6, arch: 5, blush: 0.9, look: [-0.32, 0.08] },
+    beam: { lids: "open", lips: "chirp", y: 4, tilt: 7, arch: 5, blush: 1.0 },
+    joy: { lids: "arc", lips: "chirp", y: 5, tilt: 6, arch: 6, blush: 1.1 },
+    calm: { y: -1, tilt: 10, blush: 0.85 },
+    soft: { lids: "arc", lips: "smile", y: 4, tilt: 8, arch: 5, blush: 1.05 },
+    worried: { lips: "wavy", y: 4, tilt: 19, arch: 4, blush: 0.8, look: [0, 0.5] },
+    cry: { lids: "open", lips: "wavy", y: 6, tilt: 20, arch: 6, blush: 1.6, look: [-0.2, -0.25] },
+    ponder: { tilt: 13, blush: 0.85, look: [-0.4, 0.8] },
     asleep: { tilt: 9 },
-    shy: { lips: "wavy", y: 4, tilt: 21, blush: 2, look: [0.6, 0.8] },
-    pout: { y: 1, tilt: 17, blush: 1.5, look: [0.55, 0.45] },
-    sing: { tilt: 15, blush: 1.1 },
-    surprise: { y: 12, tilt: 15, arch: 8, blush: 0.8 }
+    shy: { lids: "open", lips: "timid", y: 3, tilt: 16, arch: 4, blush: 1.65, look: [-0.7, 0.45] },
+    pout: { lids: "open", lips: "pout", y: 0, tilt: 10, arch: 3, blush: 1.1, look: [0.48, 0.35] },
+    sing: { tilt: 15, blush: 1.05 },
+    surprise: { lids: "wow", lips: "oh", y: 6, tilt: 12, arch: 7, blush: 0.85 }
+  },
+  // Gentle, caring, and hopelessly devoted to 优.
+  haruka: {
+    smile: { y: 2, tilt: 4, arch: 6, blush: 0.85 },
+    beam: { lips: "beam", y: 5, tilt: 2, arch: 8, blush: 1.0 },
+    joy: { lids: "arc", lips: "laugh", y: 9, tilt: 1, arch: 10, blush: 1.15 },
+    soft: { lids: "arc", lips: "smile", y: 5, tilt: 3, arch: 7, blush: 1.05 },
+    worried: { lips: "wavy", y: 4, tilt: 16, arch: 4, blush: 0.75, look: [0.45, 0.35] },
+    cry: { lids: "open", lips: "wavy", y: 6, tilt: 16, arch: 5, blush: 1.45, look: [0.25, -0.2] },
+    shy: { lids: "open", lips: "timid", y: 3, tilt: 10, arch: 4, blush: 1.55, look: [0.72, 0.38] },
+    pout: { lids: "open", lips: "pout", y: -4, tilt: -8, arch: 2, blush: 1.25, look: [0.75, 0.15] },
+    surprise: { lids: "wow", lips: "oh", y: 12, tilt: 1, arch: 10, blush: 0.9 }
+  },
+  // Sunny and energetic, until 春香 catches her off guard.
+  yu: {
+    smile: { lips: "smile", y: 3, tilt: -2, arch: 8, blush: 0.65 },
+    beam: { lips: "beam", y: 6, tilt: -3, arch: 9, blush: 0.85 },
+    joy: { lids: "arc", lips: "laugh", y: 10, tilt: -3, arch: 11, blush: 1.1 },
+    worried: { lips: "timid", y: 5, tilt: 15, arch: 5, blush: 0.7, look: [-0.4, 0.3] },
+    cry: { lids: "open", lips: "wavy", y: 6, tilt: 17, arch: 6, blush: 1.45, look: [-0.2, -0.2] },
+    shy: { lids: "open", lips: "timid", y: 3, tilt: 12, arch: 4, blush: 1.55, look: [-0.72, 0.35] },
+    pout: { lids: "open", lips: "pout", y: -5, tilt: -14, arch: 2, blush: 1.2 },
+    surprise: { lids: "wow", lips: "oh", y: 14, tilt: -2, arch: 12, blush: 0.85 }
+  },
+  // Quiet deer-girl songstress.
+  kano: {
+    smile: { lids: "open", lips: "smile", y: 1, tilt: 2, arch: 6, blush: 0.65 },
+    beam: { lids: "open", lips: "beam", y: 5, tilt: 0, arch: 8, blush: 0.9 },
+    joy: { lids: "arc", lips: "laugh", y: 8, tilt: 1, arch: 9, blush: 1.05 },
+    soft: { lids: "arc", lips: "smile", y: 5, tilt: 3, arch: 7, blush: 0.95 },
+    worried: { lips: "wavy", y: 3, tilt: 15, arch: 4, blush: 0.65, look: [0.35, 0.4] },
+    cry: { lids: "open", lips: "wavy", y: 5, tilt: 16, arch: 5, blush: 1.4, look: [0.1, -0.22] },
+    shy: { lids: "open", lips: "timid", y: 2, tilt: 11, arch: 4, blush: 1.4, look: [0.65, 0.35] },
+    pout: { lids: "open", lips: "pout", y: -4, tilt: -9, arch: 2, blush: 1.05 },
+    sing: { lids: "sung", lips: "la", y: 4, tilt: 5, arch: 5, blush: 0.85 },
+    surprise: { lids: "wow", lips: "oh", y: 12, tilt: 0, arch: 10, blush: 0.6 }
+  },
+  // Radiant beret idol, always on stage.
+  mahoro: {
+    smile: { lids: "open", lips: "smile", y: 2, tilt: -3, arch: 8, blush: 0.75 },
+    beam: { lids: "open", lips: "beam", y: 6, tilt: -3, arch: 10, blush: 0.95 },
+    joy: { lids: "arc", lips: "laugh", y: 9, tilt: -4, arch: 11, blush: 1.15 },
+    worried: { lips: "timid", y: 4, tilt: 16, arch: 5, blush: 0.85, look: [-0.45, 0.35] },
+    cry: { lids: "open", lips: "wavy", y: 6, tilt: 16, arch: 6, blush: 1.45, look: [0, -0.24] },
+    shy: { lids: "open", lips: "timid", y: 3, tilt: 12, arch: 4, blush: 1.45, look: [-0.72, 0.3] },
+    pout: { lids: "open", lips: "pout", y: -5, tilt: -12, arch: 2, blush: 1.25 },
+    sing: { lids: "sung", lips: "la", y: 5, tilt: 4, arch: 6, blush: 0.9 },
+    surprise: { lids: "wow", lips: "oh", y: 13, tilt: -2, arch: 11, blush: 0.7 }
+  },
+  // Radiant cool-prince model, poised & confident, subtly flustered only around 玲奈子.
+  mai: {
+    smile: { lips: "smile", y: 2, tilt: -2, arch: 6, blush: 0.45 },
+    beam: { lips: "beam", y: 5, tilt: -3, arch: 8, blush: 0.65 },
+    joy: { lids: "arc", lips: "beam", y: 8, tilt: -2, arch: 9, blush: 0.95 },
+    calm: { lids: "half", lips: "smile", y: -2, tilt: -2, arch: 3, blush: 0.25 },
+    soft: { lids: "half", lips: "smile", y: 3, tilt: 1, arch: 6, blush: 0.85 },
+    worried: { lips: "wavy", y: 2, tilt: 12, arch: 3, blush: 0.45, look: [0.35, 0.25] },
+    cry: { lids: "open", lips: "wavy", y: 5, tilt: 15, arch: 5, blush: 1.3, look: [0.2, -0.18] },
+    ponder: { lips: "flat", y: 2, tilt: -1, arch: 4, blush: 0.3, look: [0.65, -0.55] },
+    shy: { lids: "open", lips: "timid", y: 3, tilt: 9, arch: 4, blush: 1.55, look: [0.78, 0.3] },
+    pout: { lids: "open", lips: "pout", y: -4, tilt: -10, arch: 2, blush: 0.85, look: [0.55, 0.05] },
+    surprise: { lids: "wow", lips: "oh", y: 8, tilt: 1, arch: 8, blush: 0.55 }
+  },
+  // Awkward anxious ex-loner trying her best to be cheerful, expressive panic & bashful blush.
+  renako: {
+    smile: { lips: "smile", y: 3, tilt: 1, arch: 7, blush: 0.72 },
+    beam: { lips: "beam", y: 7, tilt: -1, arch: 10, blush: 0.95 },
+    joy: { lids: "arc", lips: "laugh", y: 11, tilt: -2, arch: 11, blush: 1.15 },
+    calm: { lids: "half", lips: "tiny", y: -3, tilt: 3, arch: 3, blush: 0.55 },
+    soft: { lids: "half", lips: "smile", y: 4, tilt: 4, arch: 7, blush: 1.0 },
+    worried: { lips: "wavy", y: 5, tilt: 18, arch: 5, blush: 0.85, look: [-0.5, 0.45] },
+    cry: { lids: "open", lips: "wavy", y: 7, tilt: 19, arch: 6, blush: 1.65, look: [-0.25, -0.22] },
+    ponder: { lips: "timid", y: 4, tilt: 8, arch: 5, blush: 0.65, look: [-0.55, -0.7] },
+    shy: { lids: "open", lips: "wavy", y: 4, tilt: 16, arch: 4, blush: 1.85, look: [-0.88, 0.42] },
+    pout: { lids: "open", lips: "pout", y: -5, tilt: -15, arch: 2, blush: 1.35, look: [-0.45, 0.12] },
+    surprise: { lids: "wow", lips: "oh", y: 10, tilt: 6, arch: 10, blush: 0.95 }
+  },
+  // Twintail solo singer.
+  mahoro2d: {
+    joy: { lids: "arc", lips: "laugh", y: 10, tilt: -4, arch: 10, blush: 1.18 },
+    worried: { lips: "wavy", y: 4, tilt: 15, arch: 3, blush: 0.55, look: [-0.3, 0.4] },
+    cry: { lids: "open", lips: "wavy", y: 6, tilt: 17, arch: 6, blush: 1.55, look: [0, -0.22] },
+    shy: { lids: "open", lips: "timid", y: 2, tilt: 12, arch: 3, blush: 1.65, look: [-0.82, 0.45] },
+    pout: { lids: "open", lips: "pout", y: -6, tilt: -13, arch: 1, blush: 1.25 }
   }
 };
 export const liveLook = (art: string, expression: Expression): Look => ({ ...LIVE_LOOKS[expression], ...OWN_LOOKS[art]?.[expression] });
@@ -245,13 +329,20 @@ export class LiveFace {
     if (!talking && jaw >= 0) {
       const reserved = this.art === "mei" || this.art === "airi" || this.art === "yori";
       const opening = jaw * (reserved && !singing && expression !== "cry" ? 0.73 : 1);
-      if (opening < 0.1) lips = reserved ? "tiny" : "smile";
-      else if (expression === "cry") lips = reserved ? "wavy" : "oh";
-      else if (expression === "surprise") lips = "oh";
-      else if (singing) lips = opening > 0.62 ? "ah" : "la";
-      else if (expression === "joy") lips = look.lips;
-      else lips = opening > 0.63 ? "ah" : opening > 0.29 ? "chirp" : "dot";
-      if (OPEN.has(lips)) aperture = 0.36 + 0.64 * opening;
+      if (expression === "cry") {
+        lips = look.lips;
+        if (OPEN.has(lips)) aperture = 0.55 + 0.45 * opening;
+      } else if (expression === "beam" || expression === "joy" || expression === "shy") {
+        lips = look.lips;
+        if (OPEN.has(lips)) aperture = 0.36 + 0.64 * opening;
+      } else if (opening < 0.1) {
+        lips = reserved ? "tiny" : "smile";
+      } else {
+        if (expression === "surprise") lips = "oh";
+        else if (singing) lips = opening > 0.62 ? "ah" : "la";
+        else lips = opening > 0.63 ? "ah" : opening > 0.29 ? "chirp" : "dot";
+        if (OPEN.has(lips)) aperture = 0.36 + 0.64 * opening;
+      }
     } else if (talking || singing) {
       this.soundLeft -= dt;
       if (this.soundLeft <= 0) {

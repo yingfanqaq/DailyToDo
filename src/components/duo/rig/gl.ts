@@ -1,5 +1,5 @@
 import type { PartName, Skin } from "./skin";
-import { CUFF_ROW, ELBOW_ROW } from "./arm";
+import { CUFF_ROW, ELBOW_ROW, elbowSample } from "./arm";
 
 /**
  * Draws a girl straight onto a visible canvas. Every girl has a WebGL context of her own:
@@ -25,7 +25,6 @@ uniform vec4 clip;
 uniform int panel;
 uniform vec4 seam;
 uniform vec2 fold;
-uniform vec3 irisTone;
 out vec4 color;
 void main() {
   color = texture(art, uv, -0.6) * alpha;
@@ -34,12 +33,12 @@ void main() {
     // under the neckline, preserving the outer silhouette and its ink.
     float outwards = (uv.x - clip.y) * clip.z;
     float down = (uv.y - clip.w) * clip.x;
-    float join = (1. - smoothstep(-.04,.29,down)) * (1. - smoothstep(.03,.32,outwards));
+    float join = (1. - smoothstep(-.02,.38,down)) * (1. - smoothstep(.02,.34,outwards));
     if (join > .001) {
-      vec2 centre = vec2(clip.y, max(uv.y, clip.w));
+      vec2 centre = vec2(clip.y, max(uv.y, clip.w + .04 / clip.x));
       vec4 fill = texture(art, centre, -.6);
-      float radius = length(vec2(outwards / .235, down / .15));
-      float cap = 1. - smoothstep(.90, 1., radius);
+      float radius = length(vec2(outwards / .37, down / .22));
+      float cap = 1. - smoothstep(.78, 1., radius);
       color = mix(color, fill * max(cap, color.a), join);
     }
   } else if (panel == 2 || panel == 3 || panel == 4) {
@@ -58,35 +57,8 @@ void main() {
       float end = panel == 4 ? 1.58 : 1.;
       color *= (1. - smoothstep(edge-.014,edge+.014,x)) * (1. - smoothstep(end-.04,end+.04,y));
     }
-  } else if (panel == 6) {
-    // Renako's original leg art has a scalloped rose stripe across each knee.
-    float height = (uv.y - clip.w) * clip.x;
-    float knee = smoothstep(.32,.40,height) * (1.-smoothstep(.47,.53,height));
-    if (knee > 0. && color.r > .8 && color.a > .95) {
-      vec3 skin = vec3(1.,.881,.807);
-      color.rgb = mix(color.rgb, skin * color.a, knee * .87);
-    }
-  } else if (panel >= 7 && color.a > .4) {
-    vec2 q = (uv - clip.xy) * clip.zw;
-    vec3 rgb = color.rgb / color.a;
-    if (panel == 7) {
-      // Warm apricot at the tips of Yu's hair, gold at the roots.
-      float gold = smoothstep(.22, .46, rgb.r - rgb.b) * smoothstep(.10, .23, rgb.g - rgb.b);
-      float tip = smoothstep(.55, .98, q.y);
-      rgb = mix(rgb, rgb * vec3(.99,.95 - .34*tip, .9) + vec3(.01,.0,.19+.07*tip), gold);
-    } else if (panel == 8) {
-      float silk = smoothstep(.72,.80,q.x) * smoothstep(.63,.82,rgb.g);
-      rgb = mix(rgb, vec3(1.,.988,.965), .82*silk);
-    } else if (panel == 10) {
-      rgb = mix(rgb, vec3(.81,.85,.97), .19 * smoothstep(.21,.55,rgb.r));
-    } else if (panel == 11) {
-      rgb = mix(rgb, vec3(.115,.09,.122), .38 * (1. - smoothstep(.26,.67,rgb.r)));
-    }
-    color.rgb = rgb * color.a;
   } else if (panel == 0 && clip.x > 0.) {
     color *= texture(art, uv * clip.xy + clip.zw).a;
-    // Keep the white highlights from the original eye cut-out.
-    color.rgb = mix(color.rgb * irisTone, color.rgb, smoothstep(.76,.98,color.g));
   }
   if (panel == 1 || panel == 5) {
     // Two capped segments share one outline. Each pass still covers only
@@ -138,7 +110,6 @@ export type Panel = "upper" | "forearm" | "hand" | "collar";
 export type Layer = [part: PartName, picture: string, alpha?: number, clip?: readonly [number, number, number, number], panel?: Panel];
 
 const WHOLE = [0, 0, 0, 0] as const;
-const hairPanels: Record<string, number> = { yu: 7, haruka: 8, hinako: 10, airi: 11 };
 
 /** Convert atlas coordinates to local drawing units without sampling
  * neighbouring parts of the texture. The two arms share the same mask. */
@@ -207,8 +178,6 @@ export class Painter {
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return;
     gl.useProgram(program);
-    const tone = skin.art === "airi" ? [0.71, 0.87, 0.77] : skin.art === "hinako" ? [0.9, 1.05, 1.16] : [1, 1, 1];
-    gl.uniform3fv(gl.getUniformLocation(program, "irisTone"), tone);
     gl.uniform4fv(gl.getUniformLocation(program, "frame"), this.frame);
     this.alpha = gl.getUniformLocation(program, "alpha");
     this.clip = gl.getUniformLocation(program, "clip");
@@ -269,14 +238,11 @@ export class Painter {
       if (!part) return;
       if (pictures[i] !== bound) gl.bindTexture(gl.TEXTURE_2D, (bound = pictures[i]));
       gl.uniform1f(this.alpha, alpha);
-      const knee = skin.art === "renako" && skin.outfit === "uniform" && (name === "legL" || name === "legR");
-      const hair = (name === "front" || name === "back") ? hairPanels[skin.art] : 0;
-      let mode = hair || 0;
+      let mode = 0;
       if (panel === "upper") mode = 1;
       else if (panel === "forearm") mode = 5;
       else if (panel === "collar") mode = this.pinafore ? 4 : 2;
       else if (name === "torso" && this.pinafore) mode = 3;
-      else if (knee) mode = 6;
       gl.uniform1i(this.panel, mode);
       if (mode === 1 || mode === 5) {
         const [u, v, u2, v2, x, y, w, h] = part.piece;
@@ -286,14 +252,10 @@ export class Painter {
         const { flex } = skin.arms[side]!;
         gl.uniformMatrix3x2fv(this.toElbow, false, skin.elbowFrame[side]);
         gl.uniform2f(this.fold, Math.cos(flex), Math.sin(flex));
+        const sample = elbowSample(skin.body.elbow, cut, mode === 1);
         gl.uniform4f(this.seam, u + ((side === "L" ? -centre : centre) - x) * du,
-          v + (skin.body.elbow + cut - y) * dv, (bare ? 2.55 : 2.95) / radius, bare ? .08 : .21);
+          v + (sample - y) * dv, (bare ? 2.55 : 2.95) / radius, bare ? 0 : .21);
         gl.uniform4f(this.clip, ...this.masks[name === "armL" ? "armL" : "armR"]);
-      } else if (hair) {
-        const [u, v, u2, v2] = part.piece;
-        gl.uniform4f(this.clip, u, v, 1 / (u2 - u), 1 / (v2 - v));
-      } else if (knee) {
-        gl.uniform4f(this.clip, 1 / (part.piece[3] - part.piece[1]), 0, 0, part.piece[1]);
       } else gl.uniform4f(this.clip, ...(mode >= 2 ? this.masks.torso : clip));
       const row = part.cols * 6;
       const begin = panel === "hand" ? CUFF_ROW - 1 : panel === "forearm" ? ELBOW_ROW : 0;

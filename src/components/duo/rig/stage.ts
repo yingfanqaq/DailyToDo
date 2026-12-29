@@ -121,11 +121,17 @@ const SCENES: Record<string, Scene[]> = {
         await both(s, "hug");
       });
     },
-    // A doughnut is more fun when somebody watches.
+    // A matcha dessert is more fun when somebody watches.
     async (s) => {
       await both(s, "dote", "doughnut");
       await both(s, "clap", "twirl");
     },
+    // SBJK: Haruka gets adorably jealous, and Yu coaxes her straight into a hug.
+    (s) => near(s, async () => {
+      await both(s, "pout", "rock");
+      await both(s, "shy", "tug");
+      await both(s, "hug");
+    }),
     (s) => near(s, () => both(s, "nestle"))
   ],
   // 侑 & 灯子
@@ -178,19 +184,24 @@ const SCENES: Record<string, Scene[]> = {
     (s) => near(s, async () => {
       await both(s, "offer", "startle");
       await both(s, "flip", "nope");
-      await both(s, "curtsy", "hide");
+      await both(s, "bow", "hide");
     }, "walk", "sheena"),
     // ムリムリ!
     (s) => near(s, async () => {
       await both(s, "hug", "panic");
       await both(s, "clap", "sigh");
     }, "walk", "sheena"),
-    // One of them is losing at this, and it isn't the console.
-    async (s) => {
-      await both(s, "curl", "game");
+    // FPS showdown: Renako enters pro-gamer mode, Mai watches intently and rewards her with a fond headpat.
+    (s) => near(s, async () => {
+      await both(s, "curious", "game");
       await both(s, "clap", "fists");
-    },
-    (s) => both(s, "twirl", "peace")
+      await both(s, "stroke", "shy");
+    }, "walk", "sheena"),
+    // Prince-like showcase + Renako's practiced extrovert peace sign melting into shyness.
+    (s) => near(s, async () => {
+      await both(s, "pose", "peace");
+      await both(s, "offer", "shy");
+    }, "walk", "sheena")
   ],
   // 依 & 阳鞠
   yori: [
@@ -224,10 +235,11 @@ const SCENES: Record<string, Scene[]> = {
       await both(s, "curl", "hide");
       await both(s, "tease", "shy");
     }),
-    async (s) => {
-      await both(s, "phone", "doughnut");
-      await both(s, "sigh", "dote");
-    },
+    (s) => near(s, async () => {
+      await both(s, "memo", "peek");
+      await both(s, "hush", "shy");
+      await both(s, "stroke", "nestle");
+    }),
     (s) => near(s, () => both(s, "hug"))
   ],
   // 鹿乃 & まほろ

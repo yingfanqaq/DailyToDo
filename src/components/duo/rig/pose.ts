@@ -52,6 +52,8 @@ const ARM = {
   y: 900,
   /** Bring the cuff to (x, y) along a rounded elbow, palm turned inwards. */
   cradle: 0,
+  /** Reach around the outside of the shoulder, e.g. to a temple. */
+  outside: 0,
   /** 1 in front of the face, -1 behind the back. */
   z: 0
 };
@@ -88,8 +90,8 @@ export const REST = {
 } as Pose;
 export const POSE_KEYS = Object.keys(REST) as PoseKey[];
 
-/** Which layer an arm is on cannot be half one and half the other. */
-export const isStep = (key: PoseKey) => key === "Lz" || key === "Rz";
+/** Arm goals and layers go straight to IK. The solved joints blend afterwards. */
+export const isStep = (key: PoseKey) => key[0] === "L" || key[0] === "R";
 
 export function poseOf({ arms, L, R, legs, l, r, ...body }: Sketch, into: Pose = { ...REST }): Pose {
   Object.assign(into, REST, body);

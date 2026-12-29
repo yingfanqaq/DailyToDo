@@ -1,4 +1,5 @@
 import type { Who } from "../lines";
+import type { ArmBlend } from "./arm";
 import { mannerOf } from "./manners";
 import { type Held, type Motion, motionOf } from "./motions";
 import { Performer, Takeover } from "./performer";
@@ -17,7 +18,11 @@ export class Actor extends Performer<Motion> {
   readonly physics = new Physics();
   readonly driver = createPuppetDriver(this.physics.loose.tails);
   private readonly target: Pose = { ...REST };
+  // Arm coordinates change meaning between FK, palm and cuff goals. Blend
+  // the solved joints instead of interpolating incompatible coordinates.
   private readonly pose = new Takeover<PoseKey>(POSE_KEYS, REST, isStep);
+  private readonly blend: ArmBlend = { from: {}, amount: 1 };
+  private elapsed = 0;
   /** 0..1, so that things in her hands don't pop in and out. */
   private grip = 0;
 
@@ -59,10 +64,10 @@ export class Actor extends Performer<Motion> {
         }
       }
     }
-    target.headTurn += seen.x * 0.75 * target.gaze;
-    target.headNod += seen.y * 0.6 * target.gaze;
-    target.headTilt += seen.x * 2.6 * target.gaze;
-    target.turn += seen.x * 0.22 * target.gaze;
+    target.headTurn += seen.x * 0.56 * target.gaze;
+    target.headNod += seen.y * 0.55 * target.gaze;
+    target.headTilt += seen.x * 2.2 * target.gaze;
+    target.turn += seen.x * 0.14 * target.gaze;
     if (talking) {
       target.headNod += 0.07 * Math.sin(this.t * 13);
       target.headTilt += 1.1 * Math.sin(this.t * 5.3);
@@ -74,10 +79,21 @@ export class Actor extends Performer<Motion> {
       target.bend *= 0.78;
     }
     this.pose.follow(target, dt, this.fresh);
+    if (this.fresh) {
+      this.blend.from = { ...skin.arms };
+      this.elapsed = 0;
+    }
+    this.elapsed += dt;
+    // A short acceleration and deceleration leave the middle of the swing
+    // at constant speed, even if a gesture has its own rising envelope.
+    const u = clamp(this.elapsed / (this.name === "lamp" ? .42 : .64));
+    this.blend.amount = u < .2 ? 3.125 * u * u : u > .8 ? 1 - 3.125 * (1 - u) ** 2 : (u - .1) / .8;
     this.fresh = false;
 
     const holding = this.motion.held?.(this.t, self) ?? null;
-    const swapped = holding && this.held && holding.what !== this.held.what && !(holding.what === "bitten" && this.held.what === "onigiri");
+    const swapped = holding && this.held && holding.what !== this.held.what
+      && !(holding.what === "bitten" && this.held.what === "onigiri")
+      && !(holding.what === "matcha_bitten" && this.held.what === "matcha");
     this.grip = clamp(holding && !swapped ? this.grip + dt * 5 : this.grip - dt * 9);
     if (holding && (!swapped || this.grip === 0)) this.held = holding;
     else if (this.grip === 0) this.held = null;
@@ -86,7 +102,7 @@ export class Actor extends Performer<Motion> {
     const locked = lamp || !!this.held || this.name === "hold" || this.name === "hug";
     const pose = this.driver.step(shown, dt, locked, lamp ? target : undefined, smooth((this.t - 0.08) / 0.32));
     const loose = this.physics.update(pose, { x: head.x + this.x, y: head.y }, dt);
-    skin.solve(pose, loose, lamp);
+    skin.solve(pose, loose, lamp, this.blend);
     this.top = skin.spots.head.y - 300 * skin.headScale;
     const { held } = this;
     const prop = held && PROPS[held.what];

@@ -3,7 +3,7 @@ import type { Cue, Who } from "../lines";
 import { inner, type Motion, on, outer, type Prop, type Self, sideOf } from "./making";
 import { type Gait, type MotionName, stand, walking } from "./motions";
 import { type Sketch, smooth, wave } from "./pose";
-import { HIP, POCKET } from "./signature";
+import { cradle, HIP, POCKET, snack } from "./signature";
 
 /** What makes someone herself apart from her looks: how she stands and gets about, her habits, and what she does when. */
 export interface Manner {
@@ -42,6 +42,7 @@ const own = (gait: Gait): Partial<Record<MotionName, Motion>> => ({ walk: walkin
 /** 鹿乃 on her own. */
 const SINGER_MANNER: Manner = {
   habits: [
+    ["twintail"], ["blowkiss"], ["bigHeart"], ["cheekpoke"], ["tiptoe"], ["deerhop"], ["idolstep"], ["ribbonshow"], ["cheerup"], ["sitPlay"],
     // On stage, more or less.
     ["hum"], ["dance"], ["twirl", "peace"], ["groove"], ["mic"], ["guitar"], ["scales"], ["listen"], ["penlight"], ["countin", "groove"], ["compose"],
     // For whoever is watching.
@@ -57,21 +58,21 @@ const SINGER_MANNER: Manner = {
     { months: [6, 7], habits: [["umbrella"], ["umbrella", "rock"]] },
     { months: [7, 8, 9], habits: [["bug"], ["bug", "sigh"]] }
   ],
-  focus: [["cocoa"], ["stretch"], ["hum"], ["compose"], ["listen"], ["fists"], ["hush"]],
+  focus: [["cocoa"], ["stretch"], ["hum"], ["compose"], ["listen"], ["fists"], ["hush"], ["cheerup"], ["sitPlay"]],
   sleepy: [["yawn"], ["hum"], ["radio"], ["fawn"], ["reach", "star"], ["lamp"]],
   gait: "skip",
-  arrive: ["twirl", "look", "rock", "peace"],
+  arrive: ["twirl", "look", "rock", "peace", "deerhop", "ribbonshow"],
   cues: {
-    pat: ["shy", "rock", "bounce"],
+    pat: ["shy", "rock", "bounce", "cheekpoke", "twintail"],
     jealous: "pout",
     talk: "tell",
-    done: ["peace", "fingerheart", "slap"],
-    allDone: "dance",
-    levelUp: ["hug", "fingerheart"],
+    done: ["peace", "fingerheart", "slap", "cheerup"],
+    allDone: ["dance", "bigHeart", "idolstep"],
+    levelUp: ["hug", "fingerheart", "blowkiss"],
     outfit: "pose",
     song: ["mic", "dance", "guitar"],
-    focus: ["fists", "countin", "hush"],
-    welcome: ["wave", "bounce"],
+    focus: ["fists", "countin", "hush", "cheerup"],
+    welcome: ["wave", "bounce", "tiptoe"],
     goodnight: "bow"
   }
 };
@@ -99,15 +100,15 @@ const MANNERS: Record<string, Manner> = {
     pep: -0.25,
     tempo: 0.88,
     toy: "bear",
-    stance: (t, me) => rest(t, { hz: 0.06, sway: 5 }, { headNod: -0.08, [outer(me)]: { k: 0, a: 9, e: -5, z: 0 }, [inner(me)]: { k: 1, x: -84, y: 852, z: 0 }, legs: { x: -5 } }),
+    stance: (t, me) => rest(t, { hz: 0.06, sway: 5 }, { headNod: -0.08, [outer(me)]: { k: 0, a: 9, e: -5, z: 0 }, [inner(me)]: cradle(-26, 846, -14, 0), legs: { x: -5 } }),
     habits: [["fold"], ["tuck"], ["bear"], ["cocoa"], ["think", "nod"], ["flip"], ["sigh"]],
     focus: [["cocoa"], ["fold", "nod"]],
     sleepy: [["bear"], ["yawn"]],
     gait: "walk",
     arrive: ["fold", "tuck"],
-    cues: { pat: "tuck", jealous: "fold", talk: "tell", done: "nod", allDone: "clap", levelUp: "shy", outfit: "flip", song: "hum", focus: "fold", welcome: "bow", goodnight: "bow" },
+    cues: { pat: "tuck", jealous: "fold", talk: "tell", done: "nod", allDone: "nod", levelUp: "shy", outfit: "flip", song: "tuck", focus: "fold", welcome: "bow", goodnight: "bow" },
     moves: own({ length: 1.16, stride: 236, reach: 56, lift: 22, bounce: 6, swing: 10, hips: 5, lean: 0.4, sway: 0.7, nod: -0.06 }),
-    faces: { tuck: "calm", hug: "shy", cheer: "beam", flip: "calm", bear: "soft", dance: "soft" }
+    faces: { tuck: "calm", hug: "shy", cheer: "beam", flip: "calm", bear: "soft", dance: "soft", nod: "smile" }
   },
   // A gal, or so she thinks: hand on her hip, phone at the ready, all of it with bounce.
   yuzu: {
@@ -127,23 +128,24 @@ const MANNERS: Record<string, Manner> = {
   // Looks after everyone, hands folded, always a little turned towards 优.
   haruka: {
     pep: 0.25,
-    stance: (t, me) => rest(t, { hz: 0.1, sway: 9 }, { headTilt: 2.5 * me.to + 1.6 * wave(t, 0.08), headTurn: 0.12 * me.to, L: { k: 1, x: 36, y: 909 + 4 * wave(t, 0.24), z: 0 }, R: { k: 1, x: 18, y: 924 + 4 * wave(t, 0.24), z: 0 }, legs: { x: -6, t: -6 } }),
-    habits: [["blossom"], ["eat", "nod"], ["tuck"], ["dote"], ["hum"], ["clap"], ["think", "wave"]],
+    clings: true,
+    stance: (t, me) => rest(t, { hz: 0.1, sway: 9 }, { headTilt: 2.5 * me.to + 1.6 * wave(t, 0.08), headTurn: 0.12 * me.to, L: cradle(34, 896 + 4 * wave(t, 0.24), -18, 0), R: cradle(18, 912 + 4 * wave(t, 0.24), -22, 0), legs: { x: -6, t: -6 } }),
+    habits: [["blossom"], ["ribbon"], ["eat", "nod"], ["dote"], ["hum"], ["clap"], ["think", "wave"]],
     focus: [["cocoa"], ["fists"], ["blossom"]],
     sleepy: [["yawn"], ["hum"]],
     gait: "walk",
     arrive: ["dote", "wave"],
-    cues: { pat: "shy", jealous: "fidget", talk: "tell", done: "clap", allDone: "clap", levelUp: "hug", outfit: "curtsy", song: "hum", focus: "fists", welcome: "bow", goodnight: "wave" },
+    cues: { pat: "shy", jealous: "pout", talk: "tell", done: "clap", allDone: "clap", levelUp: "hug", outfit: "pose", song: "hum", focus: "fists", welcome: "wave", goodnight: "wave" },
     moves: own({ length: 1.05, stride: 216, reach: 50, lift: 27, bounce: 13, hips: 8, lean: 1.6, sway: 3, carry: (t) => ({ L: { k: 1, x: 20, y: 806 + 5 * wave(t, 1.9), z: 0 }, R: { k: 1, x: 14, y: 820 + 5 * wave(t, 1.9), z: 0 } }) }),
     faces: { eat: "beam", clap: "joy", tuck: "soft", hug: "joy" }
   },
   // Never both feet on the ground for long.
   yu: {
     pep: 1.25,
-    tempo: 1.14,
+    tempo: 1.06,
     stance: (t) => {
       const up = Math.abs(wave(t, 0.72)) * smooth(wave(t, 0.11) * 3 + 0.4);
-      return rest(t, { hz: 0.2, sway: 15, tip: 0.35 }, { y: -26 * up, hipY: 10 * (1 - up), arms: { k: 0, a: 15 + 26 * up, e: -4 + 7 * up, w: 6 + 12 * up, z: 0 }, legs: { x: 6, t: 14 } });
+      return rest(t, { hz: 0.2, sway: 15, tip: 0.35 }, { y: -9 * up, hipY: 6 * (1 - up), arms: { k: 0, a: 15 + 16 * up, e: -4 + 6 * up, w: 6 + 9 * up, z: 0 }, legs: { x: 6, t: 14 } });
     },
     habits: [["hop", "hop", "hop"], ["doughnut", "cheer"], ["blossom", "hop"], ["twirl"], ["look", "wave"], ["fists"], ["dance"], ["peace"]],
     focus: [["doughnut"], ["stretch"], ["rock"]],
@@ -151,7 +153,7 @@ const MANNERS: Record<string, Manner> = {
     gait: "skip",
     arrive: ["twirl", "hop"],
     cues: { pat: "hop", jealous: "pout", talk: "tell", done: "cheer", allDone: "twirl", levelUp: "hug", outfit: "twirl", song: "dance", focus: "cheer", welcome: "hop", goodnight: "yawn" },
-    moves: own({ length: 0.72, stride: 226, reach: 56, lift: 58, bounce: 34, swing: 42, hips: 10, lean: 4.6, sway: 6 })
+    moves: { ...own({ length: 0.72, stride: 226, reach: 56, lift: 58, bounce: 34, swing: 42, hips: 10, lean: 4.6, sway: 6 }), doughnut: snack("matcha", "matcha_bitten") }
   },
 
   // Level-headed, hands where they belong. The stars are for later.
@@ -166,7 +168,7 @@ const MANNERS: Record<string, Manner> = {
     arrive: ["look", "stretch"],
     cues: { pat: "sigh", jealous: "sigh", talk: "tell", done: "nod", allDone: "clap", levelUp: "stroke", outfit: "scratch", song: "hum", focus: "fists", welcome: "wave", goodnight: "nod" },
     moves: own({ length: 1, stride: 250, reach: 62, lift: 28, bounce: 9, swing: 21, hips: 6, lean: 1.4, sway: 1.2 }),
-    faces: { sigh: "calm", scratch: "shy", stretch: "sing", clap: "beam", stroke: "soft", fists: "smile", hug: "shy", look: "ponder" }
+    faces: { sigh: "calm", scratch: "shy", stretch: "calm", clap: "beam", stroke: "soft", fists: "smile", hug: "shy", look: "ponder" }
   },
   // Perfect posture for the whole school; hands behind her back, and one step too close.
   touko: {
@@ -220,14 +222,14 @@ const MANNERS: Record<string, Manner> = {
     tempo: 0.94,
     clings: true,
     stance: (t, me) => rest(t, { hz: 0.07, sway: 5, hip: -24 * sideOf(me) }, { headNod: -0.04, headTilt: 1.7 * sideOf(me) + 1.1 * wave(t, 0.08), turn: 0.18 * sideOf(me), [outer(me)]: HIP, [inner(me)]: { k: 0, a: 19 + 2 * wave(t, 0.24), e: -9, w: 16 }, [me.to < 0 ? "l" : "r"]: { x: 24, t: 18 } }),
-    habits: [["flip"], ["offer"], ["curtsy"], ["pose"], ["twirl", "flip"], ["curl"], ["wave"]],
+    habits: [["flip"], ["offer"], ["bow"], ["pose"], ["curl"], ["wave"]],
     focus: [["cocoa"], ["flip", "nod"]],
     sleepy: [["yawn"], ["curl"]],
     gait: "walk",
     arrive: ["flip", "pose"],
-    cues: { pat: "flip", jealous: "fold", talk: "tell", done: "clap", allDone: "twirl", levelUp: "offer", outfit: "pose", song: "dance", focus: "nod", welcome: "curtsy", goodnight: "curtsy" },
+    cues: { pat: "flip", jealous: "fold", talk: "tell", done: "clap", allDone: "offer", levelUp: "hug", outfit: "pose", song: "hum", focus: "nod", welcome: "bow", goodnight: "bow" },
     moves: own({ length: 1.08, stride: 306, reach: 74, lift: 30, bounce: 8, swing: 19, hips: 25, lean: -0.6, sway: 2, nod: -0.1 }),
-    faces: { pose: "beam", offer: "soft", hug: "joy", wave: "beam", curl: "smile" }
+    faces: { pose: "beam", offer: "soft", hug: "joy", wave: "beam", curl: "smile", bow: "soft" }
   },
   // Playing a cheerful girl at full strain; the battery is at four percent.
   renako: {
@@ -240,10 +242,10 @@ const MANNERS: Record<string, Manner> = {
     sleepy: [["game", "yawn"], ["yawn"]],
     gait: "walk",
     arrive: ["sigh", "look"],
-    cues: { pat: "panic", jealous: "pout", talk: "tell", done: "fists", allDone: "cheer", levelUp: "panic", outfit: "hide", song: "dance", focus: "fists", welcome: "peace", goodnight: "sigh" },
+    cues: { pat: "panic", jealous: "pout", talk: "tell", done: "fists", allDone: "fists", levelUp: "panic", outfit: "hide", song: "listen", focus: "fists", welcome: "peace", goodnight: "sigh" },
     // Small quick steps, and one eye on every exit.
     moves: own({ length: 0.6, stride: 152, reach: 36, lift: 32, bounce: 13, hips: 5, lean: 5, sway: 2, nod: 0.12, carry: (t, { dir }) => ({ headTurn: dir * 0.35 + 0.55 * wave(t, 1 / 0.6 / 2), L: { k: 1, x: 24, y: 760 + 9 * wave(t, 3.3), z: 0 }, R: { k: 1, x: 22, y: 774 + 9 * wave(t, 3.3), z: 0 } }) }),
-    faces: { peace: "beam", look: "ponder", scratch: "beam", hug: "surprise", fists: "beam" }
+    faces: { peace: "beam", look: "ponder", scratch: "beam", hug: "surprise", fists: "beam", game: "calm" }
   },
 
   // Cool until someone tells her so. One foot is always counting.
@@ -276,17 +278,17 @@ const MANNERS: Record<string, Manner> = {
   // The girl everyone looks up to, down to the last fingertip.
   airi: {
     pep: 0.15,
-    tempo: 0.97,
+    tempo: 0.94,
     clings: false,
-    stance: (t, me) => rest(t, { hz: 0.08, sway: 5, hip: 14 * sideOf(me) }, { headNod: -0.1, headTilt: -4 * sideOf(me) + 1.2 * wave(t, 0.07), L: { k: 1, x: -76, y: 806, z: 0 }, R: { k: 1, x: -68, y: 838, z: 0 }, [me.to < 0 ? "r" : "l"]: { x: 16, t: 14 } }),
-    habits: [["curl"], ["hush"], ["fold"], ["flip"], ["tease"], ["phone"], ["sigh"]],
-    focus: [["fold", "nod"], ["phone"], ["curl"]],
+    stance: (t, me) => rest(t, { hz: 0.08, sway: 5, hip: 14 * sideOf(me) }, { headNod: -0.1, headTilt: -4 * sideOf(me) + 1.2 * wave(t, 0.07), [outer(me)]: { k: 0, a: 14 + 1.5 * wave(t, 0.22), e: -12, w: 6, z: 0 }, [inner(me)]: cradle(16, 822, -16, 0), [me.to < 0 ? "r" : "l"]: { x: 16, t: 14 } }),
+    habits: [["curl"], ["hush"], ["fold"], ["flip"], ["tease"], ["memo"], ["sigh"]],
+    focus: [["fold", "nod"], ["memo"], ["curl"]],
     sleepy: [["yawn"], ["curl"]],
     gait: "walk",
     arrive: ["flip", "fold"],
     cues: { pat: "curl", jealous: "fold", talk: "hush", done: "nod", allDone: "clap", levelUp: "tease", outfit: "flip", song: "hum", focus: "fold", welcome: "wave", goodnight: "hush" },
     moves: own({ length: 1, stride: 262, reach: 64, lift: 25, bounce: 9, swing: 16, hips: 18, lean: 0.2, sway: 1.6, nod: -0.1 }),
-    faces: { hush: "soft", fold: "pout", clap: "joy", wave: "joy", phone: "calm", hug: "shy", tease: "soft", sigh: "pout" }
+    faces: { hush: "soft", fold: "pout", clap: "smile", wave: "beam", phone: "calm", hug: "shy", tease: "soft", sigh: "pout" }
   },
   // Slow, quiet, and closer than one thinks.
   hinako: {
@@ -294,12 +296,12 @@ const MANNERS: Record<string, Manner> = {
     tempo: 0.8,
     clings: true,
     stance: (t, me) => rest(t, { hz: 0.12, sway: 13, tip: 0.4 }, { headNod: 0.16, headTilt: 5 * me.to + 3 * wave(t, 0.1), L: { k: 1, x: 12, y: 902, z: 0 }, R: { k: 1, x: 8, y: 914, z: 0 }, legs: { x: -9, t: -18 } }),
-    habits: [["fidget"], ["doughnut"], ["letter"], ["nestle"], ["hum"], ["cupcake"], ["doze", "startle"]],
-    focus: [["doughnut"], ["hum"], ["fidget"]],
+    habits: [["fidget"], ["letter"], ["nestle"], ["hide"], ["hum"], ["doze", "startle"], ["cocoa"]],
+    focus: [["fidget"], ["hum"], ["cocoa"]],
     sleepy: [["doze", "startle"], ["yawn"], ["nestle"]],
     gait: "walk",
     arrive: ["fidget", "nestle"],
-    cues: { pat: "nestle", jealous: "letter", talk: "fidget", done: "clap", allDone: "fists", levelUp: "hug", outfit: "hide", song: "hum", focus: "fists", welcome: "bow", goodnight: "nestle" },
+    cues: { pat: "nestle", jealous: "letter", talk: "fidget", done: "clap", allDone: "shy", levelUp: "hug", outfit: "hide", song: "hum", focus: "nod", welcome: "bow", goodnight: "nestle" },
     moves: own({ length: 0.98, stride: 172, reach: 40, lift: 17, bounce: 8, hips: 8, lean: 1.8, sway: 4.4, nod: 0.22, carry: () => ({ L: { k: 1, x: 12, y: 902, z: 0 }, R: { k: 1, x: 8, y: 914, z: 0 } }) }),
     faces: { hum: "soft", hug: "joy", clap: "beam", nestle: "soft" }
   },
@@ -317,15 +319,15 @@ const MANNERS: Record<string, Manner> = {
     cues: { pat: "antlers", jealous: "fidget", talk: "tell", done: "clap", allDone: "mic", levelUp: "hug", outfit: "curtsy", song: "mic", focus: "fists", welcome: "curtsy", goodnight: "hum" },
     // High, light steps.
     moves: own({ length: 1.12, stride: 238, reach: 54, lift: 48, bounce: 20, swing: 16, hips: 8, lean: 1, sway: 5 }),
-    faces: { hum: "sing", clap: "joy", look: "surprise", tell: "smile" }
+    faces: { hum: "sing", clap: "joy", look: "ponder", tell: "smile" }
   },
   // On stage, wherever that is.
   mahoro: {
     pep: 1,
     tempo: 1.04,
-    stance: (t, me) => rest(t, { hz: 0.11, sway: 8, hip: 13 * sideOf(me) }, { y: -8 * Math.abs(wave(t, 0.75)), headTilt: -5 * sideOf(me) + 2.4 * wave(t, 0.375), [outer(me)]: { k: 0, a: 40, e: -18, w: 30, z: 0 }, [inner(me)]: HIP, [me.to < 0 ? "r" : "l"]: { x: 20, y: -5 * Math.max(0, wave(t, 0.75)), t: 16 } }),
+    stance: (t, me) => rest(t, { hz: 0.11, sway: 8, hip: 13 * sideOf(me) }, { y: -8 * Math.abs(wave(t, 0.75)), headTilt: -5 * sideOf(me) + 2.4 * wave(t, 0.375), [outer(me)]: { k: 0, a: 40, e: -18, w: 30, z: 0 }, [inner(me)]: { k: 0, a: 48, e: -84, w: -8, z: 0 }, [me.to < 0 ? "r" : "l"]: { x: 20, y: -5 * Math.max(0, wave(t, 0.75)), t: 16 } }),
     habits: [["twirl", "peace"], ["mic"], ["pose"], ["dance"], ["selfie"], ["curl"], ["peace", "wave"]],
-    focus: [["dance"], ["cupcake"], ["stretch"]],
+    focus: [["hum"], ["compose"], ["stretch"]],
     sleepy: [["yawn"], ["curl"]],
     gait: "skip",
     arrive: ["twirl", "peace"],

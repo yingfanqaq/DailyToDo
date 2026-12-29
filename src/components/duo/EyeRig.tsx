@@ -19,14 +19,6 @@ interface Study {
 }
 
 export const EYES: Record<string, Study> = {
-  mai:       { eye: [96, 113, 95, 15, 27], iris: ["#1d154d", "#314fa1", "#aff3f7"], lash: "#4e3929", lip: 44 },
-  renako:    { eye: [86, 111, 102, 7, 5], iris: ["#452153", "#9a51bb", "#f0c1ff"], lash: "#523934", lip: 2 },
-  airi:      { eye: [78, 90, 69, 2, 0], iris: ["#38272d", "#815853", "#f6c8aa"], lash: "#38242a", lip: 0, anchors: [441, 518] },
-  hinako:    { eye: [82, 94, 73, -5, 0], iris: ["#33394c", "#5278a0", "#b1e3fa"], lash: "#52353d", lip: 0, anchors: [444, 523] },
-  haruka:    { eye: [83, 86, 81, -6, 1], iris: ["#381d2a", "#702d48", "#ff95a2"], lash: "#492331", lip: -13 },
-  yu:        { eye: [87, 91, 86, 4, -1], iris: ["#172634", "#23535a", "#7ddc96"], lash: "#492c2d", lip: -3 },
-  kano:      { eye: [91, 100, 90, 3, 9], iris: ["#15163c", "#344d93", "#91d9ff"], lash: "#442738", lip: 16 },
-  mahoro:    { eye: [90, 96, 82, 3, -28], iris: ["#55335c", "#8275b0", "#a7e3fc"], lash: "#593642", lip: -7 },
   shimamura: { eye: [98, 108, 84, -7, 10], iris: ["#36223b", "#806486", "#ffcde4"], lash: "#352025", lip: 32 },
   adachi:    { eye: [98, 110, 95, 4, -3], iris: ["#172037", "#38617b", "#c4f8fa"], lash: "#201b2b", lip: 12 }
 };
@@ -120,6 +112,19 @@ export function eyelid(open: number, arc: number, rise: number, little = false, 
 }
 
 function lips(width: number, smile: number, gap: number, mood: Expression, art: string) {
+  // Keep the corners rounded even on the first frame out of a smile.
+  const mini = art === "mai" || art === "renako";
+  if (mood === "surprise") {
+    const rx = 6 + (mini ? 14 : 6) * gap;
+    const ry = 8 + (mini ? 28 : 14) * gap;
+    return `M${-rx} 0 C${-rx} ${-ry} ${rx} ${-ry} ${rx} 0 C${rx} ${ry*1.15} ${-rx} ${ry*1.15} ${-rx} 0Z`;
+  }
+  if (mood === "cry") {
+    const w = (mini ? 1.45 : 1) * (8 + width * .55);
+    const high = -6 - gap * (mini ? 24 : art === "airi" ? 9 : 15);
+    const low = -1 + 5 * gap;
+    return `M${-w} 6 C${-w} ${high} ${w} ${high} ${w} 6 C${w} 12 ${w*.55} ${low} 0 ${low} S${-w} 12 ${-w} 6Z`;
+  }
   if (art === "kano" && mood === "sing") {
     const w = 7 + 8 * gap, h = 2 + 20 * gap;
     return `M-${w} 0 C-${w} ${-h} ${w} ${-h} ${w} 0 C${w} ${h*1.5} -${w} ${h*1.5} -${w} 0Z`;
@@ -133,11 +138,7 @@ function lips(width: number, smile: number, gap: number, mood: Expression, art: 
   if (art === "airi" || art === "hinako") {
     const soft = art === "hinako";
     const w = width * (soft ? 1.04 : .98);
-    if (mood === "surprise") {
-      const h = gap * (soft ? 16 : 11);
-      return `M-11 0C-11 ${-h*1.4} 11 ${-h*1.4} 11 0C11 ${h*1.5} -11 ${h*1.5} -11 0Z`;
-    }
-    if (mood === "cry" || mood === "worried" || (mood === "shy" && soft)) {
+    if (mood === "worried" || (mood === "shy" && soft)) {
       const h = gap * (soft ? 15 : 8);
       return `M${-w} 3Q-8 ${-7-h} 0 ${-3-h}Q${w*.6} ${-8-h} ${w} 3Q4 ${-3+h} 0 ${h}Q-6 ${h-4} ${-w} 3Z`;
     }
@@ -153,22 +154,10 @@ function lips(width: number, smile: number, gap: number, mood: Expression, art: 
     const h = 4 + 30 * gap;
     return `M-22 3Q-18 -9-10 -4Q-5 1 1 -5Q6 -8 10 -4Q21 -8 23 4Q16 ${h} 9 ${h-2}Q0 ${h-6} -6 ${h-1}Q-19 ${h+1}-22 3Z`;
   }
-  if (art === "renako" && mood === "surprise") {
-    const h = 29 * gap;
-    return `M-35 8 Q0 ${-h * 2} 34 7 Q40 ${h} 24 ${h * .65} Q0 7 -24 ${h * .65} Q-39 ${h} -35 8Z`;
-  }
   if (art === "renako" && mood === "beam") {
     const w = 25 + 31 * gap;
     const h = 70 * gap / (1 + gap * gap * .48);
     return `M${-w} -2C${-w} ${-h} ${w} ${-h} ${w} -2C${w} ${1.65*h} ${-w*.73} ${1.69*h} ${-w} -2Z`;
-  }
-  if (art === "mai" && mood === "cry") {
-    const h = 34 * gap;
-    return `M-35 8Q-30 ${-h} -19 ${-h*.88}Q-6 ${-h*.55} 2 ${-h}Q9 ${-h*.47} 18 ${-h}Q31 ${-h*1.1} 36 6Q40 ${1.45*h} 19 ${h}Q7 ${h*.67} 0 ${h}Q-37 ${h*1.52} -35 8Z`;
-  }
-  if (art === "mai" && mood === "surprise") {
-    const w = 8 + 20 * gap;
-    return `M${-w} -1Q${-w*.9} ${-37*gap} 6 ${-31*gap}Q${w*1.13} ${-27*gap} ${w} -1Q${w*.85} ${30*gap} 0 ${34*gap}Q${-w*1.06} ${34*gap} ${-w} -1Z`;
   }
   if ((art === "mai" || art === "renako") && smile > .5) {
     const mai = art === "mai";
@@ -176,15 +165,6 @@ function lips(width: number, smile: number, gap: number, mood: Expression, art: 
     const high = 11 - (mai ? 28 : 48) * gap;
     const low = 7 + (mai ? 43 : 74) * gap;
     return `M${-w} 0Q-3 ${high} ${w} -2C${w*.98} ${low} ${-w*.78} ${low} ${-w} 0Z`;
-  }
-  if (gap > 0.06 && (mood === "cry" || mood === "surprise")) {
-    const x = width * (art === "renako" ? 2 : 0.85);
-    const height = gap * (art === "renako" ? 67 : 30);
-    const tremble = (mood === "cry" || art === "renako") ? 0.67 : 1;
-    if (art === "renako" && mood === "cry") {
-      return `M${-x} 5 C${-x*.94} ${-height} -9 ${-height*.75} 0 ${-height*.61} C14 ${-height*.76} ${x} ${-height*.6} ${x} 6 Q${x} ${height*.98} 0 ${height*.84} Q${-x} ${height*.9} ${-x} 5Z`;
-    }
-    return `M${-x} 0 Q${-0.9*x} ${-height*.73} 0 ${-height*.48*tremble} Q${x*.9} ${-height*.73} ${x} 0 C${1.34*x} ${height} ${.65*x} ${height} 0 ${height*.72*tremble} C${-.65*x} ${height} ${-1.34*x} ${height} ${-x} 0Z`;
   }
   if (gap > .22 && smile > 0.5 && (art === "yu" || art === "haruka")) {
     const x = width * 1.26;
@@ -346,7 +326,7 @@ export function EyeRig({ girl, parts, expression, talking, drive }: {
     const root = group.current;
     const paths = (name: string) => root.querySelectorAll<SVGElement>(`[data-part="${name}"]`);
     const white = paths("white"), lashes = paths("lash"), brows = paths("brow"), eyes = paths("iris"), creases = paths("crease");
-    const pupils = paths("pupil");
+    const clips = paths("clip"), pupils = paths("pupil");
     const sockets = mini ? paths("socket") : null;
     const panic = art === "renako" ? paths("panic") : null;
     const regular = panic && root.querySelectorAll<SVGElement>("[data-regular]");
@@ -384,6 +364,7 @@ export function EyeRig({ girl, parts, expression, talking, drive }: {
         if (white[i].dataset.pose !== key) {
           const shape = eyelid(open, arc, rise, little, art, mood);
           white[i].setAttribute("d", shape.white);
+          clips[i].setAttribute("d", shape.white);
           white[i].dataset.pose = key;
           lashes[i].setAttribute("d", shape.lash);
           creases[i].setAttribute("d", shape.crease);
@@ -449,8 +430,8 @@ export function EyeRig({ girl, parts, expression, talking, drive }: {
         <Blush id={id} blush={1} wide={mini || anchors ? 1.44 : 1} x={x + (little ? 21 : 12)} y={h / 2 + (little ? 23 : 16)} />
         {mini && sides.map((s) => <g key={s} transform={`translate(${s * (x + 13)} ${h / 2 + 15})`}>
           <path d="M-24 22L-13-14M-11 26L0-13M3 24L14-17M18 14L27-20"
-            stroke="#e48585" strokeWidth="2.5" opacity=".58"/>
-          <path transform={`scale(${s} 1)`} d="M19-28l5 4M25-35l6 3" stroke="#b45950" strokeWidth="3" strokeLinecap="round"/>
+            stroke="#e48585" strokeWidth="2.5" opacity={art === "mai" ? ".34" : ".58"}/>
+          <path transform={`scale(${s} 1)`} d="M19-28l5 4M25-35l6 3" stroke="#b45950" strokeWidth="3" strokeLinecap="round" opacity={art === "mai" ? ".45" : "1"}/>
         </g>)}
         {!little && !mini && sides.map((s) => <path key={s} transform={`translate(${s * (x + 9)} ${h / 2 + 15})`}
           d="M-15 4 l5 -10 M-4 6 l6 -13 M8 6 l5 -11 M18 3 l3 -7" fill="none" stroke="#dc7379" strokeWidth="2.4" strokeLinecap="round" opacity=".72" />)}
@@ -464,10 +445,10 @@ export function EyeRig({ girl, parts, expression, talking, drive }: {
             <path data-part="brow" transform={browAt(aperture(initial, s), initial.brow ?? 0)}
               d={art === "renako" ? "M-36 4Q-14-16 27-5Q-9-9-36 8Z" : art === "mai" ? "M-46 6Q-6-19 47-4Q3-13-45 9Z" : little ? "M-37 -2 Q-6 3 37 -1 Q-4 6 -37 0Z" : `M-27 0 Q0 ${-brow.arch * 2} 28 0 Q0 ${-brow.arch * 2 + 7} -27 3Z`} fill={girl.brow} />
             <g transform={`scale(${w / 84} ${h / 65})`}>
-              <defs><path id={clip} data-part="white" d={white} />
-                <clipPath id={clip + "-clip"}><use href={`#${clip}`} /></clipPath>
+              <defs>
+                <clipPath id={clip + "-clip"}><path data-part="clip" d={white} /></clipPath>
               </defs>
-              <use {...regular} href={`#${clip}`} fill={`url(#${id}-white)`} />
+              <path {...regular} data-part="white" d={white} fill={`url(#${id}-white)`} />
               <g clipPath={`url(#${clip}-clip)`}>
                 <g transform={`translate(${art === "mai" ? -3 : art === "renako" ? -1 : 0} 0) scale(${s} 1)`}>
                   <g data-part="iris" className="duo-gaze" style={{ transform: sight(initial, little) }}>

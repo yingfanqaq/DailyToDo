@@ -14,6 +14,8 @@ const RAD = Math.PI / 180;
 const mix = (a: number, b: number, k: number) => a + (b - a) * k;
 const angle = (x: number, y: number) => Math.atan2(-x, y);
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+const MAX_FLEX = 145 * RAD;
+const MIN_PROJECTION = .425;
 
 type Point = [number, number];
 // Offsets on the outward half of each original sleeve. The artwork isn't
@@ -21,11 +23,11 @@ type Point = [number, number];
 type Seam = readonly [elbow: number, radius: number, wrist: number, bare?: boolean, cut?: number];
 const uniforms: Record<string, Seam> = {
   mahoro2d: [17, 56, 16, true], sheena: [8, 52, 15], mimi: [1, 61, 1],
-  mei: [5, 31, 12, true], yuzu: [9, 47, 22, true], yori: [1, 29, 1, true, 90],
-  haruka: [0, 38, 0], yu: [2, 41, 2], koito: [0, 46, 0], touko: [4, 43, 9],
-  shimamura: [2, 50, 2], adachi: [0, 36, 0], mai: [0, 42, 0], renako: [16, 46, 24],
-  himari: [10, 48, 15], airi: [6, 58, 9], hinako: [8, 53, 12],
-  kano: [0, 33, 0, true], mahoro: [0, 47, 0]
+  mei: [5, 36, 12, true], yuzu: [9, 47, 22, true], yori: [1, 35, 1, true, 90],
+  haruka: [-2, 44, 6], yu: [-1, 37, 7], koito: [0, 46, 0], touko: [4, 43, 9],
+  shimamura: [0, 53, 7], adachi: [-1, 46, 4], mai: [-3, 41, 5], renako: [12, 45, 21],
+  himari: [10, 48, 15], airi: [2, 47, 10], hinako: [5, 42, 11],
+  kano: [0, 26, 11, true], mahoro: [3, 40, 8]
 };
 const shared: Record<string, [Seam, Seam]> = {
   tea: [[9, 61, 21], [7, 66, 11]], pajama: [[14, 53, 19], [8, 63, 9]],
@@ -36,14 +38,45 @@ export function armSeam(art: string, outfit: string, who: string): Seam {
   return shared[outfit]?.[who === "sheena" ? 0 : 1] ?? uniforms[art] ?? [0, 44, 0];
 }
 
+// The rolled cuff ends 36 units below the painted elbow. The forearm
+// starts beyond the coloured cuff shadow, on a clean patch of skin.
+export function elbowSample(elbow: number, cut: number, upper: boolean) {
+  return elbow + (upper ? Math.min(cut, 30) : cut);
+}
+
 export interface Grip {
   target: Point;
   out: number;
   base: number;
   amount: number;
+  /** 0 targets the palm directly, 1 gives a cuff and a grip angle. */
+  cuff: number;
+  outside: boolean;
   wristTilt: number;
   page: number;
   instrument: number;
+}
+
+interface ArmPose {
+  r1: number;
+  flex: number;
+  twist: number;
+  high: number;
+  low: number;
+  palm: number;
+}
+
+export interface ArmBlend {
+  from: Partial<Record<"L" | "R", ArmPose>>;
+  amount: number;
+}
+
+/** An anisotropic scale can close the angle further after projection. */
+export function armProjection(width: number, height: number) {
+  const aspect = Math.min(width, height) / Math.max(width, height);
+  const maxFlex = Math.min(MAX_FLEX, 2 * Math.atan(Math.tan(75 * RAD) * aspect));
+  const floor = (r: number) => MIN_PROJECTION / Math.min(1, Math.hypot(width * Math.sin(r), height * Math.cos(r)));
+  return { maxFlex, floor };
 }
 
 /** Solve in the shoulder frame, with positive z towards the viewer. The
@@ -54,7 +87,7 @@ export function reachArm(dx: number, dy: number, upper: number, fore: number) {
   const depth = Math.min(0.48 * span, 0.91 * Math.sqrt(Math.max(0, span * span - range * range)));
   const d = Math.hypot(range, depth);
   const nx = dx / d, ny = dy / d, nz = depth / d;
-  const outside = 0.34 + 0.28 * smooth(dy / upper);
+  const outside = 0.34 + 0.28 * smooth(dy / upper) + .55 * smooth(-dy / upper);
   const dot = outside * nx + ny - 0.25 * nz;
   const px = outside - dot * nx, py = 1 - dot * ny, pz = -0.25 - dot * nz;
   const along = (d * d + upper * upper - fore * fore) / (2 * d);
@@ -64,21 +97,28 @@ export function reachArm(dx: number, dy: number, upper: number, fore: number) {
 
 /** Place the elbow first. A targeted cuff and an animated wrist have
  * independent orientations, so lifting the palm cannot curl the whole sleeve. */
-export function poseArm(sx: number, sy: number, at: Limb, body: BodyRig, grip?: Grip) {
+export function poseArm(sx: number, sy: number, at: Limb, body: BodyRig, grip?: Grip, from?: ArmPose, progress = 1, projection = armProjection(1, 1)) {
   const a = body.elbow, b = body.wrist - a;
-  let r1 = at.r1, r2 = at.r2, r3 = at.r3;
+  let r1 = at.r1, flex = wrap(at.r2 - at.r1), twist = wrap(at.r3 - at.r2);
   let high = a * at.s1, low = b * at.s2, palm = 1;
+  const { floor, maxFlex } = projection;
   if (grip) {
-    const { target, base, out, amount, wristTilt, page, instrument } = grip;
+    const { target, base, out, amount, cuff, wristTilt, page, instrument } = grip;
     const dx = target[0] - sx, dy = target[1] - sy;
     const c = Math.cos(base), s = Math.sin(base);
     // Lock the centre of the palm to the prop and let the wrist settle
     // between palm and elbow, even when the forearm points at the viewer.
-    palm = mix(1, mix(palmRig.hold, palmRig.read, page), amount);
-    const offset = palmRig.reach * palm;
+    const grasp = mix(1, mix(palmRig.hold, palmRig.read, page), cuff);
+    palm = mix(1, grasp, amount);
+    const offset = palmRig.reach * grasp;
     const desired = (90 - wristTilt) * RAD;
-    const px = out * (dx * c + dy * s) - offset * Math.sin(desired);
-    const py = dy * c - dx * s + offset * Math.cos(desired);
+    let px = out * (dx * c + dy * s) - cuff * offset * Math.sin(desired);
+    const py = dy * c - dx * s + cuff * offset * Math.cos(desired);
+    // Guide the palm around the socket rather than straight through it.
+    // A gesture keeps its bend direction even when the hand crosses the pole.
+    const sign = grip.outside ? -1 : 1;
+    const around = -sign * Math.max(-sign * px, .42 * a);
+    px = mix(around, px, smooth(Math.abs(py) / a));
     const elbow = reachArm(px, py, a, b + offset);
     if (instrument) {
       // The fret hand reaches up from below the neck. The picking elbow
@@ -87,23 +127,46 @@ export function poseArm(sx: number, sy: number, at: Limb, body: BodyRig, grip?: 
       elbow.x = mix(elbow.x, x, instrument);
       elbow.y = mix(elbow.y, Math.sqrt(a * a - x * x), instrument);
     }
-    const toward = angle(px - elbow.x, py - elbow.y);
-    const limit = Math.min(0.49, Math.hypot(px - elbow.x, py - elbow.y) / 285);
-    const direction = toward + clamp(wrap(desired - toward), -limit, limit);
-    const x = px + offset * Math.sin(direction), y = py - offset * Math.cos(direction);
-    const upper = base + out * angle(elbow.x, elbow.y);
-    const lower = base + out * angle(x - elbow.x, y - elbow.y);
-    const hand = base + out * direction;
-    high = mix(high, Math.hypot(elbow.x, elbow.y), amount);
-    low = mix(low, Math.hypot(x - elbow.x, y - elbow.y), amount);
-    r1 = mix(r1, upper, amount);
-    r2 = mix(r2, lower, amount);
-    r3 = mix(r3, hand, amount);
+    const range = Math.hypot(px, py);
+    const h = clamp(Math.hypot(elbow.x, elbow.y), floor(base + out * angle(elbow.x, elbow.y)) * a, 1.15 * a);
+    const minLow = floor(base + out * angle(px - elbow.x, py - elbow.y)) * b;
+    const fore = clamp(Math.hypot(px - elbow.x, py - elbow.y), minLow + offset, 1.15 * b + offset);
+    // Solve the projected triangle again after foreshortening. The wrist
+    // and palm form a single effective side, tilted by delta from the cuff.
+    const aim = angle(px, py);
+    const toward = aim + sign * Math.acos(clamp((range * range + fore * fore - h * h) / (2 * range * fore), -1, 1));
+    const tilt = mix(-wristTilt * RAD, clamp(wrap(desired - toward), -.8, .8), cuff);
+    const across = offset * Math.sin(tilt);
+    const l = clamp(Math.sqrt(fore * fore - across * across) - offset * Math.cos(tilt), minLow, 1.15 * b);
+    const along = l + offset * Math.cos(tilt);
+    const length = Math.hypot(along, across);
+    const delta = Math.atan2(across, along);
+    const cosine = (range * range - h * h - length * length) / (2 * h * length);
+    const bend = clamp(sign * Math.acos(clamp(cosine, -1, 1)) - delta, -maxFlex, maxFlex);
+    const upper = aim - Math.atan2(length * Math.sin(bend + delta), h + length * Math.cos(bend + delta));
+    // Blend the shoulder by its short arc and the elbow and wrist in their
+    // limited local ranges. Crossing ±π must never take the sleeve inside out.
+    r1 += wrap(base + out * upper - r1) * amount;
+    flex = mix(flex, out * bend, amount);
+    twist = mix(twist, out * tilt, amount);
+    high = mix(high, h, amount);
+    low = mix(low, l, amount);
   }
+  if (from && progress < 1) {
+    r1 = from.r1 + wrap(r1 - from.r1) * progress;
+    flex = mix(from.flex, flex, progress);
+    twist = mix(from.twist, twist, progress);
+    high = mix(from.high, high, progress);
+    low = mix(from.low, low, progress);
+    palm = mix(from.palm, palm, progress);
+  }
+  flex = clamp(flex, -maxFlex, maxFlex);
+  twist = clamp(twist, -55 * RAD, 55 * RAD);
+  const r2 = r1 + flex;
+  high = Math.max(floor(r1) * a, high);
+  low = Math.max(floor(r2) * b, low);
   const ex = sx - high * Math.sin(r1), ey = sy + high * Math.cos(r1);
   const wx = ex - low * Math.sin(r2), wy = ey + low * Math.cos(r2);
-  const flex = wrap(r2 - r1);
-  const twist = clamp(wrap(r3 - r2), -55 * RAD, 55 * RAD);
   return { sx, sy, ex, ey, wx, wy, r1, r2, r3: r2 + twist, high, low, palm, reach: palmRig.reach * palm, flex, twist };
 }
 
@@ -147,18 +210,21 @@ export function fitSleeve(g: Grid, points: Float32Array, body: BodyRig, arm: Arm
     }
     const extend = upper ? Math.max(0, row - ELBOW_ROW + CAP) / CAP : Math.min(0, row - ELBOW_ROW - CAP - 1) / CAP;
     const f = upper ? Math.min(1, row / 8) : Math.max(0, (row - ELBOW_ROW - CAP - 1) / 8);
-    const y = upper ? mix(top, a + cut, f) : a + cut + f * (b - cut - (bare ? 12 : 6));
+    const edge = elbowSample(a, cut, upper);
+    const y = upper ? mix(top, edge, f) : mix(edge, a + b - (bare ? 12 : 6), f);
     const r = upper ? r1 : r2;
     const c = Math.cos(r), s = Math.sin(r);
     const startX = upper ? sx : ex;
     const startY = upper ? sy : ey;
-    const len = upper ? y * high / (a + cut) : f * low;
+    const len = upper ? y * high / edge : f * low;
     const extension = extend * overlap;
     const cuff = upper ? 0 : f;
-    const offset = out * (upper ? joint * Math.max(0, y / (a + cut)) : mix(joint, wrist, f));
+    const offset = out * (upper ? joint * Math.max(0, y / edge) : mix(joint, wrist, f));
     const crossX = mix(c, cc, cuff);
     const crossY = mix(s, sc, cuff);
-    const v = mix(v0, v1, (y + extension - top) / height);
+    // The geometry overlaps, but a rolled sleeve must never borrow UVs
+    // from across the material boundary, even at the tip of a cap.
+    const v = mix(v0, v1, (y + (cut ? 0 : extension) - top) / height);
     for (let col = 0; col <= g.cols; col++) {
       const k = col / g.cols;
       const u = left + k * width - offset;

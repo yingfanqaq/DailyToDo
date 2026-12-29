@@ -1,6 +1,6 @@
 import { type Held, hold, inner, mix, type Motion, on, outer, type Prop, type Self, sideOf, type Timing } from "./making";
 import { clamp, curve, type Sketch, smooth, wave } from "./pose";
-import { cradle, OWN, snack } from "./signature";
+import { cradle, OWN, snack, solo } from "./signature";
 import { gestureOf, greeting, mug, straighten } from "./gestures";
 import { SINGER } from "./singer";
 import { isTheatre } from "./skin";
@@ -75,6 +75,7 @@ function pace(t: number, me: Self, { length, reach, lift, bounce, swing = mix(me
   const beat = Math.cos(p * Math.PI * 4);
   const step = Math.sin(p * Math.PI * 2);
   const arms = Math.sin(p * Math.PI * 2 + 0.5);
+  const arc = clamp(swing, -length * 34, length * 34);
   const { dir } = me;
   const bent = 12 * Math.min(1, Math.abs(swing) / 19) * Math.sign(swing);
   const going: Sketch = {
@@ -90,8 +91,8 @@ function pace(t: number, me: Self, { length, reach, lift, bounce, swing = mix(me
     headNod: nod + 0.06 * beat,
     gaze: 0.35,
     breath: 0.5,
-    L: { a: 13 - dir * arms * swing, e: -12 - dir * arms * bent, w: 6 },
-    R: { a: 13 - dir * arms * swing, e: -12 - dir * arms * bent, w: 6 },
+    L: { a: 13 - dir * arms * arc, e: -12 - dir * arms * bent, w: 6 },
+    R: { a: 13 - dir * arms * arc, e: -12 - dir * arms * bent, w: 6 },
     l: { x: -dir * near.off, y: -near.up, t: -dir * near.up * 0.3 },
     r: { x: dir * far.off, y: -far.up, t: dir * far.up * 0.3 }
   };
@@ -123,11 +124,11 @@ export const MOTIONS = {
     once: true,
     face: { sheena: "ponder", mimi: "smile" },
     draw: (t, me) => {
-      const k = hold(t, 2.4, 0.32, 0.5);
+      const k = hold(t, 2.4, .62, .62);
       const tilt = sideOf(me) * curve(t, [[0, 0], [0.48, 1], [1, 1], [1.45, -0.6], [1.9, -0.6], [2.4, 0]]);
       return on(me.stance(t, me), {
         headTilt: 14 * tilt, bend: 4 * tilt, hipX: -13 * tilt, headNod: -0.16 * k,
-        [outer(me)]: { k, x: 203, y: 498 + 24 * tilt, a: 32, z: k > 0.6 ? 1 : 0 }
+        [outer(me)]: { k, x: 203, y: 498 + 24 * tilt, a: 32, outside: 1, z: k > .22 ? 1 : 0 }
       });
     }
   },
@@ -154,9 +155,9 @@ export const MOTIONS = {
     face: { sheena: "soft", mimi: "beam" },
     wink: (t) => hold(t - 1.42, 0.48, 0.09, 0.14),
     draw: (t, me) => {
-      const k = hold(t, 2.5);
+      const k = hold(t, 2.5, .65, .6);
       const beat = wave(t - 0.35, 1.15) * k;
-      const paw = (side: number) => ({ k, a: 16, x: 152 + 20 * side * beat, y: 622 - 80 * side * beat, w: -36, z: k > 0.6 ? 1 : 0 });
+      const paw = (side: number) => ({ k, a: 16, x: 152 + 20 * side * beat, y: 622 - 80 * side * beat, w: -36, outside: 1, z: k > .22 ? 1 : 0 });
       return on(me.stance(t, me), {
         headTilt: -8 * beat, hipX: 19 * beat, bend: 3 * beat, hipY: 22 * (k - Math.abs(beat)),
         L: paw(-1), R: paw(1)
@@ -206,14 +207,14 @@ export const MOTIONS = {
     draw: (t, me) => {
       const high = mix(me, 0.62, 1);
       return {
-        y: curve(t, [[0.2, 0], [0.46, -168 * high], [0.7, 0]]),
+        y: curve(t, [[.16, 0], [.46, -145 * high], [.73, 0]]),
         hipY: curve(t, [[0, 0], [0.17, 62], [0.3, -4], [0.62, 0], [0.76, 58], [1.02, 0]]),
-        squash: curve(t, [[0, 0], [0.16, 0.05], [0.32, -0.05], [0.6, -0.02], [0.75, 0.07], [0.95, 0]]),
+        squash: curve(t, [[0, 0], [.15, .038], [.35, -.035], [.6, -.016], [.78, .052], [1, 0]]),
         headNod: curve(t, [[0, 0], [0.17, 0.4], [0.4, -0.35], [0.76, 0.5], [1.05, 0]]),
         breath: 0.6,
         arms: {
-          a: curve(t, [[0, 14], [0.17, 30], [0.42, 118 * (0.6 + 0.4 * high)], [0.62, 96], [0.8, 22], [1.05, 14]]),
-          e: curve(t, [[0, -8], [0.17, -34], [0.42, 16], [0.8, -18], [1.05, -8]]),
+          a: curve(t, [[0, 14], [.16, 22], [.52, 72 * (.7 + .3 * high)], [.68, 64], [1.05, 14]]),
+          e: curve(t, [[0, -8], [.16, -16], [.53, 12], [.92, -12], [1.05, -8]]),
           w: curve(t, [[0, 0], [0.4, 24], [0.7, -16], [1.05, 0]])
         },
         legs: { x: curve(t, [[0.2, 0], [0.45, 14], [0.7, 0]]), y: curve(t, [[0.28, 0], [0.48, -44], [0.68, 0]]), t: curve(t, [[0.25, 0], [0.48, 16], [0.7, 0]]) }
@@ -251,7 +252,7 @@ export const MOTIONS = {
     once: true,
     face: { mimi: "sing", sheena: "calm" },
     draw: (t, me) => {
-      const k = curve(t, [[0, 0], [0.25, -0.12], [1, 1], [2.1, 1.06], [2.55, 0], [2.9, -0.06], [3.4, 0]]);
+      const k = curve(t, [[0, 0], [0.25, -0.12], [1, 1], [2.1, 1.06], [2.62, 0], [2.95, -0.06], [3.4, 0]]);
       const shiver = wave(t, 9) * smooth((t - 1.2) * 3) * smooth((2.2 - t) * 4);
       return {
         y: -14 * clamp(k),
@@ -337,18 +338,18 @@ export const MOTIONS = {
     once: true,
     face: { mimi: "joy", sheena: "joy" },
     draw: (t, me) => {
-      const k = hold(t, 1.9, 0.25, 0.35);
-      const jump = Math.abs(Math.sin(t * Math.PI * 1.7)) * mix(me, 0.55, 1);
+      const k = hold(t, 1.9, .85, .74);
+      const jump = Math.sin((t - .22) * Math.PI * 1.4) ** 2 * mix(me, .55, 1);
       return {
-        y: -104 * jump * k,
+        y: -84 * jump * k,
         hipY: 34 * (1 - jump) * k,
         squash: (0.04 - 0.07 * jump) * k,
         headNod: -0.3 * k,
         bend: 3 * wave(t, 0.85) * k,
         headTilt: 5 * wave(t, 0.85) * k,
         breath: 0.7,
-        L: { a: 14 + (102 + 18 * jump) * k, e: 22 * k + 10 * wave(t, 1.7) * k, w: 14 * k },
-        R: { a: 14 + (102 + 18 * jump) * k, e: 22 * k - 10 * wave(t, 1.7) * k, w: 14 * k },
+        L: { a: 14 + (92 + 12 * jump) * k, e: 22 * k + 8 * wave(t, 1.7) * k, w: 14 * k },
+        R: { a: 14 + (92 + 12 * jump) * k, e: 22 * k - 8 * wave(t, 1.7) * k, w: 14 * k },
         legs: { x: 10 * jump * k, y: -30 * jump * k, t: 12 * jump * k }
       };
     }
@@ -383,7 +384,7 @@ export const MOTIONS = {
         headNod: -0.28 * k,
         bend: 2 * s * k,
         gaze: 1 - 0.8 * k,
-        [outer(me)]: { k: 1, a: 16, x: curve(t, [[0, 30], [0.55, 44], [3.7, 44], [4.2, 30]]), y: 920 - 312 * k + 7 * wave(t, 1.3) * k, z: k > 0.55 ? 1 : 0 },
+        [outer(me)]: { k: 1, a: 16, x: curve(t, [[0, 30], [0.55, 44], [3.7, 44], [4.2, 30]]), y: 920 - 312 * k + 7 * wave(t, 1.3) * k, z: k > .32 ? 1 : 0 },
         [inner(me)]: { k: 1, a: 16, x: 24 - 34 * k, y: 920 - 130 * k }
       });
     }
@@ -395,7 +396,7 @@ export const MOTIONS = {
     once: true,
     face: { mimi: "shy", sheena: "shy" },
     draw: (t, me) => {
-      const k = hold(t, 3, 0.4, 0.5);
+      const k = hold(t, 3, .63, .61);
       const sway = wave(t, 0.8);
       return on(me.stance(t, me), {
         turn: 0.35 * sway * k,
@@ -403,7 +404,7 @@ export const MOTIONS = {
         headTilt: (4 + 4 * sway) * k,
         headNod: 0.34 * k,
         gaze: 1 - k,
-        arms: { k: 1, a: 16, x: 24 + 112 * k, y: 922 - 372 * k, z: k > 0.55 ? 1 : 0 },
+        arms: { k, a: 16, x: 138, y: 550, outside: 1, z: k > .2 ? 1 : 0 },
         legs: { x: -8 * k, t: -8 * k }
       });
     }
@@ -463,7 +464,7 @@ export const MOTIONS = {
     once: true,
     face: { mimi: "joy", sheena: "joy" },
     draw: (t, me) => {
-      const k = hold(t, 5.2, 0.4, 0.5);
+      const k = hold(t, 5.2, .62, .58);
       const hz = 1 / 1.3;
       const s = wave(t, hz);
       const slow = wave(t, hz / 2);
@@ -583,7 +584,7 @@ export const MOTIONS = {
     follow: (t, me) => me.art === "adachi" ? [-0.85 + 0.25 * wave(t, 0.31), -0.86 * hold(t, 3.3, 1.23, 1.25)] : undefined,
     face: { mimi: "beam", sheena: "ponder" },
     draw: (t, me) => {
-      const k = hold(t, 3.3, 0.4, 0.45);
+      const k = hold(t, 3.3, .94, .82);
       const scan = curve(t, [[0.4, 0], [1, -1], [2.1, 1], [2.8, 0]]);
       if (me.art === "adachi") {
         const up = hold(t - 0.61, 2.43, 0.83, 0.71);
@@ -599,7 +600,7 @@ export const MOTIONS = {
         lean: 3.4 * scan * k,
         hipX: 12 * scan * k,
         gaze: 1 - k,
-        [outer(me)]: { k, a: 16, x: 206, y: 322, z: k > 0.4 ? 1 : 0 }
+        [outer(me)]: { k, a: 16, x: 206, y: 366, outside: 1, z: k > .2 ? 1 : 0 }
       });
     }
   },
@@ -611,8 +612,9 @@ export const MOTIONS = {
     once: true,
     face: { mimi: "beam", sheena: "soft" },
     draw: (t, me) => {
+      if (!me.to) return solo(t, me, 2.6, "peek");
       const k = curve(t, [[0, 0], [0.55, 1], [1.9, 1], [2.5, 0]]);
-      const to = me.to || 1;
+      const to = me.to;
       return on(me.stance(t, me), {
         lean: 7 * to * k,
         hipX: -18 * to * k,
@@ -632,14 +634,14 @@ export const MOTIONS = {
     once: true,
     face: { sheena: "calm", mimi: "calm" },
     draw: (t, me) => {
-      const k = hold(t, 2.6, 0.45, 0.5);
+      const k = hold(t, 2.6, .64, .62);
       const s = sideOf(me);
       return on(me.stance(t, me), {
         headTilt: 6 * s * k,
         headTurn: -0.25 * s * k,
         headNod: 0.2 * k,
         gaze: 1 - 0.7 * k,
-        [outer(me)]: { k, a: 16, x: 168 + 14 * smooth((t - 1) * 2), y: 452 + 84 * smooth((t - 0.8) * 1.4), z: k > 0.3 ? 1 : 0 }
+        [outer(me)]: { k, a: 16, x: 168 + 14 * smooth((t - 1) * 2), y: 452 + 84 * smooth((t - 0.8) * 1.4), outside: 1, z: k > .2 ? 1 : 0 }
       });
     }
   },
@@ -674,12 +676,12 @@ export const MOTIONS = {
     once: true,
     face: { mimi: "surprise", sheena: "surprise" },
     draw: (t, me) => on(me.stance(t, me), {
-      y: curve(t, [[0, 0], [0.13, -58], [0.3, 0]]),
-      squash: curve(t, [[0, 0], [0.12, -0.06], [0.3, 0.05], [0.5, 0]]),
-      hipY: curve(t, [[0.24, 0], [0.34, 30], [0.6, 0]]),
-      headNod: curve(t, [[0, 0], [0.13, -0.5], [0.7, 0]]),
-      arms: { k: 0, a: curve(t, [[0, 16], [0.14, 74], [0.7, 58], [1.15, 16]]), e: curve(t, [[0, 0], [0.14, 52], [0.7, 30], [1.15, 0]]), w: curve(t, [[0, 0], [0.14, 30], [1.1, 0]]) },
-      legs: { x: curve(t, [[0, 0], [0.14, 20], [0.8, 8], [1.15, 0]]) }
+      y: curve(t, [[0, 0], [.2, -45], [.43, 0]]),
+      squash: curve(t, [[0, 0], [.2, -.037], [.44, .035], [.68, 0]]),
+      hipY: curve(t, [[.34, 0], [.48, 24], [.72, 0]]),
+      headNod: curve(t, [[0, 0], [.2, -.45], [.82, 0]]),
+      arms: { k: 0, a: curve(t, [[0, 16], [.28, 52], [.66, 44], [1.18, 16]]), e: curve(t, [[0, 0], [.3, 32], [.68, 18], [1.18, 0]]), w: curve(t, [[0, 0], [.31, 21], [1.1, 0]]) },
+      legs: { x: curve(t, [[0, 0], [.2, 16], [.8, 8], [1.15, 0]]) }
     })
   },
 
@@ -709,26 +711,27 @@ export const MOTIONS = {
     length: 0.95,
     once: true,
     draw: (t) => ({
-      hipY: curve(t, [[0, -4], [0.12, 92], [0.34, 26], [0.5, 34], [0.9, 0]]),
-      squash: curve(t, [[0, -0.03], [0.12, 0.09], [0.36, -0.02], [0.6, 0]]),
-      headNod: curve(t, [[0, 0], [0.14, 0.7], [0.5, 0.1], [0.9, 0]]),
-      headY: curve(t, [[0, 0], [0.14, 20], [0.45, 0]]),
+      hipY: curve(t, [[0, -4], [.28, 79], [.52, 21], [.64, 26], [.95, 0]]),
+      squash: curve(t, [[0, -.02], [.28, .068], [.54, -.016], [.86, 0]]),
+      headNod: curve(t, [[0, 0], [.29, .61], [.6, .1], [.92, 0]]),
+      headY: curve(t, [[0, 0], [.29, 16], [.6, 0]]),
       breath: 0.5,
-      arms: { a: curve(t, [[0, 60], [0.12, 48], [0.4, 26], [0.9, 16]]), e: curve(t, [[0, 20], [0.16, -30], [0.9, -8]]) },
-      legs: { x: curve(t, [[0, 0], [0.12, 16], [0.9, 0]]) }
+      arms: { a: curve(t, [[0, 56], [.28, 44], [.56, 26], [.94, 16]]), e: curve(t, [[0, 18], [.32, -24], [.92, -8]]) },
+      legs: { x: curve(t, [[0, 0], [.28, 16], [.94, 0]]) }
     })
   },
 
   /** Arm around her friend, cheek to cheek. */
   hug: {
     eyes: (me) => [me.to * 0.9, 0.05],
-    front: (me) => me.clings,
+    front: (me) => !!me.to && me.clings,
     length: 4.4,
     once: true,
     face: { mimi: "joy", sheena: "shy" },
     draw: (t, me) => {
-      const k = hold(t, 4.4, 0.5, 0.55);
-      const to = me.to || 1;
+      if (!me.to) return solo(t, me, 4.4, "hug");
+      const k = hold(t, 4.4, .56, .58);
+      const to = me.to;
       const squeeze = curve(t, [[0.5, 0], [0.8, 1], [1.2, 0.6], [2.3, 0.6], [2.6, 1], [3, 0.6], [3.8, 0]]);
       const { clings } = me;
       return on(me.stance(t, me), {
@@ -739,8 +742,8 @@ export const MOTIONS = {
         headTurn: to * 0.3 * k,
         gaze: 1 - k,
         hipY: 5 * squeeze,
-        [inner(me)]: clings ? { k: 0, a: 20 + 58 * k, e: 10 * k, w: 10 * squeeze, z: k > 0.3 ? 1 : 0 } : { k: 0, a: 16 + 34 * k, e: 10 * k, z: -1 },
-        [outer(me)]: clings ? { k, a: 16, x: -170, y: 770, z: k > 0.3 ? 1 : 0 } : { k: 1, a: 16, x: 24 - 50 * k, y: 920 - 130 * k }
+        [inner(me)]: clings ? { k: 0, a: 20 + 58 * k, e: 10 * k, w: 10 * squeeze, z: k > .18 ? 1 : 0 } : { k: 0, a: 16 + 34 * k, e: 10 * k, z: -1 },
+        [outer(me)]: clings ? { k, a: 16, x: -170, y: 770, z: k > .18 ? 1 : 0 } : { k: 1, a: 16, x: 24 - 50 * k, y: 920 - 130 * k }
       });
     }
   },
@@ -752,6 +755,7 @@ export const MOTIONS = {
     once: true,
     face: { mimi: "beam", sheena: "soft" },
     draw: (t, me) => {
+      if (!me.to) return solo(t, me, 4.8, "hold");
       const s = wave(t, 0.42);
       if (isTheatre(me.art)) {
         const k = hold(t, 4.8, 0.45, 0.55);
@@ -762,10 +766,10 @@ export const MOTIONS = {
       }
       return on(me.stance(t, me), {
         hipX: 10 * s,
-        headTilt: (me.to || 1) * (4 + 2 * wave(t, 0.21)),
-        headTurn: (me.to || 1) * 0.25,
+        headTilt: me.to * (4 + 2 * wave(t, 0.21)),
+        headTurn: me.to * 0.25,
         gaze: 0.6,
-        [inner(me)]: { k: 0, a: 34 + 5 * s * (me.to || 1), e: -6, w: 4 },
+        [inner(me)]: { k: 0, a: 34 + 5 * s * me.to, e: -6, w: 4 },
         [outer(me)]: { k: 0, a: 15 + 4 * s, e: -8 }
       });
     }

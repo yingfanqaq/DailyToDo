@@ -1,6 +1,7 @@
 import { type Held, hold, inner, mix, type Motion, on, outer, type Prop, type Self, sideOf } from "./making";
 import { type ArmKey, clamp, curve, smooth, wave } from "./pose";
 import { lampGrip } from "./puppetMotion.mjs";
+import { isTheatre } from "./skin";
 
 type Hand = Partial<Record<ArmKey, number>>;
 
@@ -20,6 +21,22 @@ export const POCKET: Hand = { k: 0, a: 25, e: -31, w: 2 };
 /** The leg on the side of her friend, or the other one. */
 const near = (me: Self): "l" | "r" => (sideOf(me) > 0 ? "r" : "l");
 const far = (me: Self): "l" | "r" => (sideOf(me) > 0 ? "l" : "r");
+
+/** Keep the timing of a partner cue, but play to the viewer when alone. */
+export function solo(t: number, me: Self, length: number, cue: "hug" | "nestle" | "stroke" | "tug" | "hold" | "peek" | "tease") {
+  const k = hold(t, length, .55, .56);
+  const shy = cue === "tease" || cue === "peek";
+  const close = cue === "hug" || cue === "nestle";
+  const beat = wave(t, .58) * k;
+  const x = close ? -56 : 22;
+  const y = close ? 764 : cue === "tug" ? 801 + 10 * beat : 895;
+  return on(me.stance(t, me), {
+    lean: 0, bend: 0, headTurn: 0, gaze: 1,
+    headTilt: (shy ? 9 : 4) * k + 2 * beat, headNod: (cue === "nestle" ? .45 : .12) * k,
+    L: at(x, y, 0), R: shy || cue === "stroke" ? { ...at(124, 574 + 7 * beat), outside: 1 } : at(x, y + (close ? 46 : 18), 0)
+  });
+}
+
 /** Something that lies in both hands, or in one, and grows out of nowhere in `rise` seconds. */
 export const carried = (what: Prop, size: number, place: (t: number, me: Self) => { x: number; y: number; turn?: number; over?: boolean }, length: number) => (t: number, me: Self): Held | null => {
   const k = hold(t, length, 0.4, 0.35);
@@ -69,8 +86,8 @@ export const OWN = {
         headNod: -0.14 * k,
         gaze: 1 - 0.8 * k,
         bend: -1.6 * s * k,
-        L: at(-74, 792, 0),
-        R: at(-66, 826, 0),
+        L: cradle(-34, 782 + 3 * k, -12),
+        R: cradle(-19, 844 - 3 * k, -17),
         [far(me)]: { t: 16 * Math.max(0, wave(t, 1.5)) * k, y: -7 * Math.max(0, wave(t, 1.5)) * k }
       });
     }
@@ -110,7 +127,7 @@ export const OWN = {
         headTilt: 6 * s * k,
         headTurn: -0.28 * s * k,
         gaze: 1 - 0.6 * k,
-        [outer(me)]: at(184 + 15 * wave(t, 1.3), 652 + 15 * wave(t, 1.3, 0.25))
+        [outer(me)]: { ...at(184 + 15 * wave(t, 1.3), 652 + 15 * wave(t, 1.3, 0.25)), outside: 1 }
       });
     }
   },
@@ -131,7 +148,7 @@ export const OWN = {
         bend: 6 * s * k,
         headTilt: 9 * s * k + 1.4 * wave(t, 1.6) * k,
         gaze: 1 - 0.7 * k,
-        [outer(me)]: at(196, 430),
+        [outer(me)]: { ...at(196, 430), outside: 1 },
         [inner(me)]: { ...HIP, z: 0 },
         [near(me)]: { y: -58 * k, x: 24 * k, t: 26 * k }
       });
@@ -146,7 +163,7 @@ export const OWN = {
     draw: (t, me) => {
       const k = hold(t, 2.8, 0.25, 0.5);
       const round = curve(t, [[0, 0], [0.28, 1], [0.62, -1], [0.96, 1], [1.3, -0.7], [1.75, 0]]);
-      const up = curve(t, [[0.08, 0], [0.4, 1], [1.1, 0.8], [1.5, 0]]);
+      const up = curve(t, [[.08, 0], [.48, 1], [1.1, .8], [1.55, 0]]);
       return on(me.stance(t, me), {
         y: -46 * up * (0.75 + 0.25 * Math.abs(wave(t, 1.5))),
         turn: round,
@@ -189,16 +206,16 @@ export const OWN = {
     once: true,
     face: { mimi: "worried", sheena: "surprise" },
     draw: (t, me) => {
-      const k = hold(t, 2.6, 0.16, 0.4);
-      const w = wave(t, 4.2);
+      const k = hold(t, 2.6, .55, .58);
+      const w = wave(t, 2.65);
       return on(me.stance(t, me), {
-        y: -14 * Math.abs(w) * k,
-        lean: 2.2 * wave(t, 1.4) * k,
-        headTurn: 0.7 * wave(t, 1.4) * k,
-        headTilt: 5 * wave(t, 2.1) * k,
+        y: -9 * w * w * k,
+        lean: 1.4 * wave(t, 1.32) * k,
+        headTurn: .52 * wave(t, 1.32) * k,
+        headTilt: 4 * wave(t, 1.75) * k,
         gaze: 1 - k,
-        L: { k: 0, a: 16 + (84 + 42 * w) * k, e: 26 * k - 20 * w * k, w: 26 * w * k, z: 0 },
-        R: { k: 0, a: 16 + (84 - 42 * w) * k, e: 26 * k + 20 * w * k, w: -26 * w * k, z: 0 },
+        L: { k: 0, a: 16 + (65 + 19 * w) * k, e: (25 - 15 * w) * k, w: 14 * w * k, z: 0 },
+        R: { k: 0, a: 16 + (65 - 19 * w) * k, e: (25 + 15 * w) * k, w: -14 * w * k, z: 0 },
         l: { y: -44 * Math.max(0, w) * k, x: 8 * k },
         r: { y: -44 * Math.max(0, -w) * k, x: 8 * k }
       });
@@ -211,8 +228,8 @@ export const OWN = {
     once: true,
     face: { mimi: "worried", sheena: "worried" },
     draw: (t, me) => {
-      const k = hold(t, 2.3, 0.2, 0.4);
-      const w = wave(t, 3);
+      const k = hold(t, 2.3, .44, .48);
+      const w = wave(t, 2.35) * k;
       const s = sideOf(me);
       return on(me.stance(t, me), {
         lean: -4.4 * s * k,
@@ -221,7 +238,7 @@ export const OWN = {
         headNod: -0.12 * k,
         squash: 0.02 * k,
         gaze: 1 - k,
-        arms: at(92 + 50 * w, 706 - 14 * Math.abs(w)),
+        arms: { ...cradle(164 + 27 * w, 692 - 11 * w * w, -78 + 16 * w, 1), outside: 1 },
         legs: { x: -6 * k, t: -12 * k }
       });
     }
@@ -236,13 +253,14 @@ export const OWN = {
       const k = hold(t, 3.8, 0.3, 0.45);
       const peep = curve(t, [[1.7, 0], [2.1, 1], [2.9, 1], [3.1, 0.2]]);
       const shake = wave(t, 1.6) * (1 - peep);
+      const lift = isTheatre(me.art) ? 28 : 0;
       return on(me.stance(t, me), {
         hipY: 34 * k,
         squash: 0.02 * k,
         headNod: 0.36 * k - 0.2 * peep,
         headTilt: 4.5 * shake * k,
         gaze: 1 - k,
-        arms: at(94 + 20 * peep, 452 + 88 * peep),
+        arms: { ...at(76 + 34 * peep, 535 - lift + 39 * peep), outside: 1 },
         legs: { x: -8 * k, t: -16 * k }
       });
     }
@@ -284,7 +302,7 @@ export const OWN = {
         headNod: 0.12 * k,
         gaze: 1 - k,
         bend: -2 * s * k,
-        [outer(me)]: at(150 + 7 * wave(t, 3.4), 548 + 5 * wave(t, 3.4, 0.2), k > 0.4 ? -1 : 0)
+        [outer(me)]: { ...at(150 + 7 * wave(t, 3.4), 548 + 5 * wave(t, 3.4, 0.2), k > .15 ? -1 : 0), outside: 1 }
       });
     }
   },
@@ -329,7 +347,7 @@ export const OWN = {
         headNod: 0.08 * k,
         headY: 8 * k,
         gaze: 0.4,
-        arms: at(112, 566),
+        arms: { ...cradle(139 + 4 * s, 593 + 4 * s, -78, 1), outside: 1 },
         l: { y: -24 * Math.max(0, s) * k, t: 18 * Math.max(0, s) * k },
         r: { y: -24 * Math.max(0, -s) * k, t: 18 * Math.max(0, -s) * k }
       });
@@ -365,7 +383,11 @@ export const OWN = {
       const k = hold(t, 2.8, 0.35, 0.45);
       const s = wave(t, 0.9);
       const hop = Math.max(0, wave(t, 0.9, 0.1)) ** 2;
-      return on(me.stance(t, me), { y: -30 * hop * k, headTilt: 7 * s * k, bend: -3 * s * k, hipX: 10 * s * k, gaze: 0.6, L: { k: 0, a: 16 + 104 * k, e: 40 * k, w: (18 + 22 * s) * k, z: 1 }, R: { k: 0, a: 16 + 104 * k, e: 40 * k, w: (18 - 22 * s) * k, z: 1 } });
+      const hand = (side: number) => ({ ...cradle(221 + 8 * side * s, 401 - 11 * side * s, -88 + side * 13 * s, 1), outside: 1 });
+      return on(me.stance(t, me), {
+        y: -30 * hop * k, headTilt: 7 * s * k, bend: -3 * s * k, hipX: 10 * s * k, gaze: 0.6,
+        L: hand(-1), R: hand(1)
+      });
     }
   },
 
@@ -385,7 +407,7 @@ export const OWN = {
         headTurn: 0.45 * s * k,
         gaze: 1 - k,
         [outer(me)]: at(-6, 764, 0),
-        [inner(me)]: at(286, 742 + 6 * wave(t, 0.6)),
+        [inner(me)]: { ...at(286, 742 + 6 * wave(t, 0.6)), outside: 1 },
         [far(me)]: { x: 34 * k, t: 18 * k }
       });
     },
@@ -418,6 +440,7 @@ export const OWN = {
     once: true,
     face: { mimi: "soft", sheena: "soft" },
     draw: (t, me) => {
+      if (!me.to) return solo(t, me, 3.2, "tease");
       const k = curve(t, [[0, 0], [0.7, 1], [2.4, 1], [3.1, 0]]);
       const s = sideOf(me);
       return on(me.stance(t, me), {
@@ -428,7 +451,7 @@ export const OWN = {
         headTurn: 0.5 * s * k,
         gaze: 1 - k,
         [outer(me)]: at(34, 612),
-        [inner(me)]: at(10, 880, k > 0.35 ? -1 : 0)
+        [inner(me)]: { k: 0, a: 13 + 7 * k, e: -29 * k, w: -6 * k, z: k > .18 ? -1 : 0 }
       });
     }
   },
@@ -439,6 +462,7 @@ export const OWN = {
     once: true,
     face: { mimi: "soft", sheena: "soft" },
     draw: (t, me) => {
+      if (!me.to) return solo(t, me, 4.8, "nestle");
       const k = hold(t, 4.8, 0.7, 0.6);
       const s = sideOf(me);
       return on(me.stance(t, me), {
@@ -459,12 +483,13 @@ export const OWN = {
   /** よしよし: a hand on her friend's head. */
   stroke: {
     eyes: (me) => [me.to * 0.9, 0],
-    front: () => true,
+    front: (me) => !!me.to,
     length: 3.2,
     once: true,
     face: { mimi: "soft", sheena: "soft" },
     draw: (t, me) => {
-      const k = hold(t, 3.2, 0.45, 0.45);
+      if (!me.to) return solo(t, me, 3.2, "stroke");
+      const k = hold(t, 3.2, .62, .64);
       const s = sideOf(me);
       return on(me.stance(t, me), {
         y: -12 * k,
@@ -484,6 +509,7 @@ export const OWN = {
     once: true,
     face: { mimi: "joy", sheena: "beam" },
     draw: (t, me) => {
+      if (!me.to) return solo(t, me, 2.4, "tug");
       const k = hold(t, 2.4, 0.25, 0.4);
       const s = sideOf(me);
       const pull = Math.max(0, wave(t, 1.35));
@@ -591,8 +617,8 @@ export const OWN = {
         headTurn: -0.34 * s * k,
         headNod: -0.22 * k,
         gaze: 0,
-        [outer(me)]: at(304, 452),
-        [inner(me)]: at(188, 520),
+        [outer(me)]: { ...at(304, 452), outside: 1 },
+        [inner(me)]: { ...at(188, 520), outside: 1 },
         [near(me)]: { y: -40 * k, x: 16 * k, t: 20 * k }
       });
     },
@@ -718,7 +744,11 @@ export const OWN = {
         headNod: -0.3 * line + 0.24 * (1 - line) * k,
         gaze: 1 - k,
         [inner(me)]: at(70, 806, 0),
-        [outer(me)]: at(curve(t, [[0.4, 60], [1.3, 330], [2.2, 330], [2.9, 4], [4.6, 40]]), curve(t, [[0.4, 780], [1.3, 520], [2.2, 540], [2.9, 760], [4.6, 860]]), 0)
+        [outer(me)]: {
+          ...cradle(curve(t, [[.4, 114], [1.3, 254], [2.2, 242], [3.2, 134], [4.6, 115]]),
+            curve(t, [[.4, 808], [1.3, 588], [2.2, 609], [3.2, 790], [4.6, 860]]), -46 - 42 * line, 1),
+          outside: 1
+        }
       });
     },
     held: carried("script", 214, (_, me) => ({ x: 76 * sideOf(me), y: 752, turn: 7 * sideOf(me) }), 4.8)
@@ -765,16 +795,17 @@ export const OWN = {
         headNod: 0.22 * close * k,
         gaze: 1 - k,
         breath: 0.4 + 0.6 * close,
-        [outer(me)]: at(166 - 34 * close, 730 - 40 * close)
+        [outer(me)]: { ...cradle(266 - 16 * close, 765 - 45 * close, -62, 1), outside: 1 }
       });
     },
     held: carried("blossom", 250, (t, me) => {
       const close = curve(t, [[1, 0], [1.6, 1], [2.6, 1], [3.2, 0]]);
       // The twig in the picture grows up to the right.
-      return { x: -sideOf(me) * (206 - 44 * close), y: 640 - 46 * close, turn: sideOf(me) > 0 ? -62 : 6, over: true };
+      return { x: -sideOf(me) * (280 - 16 * close), y: 635 - 45 * close, turn: sideOf(me) > 0 ? -64 : -18, over: true };
     }, 4.4)
   },
 
   doughnut: snack("doughnut", "doughnut"),
+  matcha: snack("matcha", "matcha_bitten"),
   cupcake: snack("cupcake", "cupcake")
 } satisfies Record<string, Motion>;

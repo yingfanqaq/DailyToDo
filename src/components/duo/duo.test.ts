@@ -76,7 +76,7 @@ it("has a head and a uniform of her own for every girl, and lends out the other 
 
 it("gives everyone whose head was not drawn in layers a face of her own, with everything a mood needs", () => {
   const girls = PAIRS.flatMap((key) => (["sheena", "mimi"] as const).filter((who) => !lookOf(key, who, "uniform").head.live).map((who) => girlOf(key, who)));
-  expect(girls.length).toBe(8);
+  expect(girls.length).toBe(2);
   const moods: Expression[] = ["smile", "beam", "joy", "calm", "soft", "worried", "ponder", "asleep", "shy", "pout", "sing", "surprise", "cry"];
   for (const { art } of girls) {
     const parts = partsOf(art);
@@ -121,7 +121,7 @@ it("is the same person drawn and built", () => {
 
 it("has every lid, mouth and brow a mood needs, all cut from one picture", () => {
   const moods = Object.keys(LIVE_LOOKS) as (keyof typeof LIVE_LOOKS)[];
-  const faces = [["mahoro2d", "mimi"], ...["kimishinu", "citrus", "yagakimi", "sasakoi", "kitakawa"].flatMap((couple) => [[couple, "sheena"], [couple, "mimi"]])] as [string, Who][];
+  const faces = [["mahoro2d", "mimi"], ...["kimishinu", "citrus", "sakura", "yagakimi", "sasakoi", "kitakawa", "kano", "watanare"].flatMap((couple) => [[couple, "sheena"], [couple, "mimi"]])] as [string, Who][];
   for (const [couple, who] of faces) {
     const { live } = lookOf(couple, who, "uniform").head;
     const looks = moods.map((mood) => liveLook(girlOf(couple, who).art, mood));

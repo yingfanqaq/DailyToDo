@@ -109,8 +109,8 @@ export const TEMPERS: Record<string, Temper> = {
     brow: brow(28, 48, 3, 5, 3),
     blush: 0.2,
     looks: {
-      smile: { eyes: "open", mouth: "smile", blush: 0.56, brow: -3 },
-      beam: { eyes: "open", mouth: "smile" },
+      smile: { eyes: "open", mouth: "smile", blush: 0.45, brow: -2 },
+      beam: { eyes: "open", mouth: "mouth", blush: 0.72 },
       joy: { eyes: "arc", mouth: "mouth", blush: 0.9 },
       calm: { eyes: "half", mouth: "rest" },
       soft: { eyes: "arc", mouth: "smile", blush: 0.65 },
@@ -132,7 +132,7 @@ export const TEMPERS: Record<string, Temper> = {
       calm: { eyes: "half", mouth: "rest", look: [0.8, 0.1] },
       soft: { eyes: "half", mouth: "smile", brow: 5, blush: 1.2, look: [-0.6, 0.4] },
       worried: { eyes: "wide", mouth: "upset", brow: 14, blush: 1.1, sweat: true },
-      shy: { eyes: "open", mouth: "rest", brow: 9, blush: 1.45, look: [1, 0.6] },
+      shy: { eyes: "open", mouth: "rest", brow: 9, blush: 1.45, look: [0.76, 0.42] },
       pout: { eyes: "half", mouth: "upset", brow: -10, blush: 0.9, look: [0.9, 0.1] }
     }
   },
@@ -167,10 +167,10 @@ export const TEMPERS: Record<string, Temper> = {
     brow: brow(30, 60, 3.2, -1, 9),
     blush: 0.3,
     looks: {
-      smile: { eyes: "open", mouth: "mouth", blush: .87, brow: 1 },
+      smile: { eyes: "open", mouth: "smile", blush: 0.45, brow: 0 },
       cry: { eyes: "open", mouth: "upset", brow: 26, blush: .72, look: [0, 1] },
       soft: { eyes: "open", mouth: "smile", blush: 0.6, brow: 3, look: [0.7, 0.35] },
-      beam: { eyes: "open", mouth: "mouth" },
+      beam: { eyes: "open", mouth: "mouth", blush: 0.82 },
       worried: { eyes: "half", mouth: "upset", brow: 12 },
       shy: { eyes: "half", mouth: "smile", brow: 11, blush: 1.26, look: [-.85, .42] },
       surprise: { eyes: "wide", mouth: "oh", brow: 17 },
@@ -182,8 +182,8 @@ export const TEMPERS: Record<string, Temper> = {
     brow: brow(30, 46, 3.6, 9, 5),
     blush: 0.5,
     looks: {
-      smile: { eyes: "open", mouth: "mouth", blush: .94, brow: -2 },
-      beam: { eyes: "open", mouth: "mouth", blush: 0.98, brow: -9, look: [-0.32, 0.14] },
+      smile: { eyes: "open", mouth: "smile", blush: 0.65, brow: -1 },
+      beam: { eyes: "open", mouth: "mouth", blush: 0.98, brow: -8, look: [-0.28, 0.12] },
       joy: { eyes: "arc", mouth: "laugh", blush: 1.25, brow: -6 },
       cry: { eyes: "arc", mouth: "upset", brow: 14, blush: 1.36 },
       calm: { eyes: "half", mouth: "smile", brow: 4 },

@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
+import glSource from "./gl.ts?raw";
+import skinSource from "./skin.ts?raw";
+import puppetSource from "./Puppet.tsx?raw";
 import data from "../../../assets/duo/rig/rig.json";
 import { mockClient } from "../../../api/mockTransport";
 import { COUPLES, girlOf } from "../cast";
+import { EYES } from "../EyeRig";
 import type { Who } from "../lines";
 import { Actor } from "./actor";
 import { mannerOf, selfOf } from "./manners";
@@ -11,7 +15,7 @@ import { curve, REST } from "./pose";
 import { dress, lookOf, PROPS } from "./rigs";
 import { OWN } from "./signature";
 import { SINGER } from "./singer";
-import { GROUND, type Skin } from "./skin";
+import { GROUND, MIDDLE, type Skin } from "./skin";
 import { Director } from "./stage";
 import { mouthAt } from "./puppetMotion.mjs";
 
@@ -107,7 +111,7 @@ describe("a body in motion", () => {
     }
   });
 
-  it.each(["eat", "cupcake", "doughnut", "strawberry", "tamagoyaki", "sushi"] as const)("opens for both bites and chews after lowering %s", (move) => {
+  it.each(["eat", "cupcake", "doughnut", "matcha", "strawberry", "tamagoyaki", "sushi"] as const)("opens for both bites and chews after lowering %s", (move) => {
     const me = selfOf(mannerOf("himari", "mimi"), "mimi", -1, "himari");
     const jaw = (t: number) => mouthAt(move, t, "joy", t);
     const y = (t: number) => motionOf(move).held!(t, me)!.y;
@@ -531,4 +535,190 @@ it("draws curves through their points without shooting past them", () => {
   for (const [t, v] of points) expect(curve(t, points)).toBeCloseTo(v);
   for (let t = 0; t <= 3; t += 0.05) expect(curve(t, points)).toBeLessThanOrEqual(10.0001);
   expect([curve(-1, points), curve(9, points)]).toEqual([0, -5]);
+});
+
+describe("Section 5.2 regression gates", () => {
+  const ALL_ROLES: Array<[string, Who]> = [
+    ["mahoro2d", "mimi"],
+    ...DRAWN.flatMap((couple) => GIRLS.map((who) => [couple, who] as [string, Who]))
+  ];
+  const GATE_MOTIONS: MotionName[] = [
+    "stand", "walk", "skip", "sit", "sleep", "read", "hug", "cheer", "curious", "wave",
+    "shy", "hide", "fold", "cocoa", "tease", "act", "blossom", "antlers", "guitar", "reach", "matcha"
+  ];
+
+  it("keeps leg, front-hair, and arm meshes fold-free (minArea > 0) and joints within bounds across all 19 roles", () => {
+    expect(ALL_ROLES).toHaveLength(19);
+    const RAD = Math.PI / 180;
+    for (const [couple, who] of ALL_ROLES) {
+      const art = girlOf(couple, who).art;
+      const { skin } = dress(couple, who, "uniform");
+      const { points: q, parts, indices, body } = skin;
+      const foreRest = body.wrist - body.elbow;
+      let minArea = Infinity;
+      let worstArea = "";
+      let maxFlexDeg = 0;
+      let worstFlex = "";
+      let minSegRatio = Infinity;
+      let worstSeg = "";
+
+      for (const move of GATE_MOTIONS) {
+        const actor = new Actor(who, couple === "mahoro2d" ? 0 : who === "sheena" ? 1 : -1, art);
+        if (move === "walk" || move === "skip") actor.walkTo(2000, move);
+        else if (move === "sit" || move === "sleep" || move === "read") actor.settle(move);
+        else actor.play(move);
+        const span = Math.min(2.8, motionOf(move).length);
+        run(actor, skin, span, () => {
+          for (const partName of ["legL", "legR", "front", "armL", "armR"] as const) {
+            const g = parts[partName];
+            if (!g) continue;
+            for (let i = g.firstIndex; i < g.firstIndex + g.indices; i += 3) {
+              const a = indices[i] * 4, b = indices[i + 1] * 4, c = indices[i + 2] * 4;
+              const area = (q[b] - q[a]) * (q[c + 1] - q[a + 1]) - (q[b + 1] - q[a + 1]) * (q[c] - q[a]);
+              if (area < minArea) { minArea = area; worstArea = `${art}:${move}:${partName}`; }
+            }
+          }
+          for (const side of ["L", "R"] as const) {
+            const [[sx, sy], [ex, ey], [wx, wy]] = skin.pivots[side]!;
+            const ux = ex - sx, uy = ey - sy;
+            const vx = wx - ex, vy = wy - ey;
+            const uLen = Math.hypot(ux, uy), vLen = Math.hypot(vx, vy);
+            const cos = Math.max(-1, Math.min(1, (ux * vx + uy * vy) / Math.max(1e-6, uLen * vLen)));
+            const flexDeg = Math.acos(cos) / RAD;
+            if (flexDeg > maxFlexDeg) { maxFlexDeg = flexDeg; worstFlex = `${art}:${move}:${side}`; }
+            const segRatio = Math.min(uLen / body.elbow, vLen / foreRest);
+            if (segRatio < minSegRatio) { minSegRatio = segRatio; worstSeg = `${art}:${move}:${side}`; }
+          }
+        }, 1 / 12);
+      }
+      expect(minArea, worstArea).toBeGreaterThan(0);
+      expect(maxFlexDeg, worstFlex).toBeLessThanOrEqual(150.01);
+      expect(minSegRatio, worstSeg).toBeGreaterThanOrEqual(0.42);
+    }
+  });
+
+  it("caps wrist and head single-frame velocity below 55 px/frame at 60fps across explosive motions", () => {
+    const CHECK_MOVES: MotionName[] = ["reach", "slap", "startle", "panic", "cheer", "land", "groove", "look"];
+    for (const [couple, who] of ALL_ROLES) {
+      const art = girlOf(couple, who).art;
+      const { skin } = dress(couple, who, "uniform");
+      const actor = new Actor(who, couple === "mahoro2d" ? 0 : who === "sheena" ? 1 : -1, art);
+      run(actor, skin, 0.5);
+      for (const move of CHECK_MOVES) {
+        actor.play(move);
+        let prev = [skin.pivots.L![2], skin.pivots.R![2], [skin.spots.head.x, skin.spots.head.y]] as const;
+        let maxVel = 0;
+        const duration = Math.min(4.8, motionOf(move).length + 0.45);
+        run(actor, skin, duration, () => {
+          const curr = [skin.pivots.L![2], skin.pivots.R![2], [skin.spots.head.x, skin.spots.head.y]] as const;
+          for (let i = 0; i < 3; i++) {
+            maxVel = Math.max(maxVel, Math.hypot(curr[i][0] - prev[i][0], curr[i][1] - prev[i][1]));
+          }
+          prev = curr;
+        }, FRAME);
+        expect(maxVel, `${art}:${move}`).toBeLessThan(55);
+      }
+    }
+  });
+
+  it("keeps THEATRE and Watanare hands out of eye rectangles during hide", () => {
+    for (const [couple, who] of [["adashima", "sheena"], ["adashima", "mimi"], ["watanare", "sheena"], ["watanare", "mimi"]] as const) {
+      const art = girlOf(couple, who).art;
+      const { skin } = dress(couple, who, "uniform");
+      const actor = new Actor(who, who === "sheena" ? 1 : -1, art);
+      const study = EYES[art];
+      const balls = skin.head.live ? [skin.head.live.ballL, skin.head.live.ballR] : null;
+      actor.play("hide");
+      run(actor, skin, motionOf("hide").length, () => {
+        const [a, b, c, d, tx, ty] = skin.face;
+        const map = (x: number, y: number): [number, number] => [a * x + c * y + tx, b * x + d * y + ty];
+        for (const side of ["L", "R"] as const) {
+          const palm = skin.spots[side];
+          const boxes = study
+            ? [-1, 1].map((s) => {
+                const [ex, ew, eh, , dy] = study.eye;
+                const [cx, cy] = map(MIDDLE + s * ex, 440 + dy);
+                return [cx, cy, Math.hypot(a, b) * ew * 0.35, Math.hypot(c, d) * eh * 0.35] as const;
+              })
+            : balls!.map(([, , , , bx, by, bw, bh]) => {
+                const [cx, cy] = map(bx + bw / 2, by + bh / 2);
+                return [cx, cy, Math.hypot(a, b) * bw * 0.35, Math.hypot(c, d) * bh * 0.35] as const;
+              });
+          for (const [cx, cy, rx, ry] of boxes) {
+            const inside = Math.abs(palm.x - cx) < rx && Math.abs(palm.y - cy) < ry;
+            expect(inside, `${art} hide ${side} palm (${palm.x.toFixed(1)},${palm.y.toFixed(1)}) inside eye (${cx.toFixed(1)},${cy.toFixed(1)})`).toBe(false);
+          }
+        }
+      }, 1 / 20);
+    }
+  });
+
+  it("seats mai and renako chins snugly over the neck across uniform and all shared outfits with fold-free back hair", () => {
+    const outfits = ["uniform", "fawn", "tea", "pajama", "kimono", "winter"] as const;
+    for (const who of GIRLS) {
+      const art = girlOf("watanare", who).art;
+      for (const outfit of outfits) {
+        const { skin } = dress("watanare", who, outfit);
+        skin.solve(REST, { hair: [0, 0, 0, 0], hairFlare: 0, skirt: 0, skirtFlare: 0, ahoge: 0, legs: 0, tails: { L: [0, 0, 0, 0, 0, 0], R: [0, 0, 0, 0, 0, 0] } });
+        const base = skin.parts.base!;
+        const torso = skin.parts.torso!;
+        let chinY = -Infinity;
+        for (let i = base.first; i < base.first + base.count; i++) chinY = Math.max(chinY, skin.points[i * 4 + 1]);
+        let centerNeckTop = Infinity;
+        for (let i = torso.first; i < torso.first + torso.count; i++) {
+          if (Math.abs(skin.points[i * 4] - MIDDLE) < 40) centerNeckTop = Math.min(centerNeckTop, skin.points[i * 4 + 1]);
+        }
+        // Chin must overlap the top of the neck tube with zero gap and stay within natural neck bounds.
+        expect(chinY - centerNeckTop, `${art} ${outfit} overlap`).toBeGreaterThan(20);
+        expect(chinY, `${art} ${outfit} chinY`).toBeGreaterThan(590);
+        expect(chinY, `${art} ${outfit} chinY`).toBeLessThan(630);
+      }
+      const { skin } = dress("watanare", who, "uniform");
+      const { points: q, parts, indices } = skin;
+      let minBackArea = Infinity;
+      for (const move of ["stand", "walk", "skip", "sit", "sleep", "read", "wave", "hop", "shy", "hide"] as const) {
+        const actor = new Actor(who, who === "sheena" ? 1 : -1, art);
+        if (move === "walk" || move === "skip") actor.walkTo(2000, move);
+        else if (move === "sit" || move === "sleep" || move === "read") actor.settle(move);
+        else actor.play(move);
+        run(actor, skin, Math.min(2.8, motionOf(move).length), () => {
+          const g = parts.back!;
+          for (let i = g.firstIndex; i < g.firstIndex + g.indices; i += 3) {
+            const a = indices[i] * 4, b = indices[i + 1] * 4, c = indices[i + 2] * 4;
+            minBackArea = Math.min(minBackArea, (q[b] - q[a]) * (q[c + 1] - q[a + 1]) - (q[b + 1] - q[a + 1]) * (q[c] - q[a]));
+          }
+        }, 1 / 12);
+      }
+      expect(minBackArea, `${art} back minArea`).toBeGreaterThan(0);
+    }
+  });
+
+  it("suppresses conflicting headwear on shared outfits for kano and mahoro", () => {
+    expect(dress("kano", "sheena", "fawn").skin.parts.hat).toBeUndefined();
+    expect(dress("kano", "mimi", "fawn").skin.parts.hat).toBeUndefined();
+    expect(dress("kano", "mimi", "tea").skin.parts.hat).toBeUndefined();
+    expect(dress("kano", "mimi", "kimono").skin.parts.hat).toBeUndefined();
+  });
+
+  it("guards partner cues safely in solo mode (to = 0) without air-hugging sideways", () => {
+    const partnerCues = ["hug", "nestle", "stroke", "tug", "hold", "peek", "tease"] as const;
+    const { skin } = dress("mahoro2d", "mimi", "uniform");
+    for (const cue of partnerCues) {
+      const actor = new Actor("mimi", 0, "mahoro2d");
+      actor.play(cue);
+      let maxDriftX = 0;
+      run(actor, skin, motionOf(cue).length, () => {
+        maxDriftX = Math.max(maxDriftX, Math.abs(skin.spots.head.x - MIDDLE));
+      }, 1 / 15);
+      expect(Number.isFinite(maxDriftX) && maxDriftX < 90, `solo ${cue} head drift ${maxDriftX}`).toBe(true);
+    }
+  });
+
+  it("contains zero legacy shader/warp/Mei layering hacks in gl.ts, skin.ts, and Puppet.tsx", () => {
+    expect(glSource).not.toMatch(/panel\s*==\s*(6|7|8|10|11)\b/);
+    expect(glSource).not.toContain("hairPanels");
+    expect(glSource).not.toContain("irisTone");
+    expect(skinSource).not.toMatch(/this\.art\s*===\s*"(airi|hinako|mei)"/);
+    expect(puppetSource).not.toMatch(/actor\.art\s*===\s*"mei"/);
+  });
 });

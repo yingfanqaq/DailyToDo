@@ -1,5 +1,5 @@
 import type { Who } from "../lines";
-import { ARM_ROWS, type Arm, armSeam, cutAfter, fitSleeve, poseArm } from "./arm";
+import { ARM_ROWS, type Arm, type ArmBlend, armProjection, armSeam, cutAfter, fitSleeve, poseArm } from "./arm";
 import type { Brows, Lids, Lips, LiveFace } from "./live";
 import type { Held } from "./making";
 import { clamp, type Pose, smooth } from "./pose";
@@ -21,6 +21,13 @@ type Extra = "ahoge" | Sided<"tail" | "bow">;
 export interface HeadRig {
   back?: Piece;
   front: Piece;
+  meta?: {
+    hasAntlers?: boolean;
+    hasHat?: boolean;
+    hatOffset?: [dx: number, dy: number, scale: number];
+    hatOffsets?: Partial<Record<string, [dx: number, dy: number, scale: number]>>;
+    chinSeat?: number;
+  };
   live?: Record<LivePiece, Piece> & Partial<Record<Extra, Piece>>;
 }
 
@@ -58,11 +65,16 @@ export const MIDDLE = 512;
 /** The soles of the feet. */
 export const GROUND = 1476;
 export const NECK = 604;
-export const THEATRE = { head: 1.31, height: 0.60, width: 0.76, chin: 594 };
+export const THEATRE = { head: 1.11, height: 0.70, width: 0.84, chin: 604 };
 export const isTheatre = (art?: string) => art === "adachi" || art === "shimamura";
-const SCHOOL = { head: 1.18, height: .80, width: .95, chin: 596 };
+const PETITE = { head: .96, height: .96, width: .96, chin: NECK };
 const NORMAL = { head: 1, height: 1, width: 1, chin: NECK };
-export const proportions = (art: string) => isTheatre(art) ? THEATRE : art === "mai" || art === "renako" ? SCHOOL : NORMAL;
+export const proportions = (art: string) => isTheatre(art) ? THEATRE : art === "mimi" ? PETITE : NORMAL;
+/** Target chin height on each shared outfit torso so every head seats snugly without giraffe necks. */
+const SHARED_CHIN: Record<Who, Partial<Record<string, number>>> = {
+  sheena: { fawn: 612, tea: 605, pajama: 603, kimono: 596, winter: 594 },
+  mimi:   { fawn: 621, tea: 615, pajama: 622, kimono: 613, winter: 614 }
+};
 const RAD = Math.PI / 180;
 
 /** What follows on its own, see physics.ts. Angles in degrees. */
@@ -139,7 +151,6 @@ export interface Limb {
   r3: number;
 }
 
-const wrap = (r: number) => Math.atan2(Math.sin(r), Math.cos(r));
 const mix = (a: number, b: number, k: number) => a + (b - a) * k;
 /** Direction of (x, y), clockwise from straight down. */
 const heading = (x: number, y: number) => Math.atan2(-x, y);
@@ -153,9 +164,7 @@ const FIT: Record<string, [number, number, number, number, number, number]> = {
   koito:  [-2, 0.94, 0.93, -3, 0.96, 0.74],
   touko:  [-5, 0.96, 1.02, 2, 0.88, 0.72],
   yori:   [-4, 0.97, 1.03, 2, 0.85, 0.67],
-  himari: [-3, 0.94, 0.92, -5, 0.9, 0.9],
-  airi:   [-7, 0.95, 1.07, 3, 1.03, 0.77],
-  hinako: [-8, 1.02, 1, -2, 1.04, 0.9]
+  himari: [-3, 0.94, 0.92, -5, 0.9, 0.9]
 };
 const ORIGINAL: typeof FIT[string] = [0, 1, 1, 0, 1, 1];
 export const faceFit = (art: string) => FIT[art] ?? ORIGINAL;
@@ -202,10 +211,12 @@ export class Skin {
   constructor(readonly who: Who, readonly head: HeadRig, readonly body: BodyRig, readonly art: string = who, readonly outfit = "uniform") {
     this.headScale = proportions(art).head;
     this.seam = armSeam(art, outfit, who);
+    const conflict = (outfit === "fawn" && head.meta?.hasAntlers)
+      || (head.meta?.hasHat && ["tea", "kimono", "fawn"].includes(outfit));
     const pieces: Partial<Record<PartName, Piece>> = {
       back: head.back,
       front: head.front,
-      hat: body.hat,
+      hat: conflict ? undefined : body.hat,
       torso: body.torso,
       armL: body.armL,
       armR: body.armR,
@@ -256,6 +267,34 @@ export class Skin {
     }
   }
 
+  /** Keep the fringe ordered in screen space, including on a tilted head. */
+  private alignFringe(g: Grid) {
+    const q = this.points, stride = 4 * (g.cols + 1);
+    const spacing = g.piece[6] * this.headScale / g.cols;
+    const gap = .25 * spacing + .001; // leave room for rounding into Float32
+    for (let row = 0; row <= g.rows; row++) {
+      const start = g.first * 4 + row * stride;
+      const mid = start + 4 * Math.floor(g.cols / 2);
+      const end = start + 4 * g.cols;
+      // Work outwards so a gust can't push the centre of the face sideways.
+      for (let i = mid - 4; i >= start; i -= 4) q[i] = Math.min(q[i], q[i + 4] - gap);
+      for (let i = mid + 4; i <= end; i += 4) q[i] = Math.max(q[i], q[i - 4] + gap);
+      if (!row) continue;
+      // Each triangle has one horizontal edge. With positive width, a small
+      // downward shift of this row can also resolve a fold due to vertical shear.
+      let shift = 0;
+      for (let i = start; i < end; i += 4) {
+        const a = i - stride;
+        const top = q[a + 4] - q[a], bottom = q[i + 4] - q[i];
+        const left = top * (q[i + 1] - q[a + 1]) - (q[a + 5] - q[a + 1]) * (q[i] - q[a]);
+        const right = bottom * (q[i + 5] - q[a + 5]) - (q[i + 5] - q[i + 1]) * (q[i + 4] - q[a + 4]);
+        if (left < top) shift = Math.max(shift, 1 - left / top);
+        if (right < bottom) shift = Math.max(shift, 1 - right / bottom);
+      }
+      if (shift) for (let i = start; i <= end; i += 4) q[i + 1] += shift;
+    }
+  }
+
   /** Shows another piece in a place of her face. */
   private wear(slot: Slot, name: LivePiece) {
     const g = this.parts[slot];
@@ -299,7 +338,7 @@ export class Skin {
     });
   }
 
-  solve(p: Pose, loose: Loose, lamp = false) {
+  solve(p: Pose, loose: Loose, lamp = false, blend?: ArmBlend) {
     const { body } = this;
     const breath = p.breath;
 
@@ -388,19 +427,29 @@ export class Skin {
       return [node.x + u * Math.cos(node.r) - over * Math.sin(node.r), node.y + u * Math.sin(node.r) + over * Math.cos(node.r) - lap];
     };
     if (this.parts.torso) {
-      // The top of the neck is a painted cut edge. Tuck only the first mesh
-      // row under the jaw, keeping the collar and shoulder sockets in place.
+      // The top of the neck is a painted cut edge. Tuck only the central neck
+      // column of the first mesh row under the jaw, keeping collars, scarves and headphones intact.
       const topY = body.torso[5];
       const neckTop = theatre ? 482 : this.who === "sheena" ? 533 : 547;
-      const overlap = this.art === "mahoro2d" ? 0 : Math.max(0, topY - neckTop);
-      put(this.parts.torso, (x, y) => trunk(x, y === topY && (!theatre || Math.abs(x - MIDDLE) < 63) ? y - overlap : y));
+      const overlap = this.art === "mahoro2d" || (this.outfit === "fawn" && this.who === "mimi")
+        ? 0
+        : Math.min(30, Math.max(0, topY - neckTop));
+      put(this.parts.torso, (x, y) => trunk(x, y === topY && Math.abs(x - MIDDLE) < (theatre ? 63 : 46) ? y - overlap : y));
     }
 
     // --- head: moves as one piece, but its surface shifts like a ball that turns
     const top = up[STEPS];
+    const [trunkNeckX, trunkNeckY] = trunk(MIDDLE, NECK);
+    const sharedChin = this.outfit !== "uniform" ? SHARED_CHIN[this.who][this.outfit] : undefined;
+    let neckSeat = this.head.meta?.chinSeat ?? 0;
+    if (sharedChin !== undefined) {
+      const headChinY = this.head.live ? this.head.live.base[5] + this.head.live.base[7] - 2 : chin;
+      const currentChinY = NECK + (headChinY - chin) * this.headScale / bodyScale;
+      neckSeat = clamp(sharedChin - currentChinY, -8, 26);
+    }
     const headR = top.r * 0.7 + p.headTilt * RAD;
-    const neckX = top.x + p.headX + p.turn * 6;
-    const neckY = top.y + p.headY + p.headNod * 6 - breath * 2 + (NECK - chin) * this.headScale / bodyScale;
+    const neckX = trunkNeckX + p.headX;
+    const neckY = trunkNeckY + p.headY + p.headNod * 6 - breath * 2 + (NECK - chin) * this.headScale / bodyScale + neckSeat;
     const headCos = Math.cos(headR);
     const headSin = Math.sin(headR);
     const onHead = (x: number, y: number): [number, number] => {
@@ -429,79 +478,54 @@ export class Skin {
     const backLength = backY + backH - backTop;
     /** The longer it is the heavier it hangs. */
     const light = clamp(440 / backLength, 0.6, 1);
-    const roomForHair = Math.max(0, GROUND - 58 - neckY);
-    const tuck = this.art === "mai" ? kneel * clamp(1 - roomForHair * bodyScale / (560 * this.headScale), 0, .85) : 0;
     if (this.parts.back) {
       put(this.parts.back, (x, y) => {
         const [sx, sy] = swing((y - backTop) / backLength, backLength, x - MIDDLE);
-        const fall = this.art === "airi" ? smooth((y - 418) / 490) : 0;
-        const [hx, hy] = onHead(x + sx * light - p.headTurn * 16 + (x - MIDDLE) * .23 * fall, y + sy * light - p.headNod * 8);
-        if (this.art === "mai") {
-          const fold = kneel * smooth((y - 495) / 590);
-          // Compress the whole free length into the lap before the tips
-          // can hit the ground, keeping the curl visible in profile.
-          const length = Math.max(0, hy - neckY);
-          return [hx - (x - MIDDLE) * fold * .19, hy - length * tuck];
-        }
+        const [hx, hy] = onHead(x + sx * light - p.headTurn * 16, y + sy * light - p.headNod * 8);
         const down = Math.max(0, hy - GROUND + 45) * kneel;
         return [hx + (x - MIDDLE) * down / 440, hy - down * 0.9];
       });
     }
     const [, , , , , frontY, , frontH] = this.head.front;
     const frontTop = 380;
-    const frontLength = frontY + frontH - frontTop;
     const lockTop = NECK - 44;
-    const lockLength = Math.max(60, frontY + frontH - lockTop);
     const ahoge = loose.ahoge * RAD;
     const onFront = (x: number, y: number, wobble = 1): [number, number] => {
       const d = dome(x, y);
       const u = x - MIDDLE;
-      let nx = x + p.headTurn * TURN * d - u * 0.05 * Math.abs(p.headTurn);
+      const chinDamp = 1 - 0.85 * smooth((y - 500) / 100);
+      let nx = x + p.headTurn * TURN * d * chinDamp - u * 0.05 * Math.abs(p.headTurn);
       const pivot = theatre ? smooth((y - 490) / (NECK - 490)) : 0;
       let ny = y + p.headNod * NOD * d * (1 - pivot * 0.72);
-      if (this.art === "mei" && y > lockTop) {
-        // Let the long side locks settle on the vest between her arms.
-        nx -= u * .39 * smooth((y - lockTop) / 255);
-      }
-      if (this.art === "airi") {
-        // A curved fringe at the temples and two free locks below the jaw.
-        const fringe = smooth((y - 194) / 190) * smooth((470 - y) / 75);
-        ny += fringe * (19 * smooth(Math.abs(u) / 125) + 4 * Math.sin(u / 19));
-        nx += u * .12 * smooth((y - 412) / 330);
-      }
-      if (this.art === "hinako") {
-        const tips = smooth((y - 276) / 220);
-        nx -= u * .086 * tips;
-        ny += 28 * smooth((y - 243) / 145) * smooth((167 - Math.abs(u)) / 87);
-      }
-      // Round the jaw locally without moving the braid, side locks or neck pivot.
-      if (this.art === "airi" && y > 472 && y < 625) {
-        const cheek = clamp(Math.abs(u) / 140);
-        ny += 26 * cheek * (1 - cheek) * smooth((y - 472) / 65) * smooth((625 - y) / 35);
-      }
       // Hair beside the cheeks is loose, the face itself is not; locks in front of the shoulders hang from the chin.
       const free = smooth((Math.abs(u) - 165) / 90);
-      if (free > 0 && y > frontTop) {
-        const [dx, dy] = swing((y - frontTop) / frontLength, frontLength, u);
-        nx += dx * free;
-        ny += dy * free;
-      }
-      if (free < 1 && y > lockTop) {
-        const [dx, dy] = swing((y - lockTop) / lockLength, lockLength, u);
-        nx += dx * (1 - free);
-        ny += dy * (1 - free);
+      const anchorY = mix(lockTop, frontTop, free);
+      if (y > anchorY) {
+        const len = Math.max(80, frontY + frontH - anchorY);
+        const [dx, dy] = swing((y - anchorY) / len, len, u);
+        const weight = .46 + .18 * smooth((y - NECK) / 220);
+        nx += dx * weight;
+        ny += dy * weight;
       }
       if (y < 104) {
-        // Whatever sticks out on top wobbles around its root.
-        const k = smooth((104 - y) / 60) * ahoge * wobble;
-        const [rx, ry] = [u, y - 104];
-        nx += rx * (Math.cos(k) - 1) - ry * Math.sin(k);
-        ny += rx * Math.sin(k) + ry * (Math.cos(k) - 1);
+        // Follow the centre of the tuft, keeping each row parallel. Turning
+        // the entire fringe about one pivot can pull its corners below the root.
+        const k = smooth((104 - y) / 60) * ahoge * wobble * .55;
+        nx += (104 - y) * Math.sin(k);
+        ny += (104 - y) * (1 - Math.cos(k));
       }
       return onHead(nx, ny);
     };
-    if (this.parts.front) put(this.parts.front, (x, y) => onFront(x, y));
-    if (this.parts.hat) put(this.parts.hat, (x, y) => onFront(x, y, body.hatSwing));
+    if (this.parts.front) {
+      put(this.parts.front, onFront);
+      this.alignFringe(this.parts.front);
+    }
+    if (this.parts.hat) {
+      const [, , , , x, y, w, h] = this.parts.hat.piece;
+      const [dx, dy, scale] = this.head.meta?.hatOffsets?.[this.outfit] ?? this.head.meta?.hatOffset ?? [0, 0, 1];
+      const cx = x + w / 2, cy = y + h / 2;
+      put(this.parts.hat, (u, v) => onFront(cx + dx + (u - cx) * scale, cy + dy + (v - cy) * scale, body.hatSwing));
+    }
     if (this.head.live) this.putLive(p, loose, put, onHead, dome);
 
     const faceDome = dome(MIDDLE, 440);
@@ -524,11 +548,15 @@ export class Skin {
 
     /** A place in front of her: goes with the head at the face, with the chest below. */
     const onBody = (x: number, y: number): [number, number] => {
-      const k = smooth((y - NECK + 40) / 90);
-      if (k === 0) return onHead(x, y);
+      const k = smooth((y - NECK) / 78);
+      if (k === 1) return trunk(x, y);
+      // Face landmarks are measured from the chin. onHead already applies
+      // the portrait scale and undoes the short body's width and height.
+      const dy = chin + (y - NECK);
+      const follow = dome(x, dy);
+      const head = onHead(x + p.headTurn * TURN * follow, dy + p.headNod * NOD * follow);
+      if (k === 0) return head;
       const chest = trunk(x, y);
-      if (k === 1) return chest;
-      const head = onHead(x, y);
       return [mix(head[0], chest[0], k), mix(head[1], chest[1], k)];
     };
     // A rigid book crosses the waist. Continue the chest plane instead of
@@ -546,89 +574,31 @@ export class Skin {
     this.carry = (x, y) => place(...inHand(x, y));
 
     // --- limbs
-    /** Bends a part that hangs straight down along two bones and an end piece. */
-    const limb = (g: Grid | undefined, x0: number, y0: number, at: Limb, len1: number, len2: number, knee: number) => {
-      const N = 22;
-      const cap = g ? Math.max(0, -g.piece[5]) : 0;
-      const whole = g ? g.piece[5] + g.piece[7] : len2;
-      const nodes: Node[] = [];
-      let x = x0;
-      let y = y0;
-      const step = whole / N;
-      const turn1 = at.r2 - at.r1;
-      const turn2 = at.r3 - at.r2;
-      const soft2 = 34;
-      for (let i = 0; i <= N; i++) {
-        const t = i * step;
-        const k1 = smooth((t - len1 + knee) / (2 * knee));
-        const k2 = smooth((t - len2 + soft2) / (2 * soft2));
-        const r = at.r1 + turn1 * k1 + turn2 * k2;
-        nodes.push({ x, y, r });
-        const s = mix(mix(at.s1, at.s2, k1), 1, k2) * step;
-        x -= Math.sin(r) * s;
-        y += Math.cos(r) * s;
-      }
-      const bend = (u: number, t: number): [number, number] => {
-        const f = clamp(t / whole, 0, 1) * N;
-        const i = Math.min(N - 1, Math.floor(f));
-        const [a, b] = [nodes[i], nodes[i + 1]];
-        const k = f - i;
-        const r = mix(a.r, b.r, k);
-        const cx = mix(a.x, b.x, k) + (t < 0 ? -Math.sin(r) * t : 0);
-        const cy = mix(a.y, b.y, k) + (t < 0 ? Math.cos(r) * Math.max(t, -cap) : 0);
-        return [cx + u * Math.cos(r), cy + u * Math.sin(r)];
-      };
-      if (g) put(g, bend);
-    };
-
-    const armLength = body.wrist + 40;
+    const projection = armProjection(wide * bodyWidth, tall);
     for (const side of ["L", "R"] as const) {
       const out = side === "L" ? -1 : 1;
       const v = (k: "a" | "e" | "w" | "k" | "x" | "y") => p[`${side}${k}`];
+      const cuff = clamp(p[`${side}cradle`]);
+      const amount = clamp(v("k") + cuff);
       // Raising an arm lifts the shoulder with it.
-      const raise = Math.sin(clamp(mix(v("a") / 180, 0.1 + 0.5 * smooth((720 - v("y")) / 160), smooth(v("k")))) * Math.PI * 0.5);
+      const raise = Math.sin(clamp(mix(v("a") / 180, 0.1 + 0.5 * smooth((720 - v("y")) / 160), amount)) * Math.PI * 0.5);
       const spread = this.art === "koito" && this.outfit === "uniform" ? 15 * (1 - raise) : 0;
       const [sx, sy] = trunk(MIDDLE + out * (body.shoulder[0] + spread - raise * 10), body.shoulder[1] - raise * 18 - breath * 3);
       const base = along(up, (body.waist - body.shoulder[1]) / chestLength).r;
       // Outwards from hanging down, as the pose counts.
-      let [upper, lower, s1, s2] = [v("a") * RAD, (v("a") + v("e")) * RAD, 1, 1];
-      if (v("k") > 0) {
-        const [tx, ty] = onBody(MIDDLE + out * v("x"), v("y"));
-        const dx = tx - sx;
-        const dy = ty - sy;
-        const d = Math.max(1, Math.hypot(dx, dy));
-        const half = armLength / 2;
-        // The elbow drops down and out; what is missing in length points at the viewer.
-        const drop = Math.sqrt(Math.max(0, half * half - (d / 2) ** 2)) * 0.86;
-        const ex = sx + dx / 2 + out * drop * 0.56;
-        const ey = sy + dy / 2 + drop * 0.82;
-        const a = Math.hypot(ex - sx, ey - sy);
-        const b = Math.hypot(tx - ex, ty - ey);
-        // A hand at the face got there in front of the body, never around the outside: that
-        // way round, the angle runs on without a jump wherever the hand goes.
-        const angle = (dx1: number, dy1: number, most: number) => {
-          const r = wrap((base - heading(dx1, dy1)) * out);
-          return r > most ? r - 2 * Math.PI : r;
-        };
-        const k = smooth(v("k"));
-        upper = mix(upper, angle(ex - sx, ey - sy, Math.PI), k);
-        lower = mix(lower, angle(tx - ex, ty - ey, 145 * RAD), k);
-        s1 = mix(s1, clamp(a / body.elbow, 0.3, 1.2), k);
-        s2 = mix(s2, clamp(b / (armLength - body.elbow), 0.45, 1.2), k);
-      }
-      const at: Limb = { r1: base - out * upper, s1, r2: base - out * lower, s2, r3: 0 };
-      at.r3 = at.r2 - out * v("w") * RAD;
+      const r1 = base - out * v("a") * RAD;
+      const r2 = r1 - out * v("e") * RAD;
+      const at: Limb = { r1, s1: 1, r2, s2: 1, r3: r2 - out * v("w") * RAD };
       const g = side === "L" ? this.parts.armL : this.parts.armR;
-      const amount = smooth(p[`${side}cradle`]);
       // Props keep their size in stage space. Invert the body's scale for
       // the two contact offsets only, leaving the cuff in local units.
       const palmX = v("x") + (lamp ? lampGrip.palmX * (1 / (wide * bodyWidth) - 1) : 0);
       const palmY = v("y") + (lamp ? lampGrip.below * (1 / tall - 1) : 0);
       const grip = amount > 0.0001 ? {
-        target: inHand(MIDDLE + out * palmX, palmY), out, base, amount: amount > 0.9999 ? 1 : amount,
-        wristTilt: v("w"), page, instrument: smooth(p.instrument)
+        target: inHand(MIDDLE + out * palmX, palmY), out, base, amount, cuff: cuff / amount,
+        outside: p[`${side}outside`] > .5, wristTilt: v("w"), page, instrument: smooth(p.instrument)
       } : undefined;
-      const arm = this.arms[side] = poseArm(sx, sy, at, body, grip);
+      const arm = this.arms[side] = poseArm(sx, sy, at, body, grip, blend?.from[side], blend?.amount, projection);
       const joint = place(arm.ex, arm.ey);
       this.pivots[side] = [place(sx, sy), joint, place(arm.wx, arm.wy)];
       // Undo the stage's lean and non-uniform scale before comparing the two
@@ -687,39 +657,50 @@ export class Skin {
         dy *= (ankle * 1.03) / d;
         d = ankle * 1.03;
       }
-      // Bent knees go outwards a little and mostly towards the viewer.
-      const bow = Math.sqrt(Math.max(0, ankle * ankle - d * d)) * (0.2 - 0.16 * kneel);
-      const nx = (dy / d) * out;
-      const ny = (-dx / d) * out;
-      const kx = dx / 2 + nx * bow;
-      const ky = dy / 2 + ny * bow;
-      const half = ankle / 2;
-      const at: Limb = {
-        r1: heading(kx, ky),
-        s1: Math.max(0.1, Math.hypot(kx, ky) / half),
-        r2: heading(dx - kx, dy - ky),
-        s2: Math.max(0.1, Math.hypot(dx - kx, dy - ky) / half),
-        r3: -out * p[`${side}t`] * RAD + (p.dangle > 0 ? -loose.legs * RAD * 0.6 * p.dangle : 0)
-      };
-      limb(side === "l" ? this.parts.legL : this.parts.legR, jx, jy, at, half, ankle, 70);
+      const g = side === "l" ? this.parts.legL : this.parts.legR;
+      if (!g) continue;
+      // Project the thigh towards the viewer. The ankle stays planted as
+      // the hip sinks, and the knee bows out along one continuous curve.
+      const bow = out * Math.sqrt(Math.max(0, ankle * ankle - d * d)) * (.18 - .14 * kneel);
+      const drop = Math.max(ankle * .1, dy);
+      // A foreshortened shin needs nearly horizontal cross-sections. Turning
+      // a whole shoe-width around a short knee arc would reverse its inside edge.
+      const full = smooth((drop - 90) / 230);
+      const toe = (-out * p[`${side}t`] - loose.legs * .6 * p.dangle) * RAD * (.25 + .75 * full);
+      put(g, (u, t) => {
+        const s = clamp(t / ankle);
+        const depth = s - kneel * .1 * Math.sin(Math.PI * s);
+        const cx = jx + dx * depth + 4 * bow * s * (1 - s);
+        const cy = jy + drop * depth;
+        const tangent = heading(dx + 4 * bow * (1 - 2 * s), drop) * full;
+        const r = mix(tangent, toe, smooth((s - .62) / .38));
+        const over = t - ankle * s;
+        const c = Math.cos(r), sn = Math.sin(r);
+        return [cx + u * c - over * sn, cy + u * sn + over * c];
+      });
     }
   }
 
   /** The layers of a face taken apart. What is further to the front goes further when she turns her head. */
   private putLive(p: Pose, loose: Loose, put: (g: Grid, bend: (x: number, y: number) => [number, number]) => void, onHead: (x: number, y: number) => [number, number], dome: (x: number, y: number) => number) {
     const { parts, live, roam } = this;
-    const lay = (slot: Slot, depth: number, bend: (x: number, y: number) => [number, number] = (x, y) => [x, y]) => {
+    const lay = (slot: Slot, depth: number, bend: (x: number, y: number) => [number, number] = (x, y) => [x, y], xDepth = depth) => {
       const g = parts[slot];
       if (!g) return;
       put(g, (x0, y0) => {
         const [x, y] = bend(x0, y0);
-        const d = dome(x, y) * depth;
+        const dm = dome(x, y);
+        // Anchor horizontal turn near the chin/jaw so the head pivots cleanly over the neck.
+        const chinAnchor = slot === "base" ? 1 - 0.90 * smooth((y - 500) / 96) : 1;
         // The far side gets narrower.
         const u = x - MIDDLE;
-        return onHead(x + p.headTurn * 50 * d - u * 0.05 * Math.abs(p.headTurn), y + p.headNod * 34 * d);
+        return onHead(
+          x + p.headTurn * 50 * dm * xDepth * chinAnchor - u * 0.05 * Math.abs(p.headTurn),
+          y + p.headNod * 34 * dm * depth
+        );
       });
     };
-    lay("base", 0.74);
+    lay("base", 0.74, undefined, 0.48);
     if (this.baseOnly) return;
     lay("blush", 0.95);
     lay("flush", 0.95);
