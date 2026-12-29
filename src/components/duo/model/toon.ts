@@ -1,4 +1,5 @@
 import { BackSide, DoubleSide, ShaderMaterial, type Texture, Vector3, Vector4 } from "three";
+import { SCHOOL_FRAGMENT, type schoolPaint } from "./school";
 
 const VERTEX = /* glsl */ `
 #include <common>
@@ -8,7 +9,16 @@ uniform float line;
 varying vec2 vPicture;
 varying vec3 vFacing;
 varying vec3 vPlace;
+#ifdef SCHOOL
+  varying vec3 vShape;
+#endif
+#ifdef USE_COLOR
+  varying vec3 vPigment;
+#endif
 void main() {
+  #ifdef USE_COLOR
+    vPigment = color.rgb;
+  #endif
   vPicture = uv;
   vPlace = position;
   #include <beginnormal_vertex>
@@ -19,11 +29,18 @@ void main() {
   vFacing = normalize(transformedNormal);
   #include <begin_vertex>
   #include <morphtarget_vertex>
+  #ifdef SCHOOL
+    vShape = transformed;
+  #endif
   #include <skinning_vertex>
   #include <project_vertex>
   #ifdef OUTLINE
     // As wide on screen wherever she stands.
     vec2 away = normalize(vFacing.xy + 1e-5) * line * gl_Position.w;
+    #ifdef SCHOOL
+      // BackSide reverses normals. Extrude towards the outside of the silhouette.
+      away *= -smoothstep(.24,.92,length(vFacing.xy));
+    #endif
     gl_Position.xy += away / vec2(projectionMatrix[1][1] / projectionMatrix[0][0], 1.0);
     gl_Position.z += 0.0006 * gl_Position.w;
   #endif
@@ -69,12 +86,14 @@ void main() {
 }`;
 
 /** Flat colours with one shadow, the way the picture was painted. */
-export function toon(picture: Texture, { shade = 1, cut = false, clear = false, outline = false, blush = false, over = false } = {}) {
+export function toon(picture: Texture, { shade = 1, cut = false, clear = false, outline = false, blush = false, over = false } = {}, school?: ReturnType<typeof schoolPaint>) {
   return new ShaderMaterial({
     vertexShader: VERTEX,
-    fragmentShader: FRAGMENT,
-    defines: { ...(cut && { CUT: "" }), ...(clear && { CLEAR: "" }), ...(outline && { OUTLINE: "" }), ...(blush && { BLUSH: "" }), ...(over && { OVER: "" }) },
+    fragmentShader: school ? SCHOOL_FRAGMENT : FRAGMENT,
+    vertexColors: school?.vertexColors ?? false,
+    defines: { ...(school && { SCHOOL: "" }), ...(cut && { CUT: "" }), ...(clear && { CLEAR: "" }), ...(outline && { OUTLINE: "" }), ...(blush && { BLUSH: "" }), ...(over && { OVER: "" }) },
     uniforms: {
+      ...school?.uniforms,
       picture: { value: picture },
       light: { value: new Vector3(-0.35, 0.5, 0.8).normalize() },
       shade: { value: shade },

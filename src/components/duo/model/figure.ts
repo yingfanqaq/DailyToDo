@@ -6,6 +6,7 @@ import type { Model } from "./asset";
 import { Fit } from "./body";
 import { SHAPES } from "./faces";
 import type { Carried } from "./moves";
+import { schoolPaint } from "./school";
 import { type Joint, Skeleton } from "./skeleton";
 import { SOLID, Springs, STRANDS } from "./springs";
 import { toon } from "./toon";
@@ -25,11 +26,13 @@ export class Figure {
   private readonly skeleton: Skeleton;
   private readonly springs: Springs;
   private readonly face: SkinnedMesh<BufferGeometry, ShaderMaterial>;
+  private irisGaze?: Vector3;
   /** What comes and goes with an outfit. */
   private readonly worn: Array<{ mesh: SkinnedMesh; wear: string[] }> = [];
   private readonly crown: Vector3;
   /** Everything that has the shapes of her face, and which is which. */
   private readonly shaped: Array<{ influence: number[]; order: number[] }> = [];
+  private readonly lap: Array<{ influence: number[]; index: number }> = [];
   private readonly materials: ShaderMaterial[] = [];
   private readonly prop: Mesh<PlaneGeometry, MeshBasicMaterial>;
   private held: Carried | null = null;
@@ -61,18 +64,25 @@ export class Figure {
       const cut = kind === "veil" || kind === "cut";
       const clear = kind === "lash";
       const over = kind === "brow";
-      const paint = toon(model.picture, { shade: kind === "face" || clear || over ? 0 : 1, cut, clear, over, blush: kind === "face" });
+      const { surface } = mesh.userData;
+      const school = figurine?.school && surface ? schoolPaint(figurine, surface) : undefined;
+      const paint = toon(model.picture, { shade: kind === "face" || clear || over ? 0 : 1, cut, clear, over, blush: kind === "face" }, school);
       if (figurine) paint.uniforms.cheek.value.set(...figurine.cheek.slice(0, 4));
       if (figurine) paint.uniforms.behind.value = figurine.cheek[4];
       mesh.material = paint;
+      if (surface === "ocular") this.irisGaze = paint.uniforms.gaze.value;
       mesh.frustumCulled = false;
       this.materials.push(paint);
       if (wear) this.worn.push({ mesh, wear });
       const names = mesh.morphTargetDictionary;
-      if (names && mesh.morphTargetInfluences) this.shaped.push({ influence: mesh.morphTargetInfluences, order: SHAPES.map((s) => names[s]) });
-      if (kind === "veil" || clear || over) continue;
-      const ink = toon(model.picture, { outline: true, cut });
-      ink.uniforms.line.value = line;
+      if (names && mesh.morphTargetInfluences) {
+        const influence = mesh.morphTargetInfluences;
+        if (names.seiza !== undefined) this.lap.push({ influence, index: names.seiza });
+        if (names.shutL !== undefined) this.shaped.push({ influence, order: SHAPES.map((s) => names[s]) });
+      }
+      if (kind === "veil" || clear || over || (school && (surface === "iris" || surface === "ocular" || surface === "lip"))) continue;
+      const ink = toon(model.picture, { outline: true, cut }, school);
+      ink.uniforms.line.value = line * (school?.lineScale ?? 1);
       this.materials.push(ink);
       const outline = new SkinnedMesh(mesh.geometry, ink);
       outline.bind(mesh.skeleton, mesh.bindMatrix);
@@ -98,8 +108,10 @@ export class Figure {
   /** Puts the actor's pose and face on the model. */
   step(actor: ModelActor, dt: number) {
     this.skeleton.solve(actor.shown);
+    for (const { influence, index } of this.lap) influence[index] = smooth(this.skeleton.kneel);
     this.springs.step(dt, actor.wind, actor.moved);
     const { weights, blush } = actor.mimic;
+    this.irisGaze?.set(weights[SHAPES.indexOf("lookX")], weights[SHAPES.indexOf("lookY")], weights[SHAPES.indexOf("pupil")]);
     for (const { influence, order } of this.shaped) order.forEach((at, i) => (influence[at] = weights[i]));
     this.face.material.uniforms.blush.value = blush;
     const { head } = this.skeleton.joints;

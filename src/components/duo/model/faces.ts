@@ -58,7 +58,7 @@ export class Mimic {
   private readonly looks: Looks;
 
   /** `own` are the faces she makes in her own way. */
-  constructor(own: Partial<Looks> = {}, private readonly roll: () => number = Math.random) {
+  constructor(own: Partial<Looks> = {}, private readonly roll: () => number = Math.random, private readonly curvedLids = false) {
     this.looks = { ...LOOKS, ...own };
   }
 
@@ -113,8 +113,9 @@ export class Mimic {
     // Lids that are on their way down already have less way to go.
     for (const side of ["L", "R"] as const) {
       const closed = clamp(at[`shut${side}`] + at[`nap${side}`]);
-      put(`shut${side}`, at[`shut${side}`] + lid * 0.55 * (1 - closed));
-      put(`nap${side}`, at[`nap${side}`] + lid * 0.45 * (1 - closed));
+      const smile = this.curvedLids ? 0 : 0.55;
+      put(`shut${side}`, at[`shut${side}`] + lid * smile * (1 - closed));
+      put(`nap${side}`, at[`nap${side}`] + lid * (1 - smile) * (1 - closed));
     }
     const eyesShut = clamp((at.shutL + at.napL + at.shutR + at.napR) / 2 + lid);
     put("half", at.half * (1 - eyesShut));

@@ -254,6 +254,10 @@ export class Director {
 
   constructor(readonly stage: Stage, private readonly roll: () => number = Math.random) {
     for (const actor of Object.values(stage.cast)) actor.self.close = stage.room ? stage.close : stage.apart;
+    const { sheena, mimi } = stage.cast;
+    if (sheena && mimi?.art === "yu") {
+      mimi.self.beside = () => sheena.name === "stand" ? stage.apart + mimi.x - sheena.x : Infinity;
+    }
   }
 
   get free() {

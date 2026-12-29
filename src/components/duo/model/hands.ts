@@ -6,6 +6,12 @@ import type { Sketch } from "./pose";
 /** Pixels of the drawings per metre, so that built and drawn figures share stage and window. */
 export const PER_METRE = 1090;
 
+/** Centre spacing in the same units as the director, including room for the pleated hems. */
+export function schoolSpacing(couple: string | undefined) {
+  if (couple === "sakura") return 0.378 * PER_METRE;
+  if (couple === "watanare") return 0.482 * PER_METRE;
+}
+
 /** Something in her hands: which hand or both, how wide (metres), and where from the palm. */
 export interface Carried {
   what: Prop;

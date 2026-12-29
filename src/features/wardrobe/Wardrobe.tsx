@@ -6,6 +6,7 @@ import { Body } from "../../components/duo/Body";
 import { coupleName, coupleOf, hasTwin, isModel, isSolo, isTheatrePair, themOf } from "../../components/duo/cast";
 import type { Expression } from "../../components/duo/Face";
 import { FigureSwitch } from "../../components/duo/FigureSwitch";
+import { schoolSpacing } from "../../components/duo/model/hands";
 import { Pair } from "../../components/duo/Girl";
 import { type Line, lineBook, linesFor, parseRuby, pauseAfter } from "../../components/duo/lines";
 import { Director } from "../../components/duo/rig/stage";
@@ -409,7 +410,7 @@ function Dressed({ couple, outfit, line }: { couple: string; outfit: string; lin
   const model = isModel(couple);
   const solo = isSolo(couple);
   const theatre = isTheatrePair(couple);
-  const apart = model ? 560 : theatre ? 820 : 640;
+  const apart = model ? schoolSpacing(couple) ?? 560 : theatre ? 820 : 640;
   const director = useMemo(() => new Director({ cast: castOf(couple), apart, close: apart }), [couple, apart]);
   const faces: { sheena?: Expression; mimi?: Expression } = line && !line.move ? { [line.who]: "beam" } : {};
   const speaking = useRef(line);

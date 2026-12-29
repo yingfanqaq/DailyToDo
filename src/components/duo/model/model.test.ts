@@ -3,8 +3,11 @@ import { COUPLES } from "../cast";
 import { MOTIONS, type MotionName } from "../rig/motions";
 import { mannerOf, type Manner, selfOf } from "../rig/manners";
 import type { Who } from "../lines";
+import { Director } from "../rig/stage";
 import { songTalks } from "../songs";
-import { SHAPES } from "./faces";
+import { ModelActor } from "./actor";
+import { Mimic, SHAPES } from "./faces";
+import { PER_METRE, schoolSpacing } from "./hands";
 import { MOVES, moveOf } from "./moves";
 import { poseOf } from "./pose";
 import { TOGETHER } from "./together";
@@ -16,6 +19,130 @@ const BUILT: [art: string, who: Who][] = [
   ...["adashima", "sakura", "watanare"].flatMap((key) => (["sheena", "mimi"] as const).map((who): [string, Who] => [COUPLES[key].girls[who].art, who]))
 ];
 const facing = (art: string, who: Who) => (art === "mahoro3d" ? 0 : who === "sheena" ? 1 : -1);
+
+it("uses separate lid curves for a blink and a laughing face", () => {
+  const eye = new Mimic({}, () => 0.75, true);
+  for (let n = 0; n < 158; n++) eye.step(0.01, "smile", { x: 0, y: 0 }, false);
+  expect(eye.weights[SHAPES.indexOf("napL")]).toBeGreaterThan(0.97);
+  expect(eye.weights[SHAPES.indexOf("shutL")]).toBe(0);
+  eye.step(1, "joy", { x: 0, y: 0 }, false);
+  expect(eye.weights[SHAPES.indexOf("napL")]).toBeLessThan(0.01);
+  expect(eye.weights[SHAPES.indexOf("shutL")]).toBeGreaterThan(0.99);
+});
+
+it("places the pelvis high at both mid-stance points and swings the opposite hand forward", () => {
+  for (const [art, who] of BUILT.filter(([name]) => waysOf(name).lap)) {
+    const person = new ModelActor(who, facing(art, who), art);
+    const walk = moveOf("walk", art);
+    const frame = (phase: number) => poseOf(walk.draw(phase * walk.length, person.self));
+    for (const support of [0.28, 0.78]) {
+      expect(frame(support).hy).toBeGreaterThan(-0.002);
+      expect(frame(support).hy - frame(support - 0.25).hy).toBeGreaterThan(0.03);
+    }
+    for (const phase of [0.09, 0.59]) {
+      const p = frame(phase);
+      expect((p.Lz - p.Rz) * (p.lz - p.rz), art).toBeLessThan(0);
+    }
+  }
+});
+
+it("preserves palm contact through all five claps after adding each actor's reactions", () => {
+  for (const [art, who] of BUILT.filter(([name]) => waysOf(name).lap)) {
+    const person = new ModelActor(who, facing(art, who), art);
+    const tempo = person.manner.tempo ?? 1;
+    for (let i = 0; i < 60; i++) person.step(1 / 30, "smile", false);
+    person.play("clap");
+    let elapsed = 0;
+    for (let beat = 0; beat < 5; beat++) {
+      const contact = 0.35 + ((1 + beat * 2) * Math.PI) / 21;
+      while (elapsed < contact) {
+        const step = Math.min(contact - elapsed, 1 / 60);
+        person.step(step / tempo, "joy", false);
+        elapsed += step;
+      }
+      const target = poseOf(moveOf("clap", art).draw(contact, person.self));
+      expect(person.shown.Lx, art).toBeCloseTo(target.Lx, 3);
+      expect(person.shown.Rx, art).toBeCloseTo(target.Rx, 3);
+    }
+  }
+});
+
+it("keeps the school pairs at the same resting distance across model views", () => {
+  expect(schoolSpacing("sakura")).toBeCloseTo(0.378 * PER_METRE);
+  expect(schoolSpacing("watanare")).toBeCloseTo(0.482 * PER_METRE);
+  for (const key of ["sakura2d", "watanare2d", "adashima", undefined]) expect(schoolSpacing(key)).toBeUndefined();
+});
+
+it("keeps each hand on its fitted arc past the skirt when walking", () => {
+  for (const [art, who] of BUILT.filter(([name]) => waysOf(name).lap)) {
+    const person = new ModelActor(who, facing(art, who), art);
+    const walk = moveOf("walk", art);
+    person.walkTo(10000, "walk");
+    for (let i = 0; i < 120; i++) {
+      person.step(walk.length / 40, "smile", false);
+      if (i < 80) continue;
+      for (const side of ["L", "R"] as const) {
+        const z = person.shown[`${side}z`];
+        const radius = person.shown[`${side}x`] + 0.525 * z * z;
+        expect(radius, art).toBeGreaterThan(art === "renako" ? 0.32 : 0.25);
+        expect(radius, art).toBeLessThan(art === "renako" ? 0.33 : 0.28);
+      }
+    }
+  }
+});
+
+it("lets Yu rest a hand on Haruka's sleeve only while they are together", () => {
+  const sheena = new ModelActor("sheena", 1, "haruka");
+  const mimi = new ModelActor("mimi", -1, "yu");
+  const apart = schoolSpacing("sakura")!;
+  const director = new Director({ cast: { sheena, mimi }, apart, close: apart });
+  const settle = () => {
+    for (let j = 0; j < 50; j++) mimi.step(0.025, "beam", false);
+  };
+  mimi.step(0, "beam", false);
+  expect(mimi.shown.Ly).toBeCloseTo(1.268, 2);
+  const close = mimi.shown.Lx;
+  mimi.x = PER_METRE * 0.02;
+  settle();
+  expect(mimi.shown.Lx - close).toBeCloseTo(0.018, 3);
+  mimi.x = PER_METRE * 0.25;
+  mimi.step(0.01, "beam", false);
+  expect(mimi.shown.Ly).toBeGreaterThan(1.25);
+  settle();
+  expect(mimi.shown.Ly).toBeLessThan(1.08);
+  mimi.x = 0;
+  settle();
+  expect(mimi.shown.Ly).toBeCloseTo(1.268, 2);
+  director.cue({ sheena: "wave" });
+  settle();
+  expect(mimi.shown.Ly).toBeLessThan(1.08);
+  expect(new ModelActor("mimi", 0, "yu").shown.Ly).toBeLessThan(1.08);
+});
+
+it("keeps each greeting on the free side and aligns the gaze of the taller pair", () => {
+  for (const [art, who] of BUILT.filter(([name]) => ["haruka", "yu", "mai", "renako"].includes(name))) {
+    const actor = new ModelActor(who, facing(art, who), art);
+    const pose = poseOf(moveOf("wave", art).draw(1.2, actor.self));
+    const outer = who === "sheena" ? pose.Ly : pose.Ry;
+    const inner = who === "sheena" ? pose.Ry : pose.Ly;
+    expect(outer, art).toBeGreaterThan(inner);
+    if (art === "mai") expect(actor.restingLook.y).toBeGreaterThan(0);
+    if (art === "renako") expect(actor.restingLook.y).toBeLessThan(0);
+  }
+});
+
+it("allows room for the skirts to spread when sitting together", () => {
+  for (const [art, who] of BUILT.filter(([name]) => waysOf(name).lap)) {
+    const to = facing(art, who);
+    const girl = new ModelActor(who, to, art);
+    const alone = new ModelActor(who, 0, art);
+    for (const motion of ["sit", "read", "sleep"] as const) {
+      const { draw } = moveOf(motion, art);
+      expect(poseOf(draw(1, girl.self)).x * to).toBeLessThan(-0.06);
+      expect(Math.abs(poseOf(draw(1, alone.self)).x)).toBe(0);
+    }
+  }
+});
 
 it("retargets distinct wrist paths to the models without relying on playback speed", () => {
   for (const name of ["wave", "sit", "sleep", "read", "study", "cocoa", "collar"] as const) {

@@ -134,9 +134,11 @@ export class Skeleton {
   private readonly thumb = new Vector3(0.5, -0.45, 0.75).normalize();
   private readonly pelvis: { frame: Matrix4 };
   private readonly body = new Quaternion();
+  private readonly knees: Partial<Record<"l" | "r", Bone>>;
 
   /** `fit` is for bodies other than the one movements are written for. */
   constructor(bones: Record<string, Bone>, readonly fit: Fit | null = null) {
+    this.knees = { l: bones.Knee_R, r: bones.Knee_L };
     const bone = (name: string) => {
       const found = bones[`ValveBipedBip01_${name}`];
       if (!found) throw new Error(`No bone ${name}`);
@@ -197,6 +199,10 @@ export class Skeleton {
       this.leg(p, s, sign);
     }
     for (const name in j) j[name as JointName].write();
+    // The patella's local halfway rotation avoids collapsing a blended ring
+    // when the calf folds back against the thigh in seiza.
+    this.knees.l?.quaternion.identity().slerp(j.lcalf.bone.quaternion, 0.5);
+    this.knees.r?.quaternion.identity().slerp(j.rcalf.bone.quaternion, 0.5);
     hips.bone.position.copy(hips.at).applyMatrix4(this.pelvis.frame);
   }
 
@@ -249,6 +255,18 @@ export class Skeleton {
 
     // The hand as it should be: fingers and palm say all.
     finger.lerp(low, 1 - clamp(v("k"))).normalize();
+    if (this.fit?.school) {
+      // Keep the wrist in a cone about the forearm, even halfway between two gestures.
+      const limit = 64 * DEG;
+      if (finger.dot(low) < Math.cos(limit)) {
+        finger.addScaledVector(low, -finger.dot(low));
+        if (finger.lengthSq() < 1e-8) finger.copy(across);
+        finger.normalize().multiplyScalar(Math.sin(limit)).addScaledVector(low, Math.cos(limit));
+      }
+      if (Math.abs(palm.dot(finger)) > 0.999 || !palm.lengthSq()) {
+        palm.copy(Math.abs(finger.z) < 0.9 ? Z : Y);
+      }
+    }
     palm.addScaledVector(finger, -palm.dot(finger)).normalize();
     a1.copy(finger).multiplyScalar(s);
     a2.copy(palm).negate();
@@ -302,9 +320,10 @@ export class Skeleton {
     // knees through the floor, so finish the bend from knee contact instead.
     const folded = smooth((this.kneel - 0.2) / 0.8);
     if (folded > 0) {
-      const drop = clamp((thigh.at.y - (p.y + 0.085) * size) / calf.rest.distanceTo(thigh.rest), 0.2, 0.64);
+      const contact = this.fit?.school ? 0.06 : 0.085;
+      const drop = clamp((thigh.at.y - (p.y + contact) * size) / calf.rest.distanceTo(thigh.rest), 0.2, 0.64);
       high.lerp(a1.set(-s * 0.045, -drop, sqrt(1 - drop * drop)).normalize().applyQuaternion(body), folded).normalize();
-      low.lerp(a1.set(s * 0.045, 0.11, -1).normalize().applyQuaternion(body), folded).normalize();
+      low.lerp(a1.set(s * 0.045, this.fit?.school ? 0.069 : 0.11, -1).normalize().applyQuaternion(body), folded).normalize();
       across.crossVectors(high, low).normalize();
     }
     const straight = (joint: Joint, way: Vector3) => {

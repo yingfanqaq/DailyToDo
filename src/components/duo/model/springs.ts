@@ -78,7 +78,8 @@ class Link {
     if (strand.skirt && up !== this.skeleton.joints.hips) {
       // A skirt with a second row of bones needs to drape over the knees before turning down.
       const front = smooth((strand.tail[2] - 0.05) / 0.1);
-      rest.lerp(w.copy(way).applyQuaternion(this.skeleton.joints.hips.turn), 0.8 * (1 - front * this.skeleton.kneel)).normalize();
+      const fold = this.skeleton.fit?.school ? 0.28 : 1;
+      rest.lerp(w.copy(way).applyQuaternion(this.skeleton.joints.hips.turn), 0.8 * (1 - fold * front * this.skeleton.kneel)).normalize();
     }
     if (this.fresh) {
       this.fresh = false;
@@ -128,6 +129,11 @@ class Link {
       v.y = 0;
       const beside = v.lengthSq() < 1e-4 ? 0 : v.angleTo(out);
       raise = Math.max(raise, need * smooth(1.5 - beside / 0.9));
+    }
+    if (this.skeleton.fit?.school) {
+      // Drape the centre pleats across the knees without fanning the side panels into a partner.
+      const front = smooth((out.z - 0.08) / 0.48);
+      raise *= 1 - this.skeleton.kneel * (0.91 - 0.775 * front);
     }
     if (raise > 0) rest.applyAxisAngle(w.crossVectors(DOWN, out).normalize(), Math.min(raise, 1.5));
   }

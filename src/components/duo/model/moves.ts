@@ -45,11 +45,13 @@ function skip(t: number, { dir }: Self): Sketch {
 
 /** On her knees, the feet under her. */
 function kneeling(t: number, me: Self): Sketch {
-  const tied = me.art === "renako";
+  const skirt = waysOf(me.art).lap;
   const pose = gestureOf(me.art ?? me.who).lap(t);
-  const lap: Arm = { x: 0.094, y: tied ? 1.105 : 1.04, z: tied ? 0.32 : 0.255, ex: 1, ey: 0, ez: -0.4, k: 1, fx: -0.25, fy: -0.12, fz: 0.96, px: -0.1, py: -1, pz: -0.2, ...EASY, hips: 1 };
+  const lap: Arm = { z: skirt?.z ?? 0.255, ex: 1, ey: 0, ez: -0.4, k: 1, fx: -0.25, fy: -0.12, fz: 0.96, px: -0.1, py: -1, pz: -0.2, ...EASY, hips: 1 };
+  if (skirt) Object.assign(lap, { ex: 0.35, ey: -0.72, ez: -0.55, fy: -0.32 });
   return {
-    hy: -0.71,
+    x: -me.to * (skirt?.clearance ?? 0),
+    hy: skirt ? -0.733 : -0.71,
     kneel: 1,
     hx: 0.008 * wave(t, 0.08),
     yaw: way(me) * 10 + 28 * (pose.turn ?? 0),
@@ -59,8 +61,8 @@ function kneeling(t: number, me: Self): Sketch {
     nr: (pose.headTilt ?? 0) + 2 * wave(t, 0.09, 0.2),
     nw: 32 * (pose.headTurn ?? 0),
     breath: 0.5 + 0.5 * wave(t, 0.22),
-    L: { ...lap, x: (pose.L?.x ?? 94) / 1000, y: (lap.y ?? 1) + (962 - (pose.L?.y ?? 962)) / 1750 },
-    R: { ...lap, x: (pose.R?.x ?? 91) / 1000, y: (lap.y ?? 1) + (968 - (pose.R?.y ?? 968)) / 1750 },
+    L: { ...lap, x: (pose.L?.x ?? 94) / 1000, y: skirt?.left ?? 1.04 + (962 - (pose.L?.y ?? 962)) / 1750 },
+    R: { ...lap, x: (pose.R?.x ?? 91) / 1000, y: skirt?.right ?? 1.04 + (968 - (pose.R?.y ?? 968)) / 1750 },
     legs: { x: -0.015, y: 0.035, z: -0.34, p: 154, k: -0.05 }
   };
 }
@@ -88,6 +90,27 @@ const nod = (t: number, at: number, depth = 11) => depth * beats(t, at, at + 0.5
 
 /** The same cues as on paper, with actual wrist targets and palms for the models. */
 function hello(t: number, me: Self): Sketch {
+  // Leave the space between the girls free. Wave on the outside, with the
+  // other arm resting against the blouse or holding the edge of a lapel.
+  const base = stand(t, me);
+  const k = hold(t, 2.8, 0.53, 0.48);
+  const waveAt = (L: Arm, R: Arm, tilt: number, nod: number) =>
+    between(base, { ...base, bw: 0, nw: 0, nr: tilt, np: nod, gaze: 0.2, L, R }, k);
+  const heart = { ...HEART, x: 0.084, y: 1.327, z: 0.263, ex: 0.4, ez: -0.6 };
+  switch (me.art) {
+    case "haruka":
+      return waveAt({ ...RAISED, x: 0.285, y: 1.49, z: 0.25, fx: 0.22 * wave(t, 1.32), i: 0.08 }, heart, 5, 2 + 8 * beats(t, 0.4, 1.25, 1));
+    case "yu":
+      return waveAt({ ...heart, y: 1.22, fx: -0.85, fy: -0.25 }, {
+        ...RAISED, x: 0.299 + 0.025 * wave(t, 1.67), y: 1.504 + 0.01 * wave(t, 0.91), z: 0.25,
+        ex: 0.505, ey: -1, ez: -0.28, fx: 0.37 * wave(t, 1.67, 0.09), fz: 0.15,
+        i: 0.085, m: 0.126, o: 0.188, t: 0.24, spread: 0.37
+      }, -4, -2);
+    case "mai":
+      return waveAt({ ...RAISED, x: 0.335, y: 1.554, fx: 0.19 + 0.23 * wave(t, 0.94), spread: 0.36 }, { ...heart, y: 1.18, z: 0.238, fx: -0.96, fy: -0.2 }, 3.5, 1.8);
+    case "renako":
+      return waveAt({ ...heart, x: 0.069, z: 0.32, i: 0.48, m: 0.56, o: 0.67 }, { ...RAISED, x: 0.249, y: 1.513 + 0.018 * wave(t, 2), z: 0.29, fx: 0.46 * wave(t, 2.06), spread: 0.7 }, 4, -2);
+  }
   const pose = gestureOf(me.art ?? me.who).hello(t);
   const hand = (arm: typeof pose.L): Arm => {
     if (!arm || arm.z === -1) return SIDE;
@@ -101,7 +124,7 @@ function hello(t: number, me: Self): Sketch {
       z: 0.18, fx: Math.sin(palm), fy: -Math.cos(palm), fz: 0.08, spread: 0.35
     };
   };
-  return on(stand(t, me), {
+  return on(base, {
     L: hand(pose.L), R: hand(pose.R), hx: (pose.hipX ?? 0) / 900, hy: -0.012 - (pose.hipY ?? 0) / 900,
     y: -(pose.y ?? 0) / 1000, bw: (pose.turn ?? 0) * 25, br: pose.bend ?? 0, nr: pose.headTilt ?? 0,
     np: 24 * (pose.headNod ?? 0), nw: 37 * (pose.headTurn ?? 0),
@@ -338,6 +361,18 @@ export const MOVES: Partial<Record<MotionName, Move>> = {
       const k = hold(t, 2.2, 0.35, 0.45);
       const apart = 0.5 + 0.5 * Math.cos((t - 0.35) * 21);
       const hand: Arm = { x: 0.035 + 0.09 * apart, y: 1.36, z: 0.25, ex: 1, ey: -0.6, ez: -0.2, k: 1, fx: -0.05, fy: 0.85, fz: 0.5, px: -1, py: 0, pz: 0, ...FLAT, i: 0.1, m: 0.1, o: 0.14 };
+      if (waysOf(me.art).lap) {
+        // Contact is set by the thickness of the palms, including in solo mode.
+        const contact = me.art === "mai" ? 0.033 : me.art === "renako" ? 0.034 : 0.036;
+        hand.x = contact + 0.09 * apart;
+        hand.ex = 0.35;
+        hand.ey = -1;
+        hand.ez = -0.48;
+        hand.i = 0.09;
+        hand.m = 0.125;
+        hand.o = 0.185;
+        hand.t = 0.21;
+      }
       return on(between(stand(t, me), { ...stand(t, me), L: hand, R: hand }, k), { np: 3 * k + 3 * apart * k, nr: 5 * Math.sin(t * 3.4) * k, hy: -0.012 - 0.012 * apart * k });
     }
   },

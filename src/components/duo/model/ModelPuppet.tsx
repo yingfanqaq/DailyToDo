@@ -43,7 +43,7 @@ export default function ModelPuppet({ actor, expression, talking = false, scale,
   const [failed, setFailed] = useState(false);
   const still = useRef<(() => void) | null>(null);
 
-  useGaze(eyes, { x: actor.self.to * 0.8, y: 0 }, (x, y) => {
+  useGaze(eyes, actor.restingLook, (x, y) => {
     actor.look = { x, y };
   });
 

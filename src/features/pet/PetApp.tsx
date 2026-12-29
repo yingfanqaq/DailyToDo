@@ -10,6 +10,7 @@ import { SpokenLine } from "../../components/duo/SpokenLine";
 import { useCouple, useMoment, useOutfit } from "../../components/duo/useOutfit";
 import { baseOf, girlOf, isModel, isSolo, isTheatrePair, placed, placesOf } from "../../components/duo/cast";
 import { useFigureSwitch } from "../../components/duo/FigureSwitch";
+import { schoolSpacing } from "../../components/duo/model/hands";
 import { movesFor } from "../../components/duo/rig/cues";
 import type { MotionName } from "../../components/duo/rig/motions";
 import { Director } from "../../components/duo/rig/stage";
@@ -86,12 +87,15 @@ function makeTroupe(couple: string, who: Who[]) {
   const { margin, scale } = fitOf(couple);
   const mid = window.innerWidth / 2;
   const right = window.innerWidth - margin;
-  const home: Record<Who, number> = { sheena: two ? mid - APART / 2 : mid, mimi: two ? mid + APART / 2 : mid };
+  const pair = two && isModel(couple) ? schoolSpacing(couple) : undefined;
+  const apart = pair ?? APART / scale;
+  const half = two ? apart * scale / 2 : 0;
+  const home: Record<Who, number> = { sheena: mid - half, mimi: mid + half };
   const cast = castOf(couple, who);
   const walk = { sheena: motionValue(0), mimi: motionValue(0) };
   const reach = (w: Who): [number, number] => [(margin - home[w]) / scale, (right - home[w]) / scale];
-  const close = isModel(couple) ? 500 : isTheatrePair(couple) ? 710 : 610;
-  return { cast, home, walk, director: new Director({ cast, room: { sheena: reach("sheena"), mimi: reach("mimi") }, apart: APART / scale, close }) };
+  const close = pair ?? (isModel(couple) ? 500 : isTheatrePair(couple) ? 710 : 610);
+  return { cast, home, walk, director: new Director({ cast, room: { sheena: reach("sheena"), mimi: reach("mimi") }, apart, close }) };
 }
 
 /** What is in the bubble: a passing remark, a question of their own, or the whole panel. */

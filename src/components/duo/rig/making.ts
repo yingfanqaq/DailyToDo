@@ -15,6 +15,8 @@ export interface Self {
   to: -1 | 0 | 1;
   /** Distance between their centres when performing a close scene. */
   close?: number;
+  /** Current distance to a resting partner, for gestures which need contact. */
+  beside?: () => number;
   /** Which way she walks. */
   dir: -1 | 1;
   /** How big her movements are: 0 as small as シーナ's, 1 as big as ミミ's. */

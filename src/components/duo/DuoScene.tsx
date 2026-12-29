@@ -11,6 +11,7 @@ import { MARKS } from "./marks";
 import { movesFor } from "./rig/cues";
 import type { MotionName } from "./rig/motions";
 import { PER_METRE } from "./model/moves";
+import { schoolSpacing } from "./model/hands";
 import { GROUND } from "./rig/skin";
 import { Director } from "./rig/stage";
 import { castOf, layered } from "./rig/troupe";
@@ -36,7 +37,14 @@ type Close = typeof CLOSE;
 /** The whole picture, as seen from someone at `x`. */
 const closeView = ({ metre, floor }: Close, x: number): [number, number, number, number] => [-x / metre, floor - 0.01, (300 - x) / metre, floor + 240 / metre];
 const viewsOf = (c: Close) => ({ sheena: closeView(c, c.at.sheena), mimi: closeView(c, c.at.mimi) });
-const VIEWS = { one: viewsOf(CLOSE), two: viewsOf(CLOSE_TWO) };
+function framing(couple: string | undefined, solo: boolean) {
+  const distance = schoolSpacing(couple);
+  if (!distance) return solo ? CLOSE : CLOSE_TWO;
+  const metre = 275;
+  const half = distance * metre / (2 * PER_METRE);
+  const eyes = couple === "sakura" ? 1.405 : 1.474;
+  return { metre, eyes, floor: eyes - 0.565, at: { sheena: 150 - half, mimi: 150 + half } };
+}
 
 const LINE_MS = 4400;
 
@@ -73,12 +81,13 @@ export function DuoScene({ mood, moment, outfit, trigger, onSay, onPat }: {
   const model = isModel(couple);
   const solo = isSolo(couple);
   const little = isTheatrePair(couple);
-  const near = solo ? CLOSE : CLOSE_TWO;
+  const near = useMemo(() => framing(couple, solo), [couple, solo]);
+  const views = useMemo(() => viewsOf(near), [near]);
   const director = useMemo(() => {
-    const apart = model ? ((CLOSE_TWO.at.mimi - CLOSE_TWO.at.sheena) / CLOSE_TWO.metre) * PER_METRE :
+    const apart = model ? ((near.at.mimi - near.at.sheena) / near.metre) * PER_METRE :
       little ? (LITTLE.x.mimi - LITTLE.x.sheena) / LITTLE.scale : 490;
     return new Director({ cast: castOf(couple), apart, close: apart });
-  }, [couple, little, model]);
+  }, [couple, little, model, near]);
   const { sheena, mimi } = director.stage.cast;
   const [, setMotions] = useState(0);
 
@@ -275,7 +284,7 @@ export function DuoScene({ mood, moment, outfit, trigger, onSay, onPat }: {
             [place.x, little ? LITTLE.feet : place.y + (GROUND - 430) * place.scale, place.scale];
           return (
             <div key={who} className="absolute h-0 w-0" style={{ left: (x / 300) * width, top: (feet / 300) * width }}>
-              <Body actor={actor} couple={couple} outfit={outfit} expression={faces[who] ?? actor.face ?? MOOD_FACES[mood][who]} talking={speaker === who} scale={(scale / 300) * width} view={(solo ? VIEWS.one : VIEWS.two)[who]} />
+              <Body actor={actor} couple={couple} outfit={outfit} expression={faces[who] ?? actor.face ?? MOOD_FACES[mood][who]} talking={speaker === who} scale={(scale / 300) * width} view={views[who]} />
             </div>
           );
         })}

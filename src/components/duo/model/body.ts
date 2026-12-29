@@ -1,4 +1,5 @@
 import { Vector3 } from "three";
+import type { SchoolRole } from "./school";
 import type { JointName } from "./skeleton";
 
 type Point = [x: number, y: number, z: number];
@@ -36,6 +37,8 @@ export interface Build {
 
 /** What comes along with a model. */
 export interface Figurine extends Build {
+  school?: SchoolRole;
+  knee?: number;
   strands: Strand[];
   solid: Block[];
   /** The middle of her cheek in the model's own space, how large it is, and what is behind it. */
@@ -62,13 +65,15 @@ function along(from: number[], to: number[], value: number) {
 
 /** Brings places from the body they were written for to the same places on another one. */
 export class Fit {
+  readonly school: boolean;
   /** How long her legs and her arms are against the written ones. */
   readonly legs: number;
   readonly arms: number;
   private readonly ys: [number[], number[]];
   private readonly xs: [number[], number[]];
 
-  constructor(private readonly own: Build) {
+  constructor(private readonly own: Build & Pick<Figurine, "school">) {
+    this.school = !!own.school;
     const w = WRITTEN;
     this.legs = own.hip / w.hip;
     this.arms = own.arm / w.arm;

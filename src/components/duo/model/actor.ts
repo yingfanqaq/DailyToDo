@@ -6,7 +6,7 @@ import { GROUND } from "../rig/skin";
 import { Mimic } from "./faces";
 import { type Move, moveOf, PER_METRE } from "./moves";
 import { type Pose, POSE_KEYS, type PoseKey, poseOf, REST } from "./pose";
-import { waysOf } from "./ways";
+import { reachesSleeve, waysOf } from "./ways";
 
 /** Someone who was built instead of drawn. Knows her pose and her face; `Figure` puts them on the model. */
 export class ModelActor extends Performer<Move> {
@@ -15,6 +15,7 @@ export class ModelActor extends Performer<Move> {
   tall = 1.93;
   /** Where her eyes are when she stands. */
   readonly eyeline: number;
+  readonly restingLook: { x: number; y: number };
   /** What pushes hair and clothes about, in metres a second. */
   readonly wind = { x: 0, y: 0 };
   /** How far she has walked since the last frame, in metres. */
@@ -22,12 +23,21 @@ export class ModelActor extends Performer<Move> {
 
   private readonly target: Pose = { ...REST };
   private readonly pose = new Takeover<PoseKey>(POSE_KEYS, REST);
+  private readonly school: boolean;
+  private reaching = false;
 
   constructor(who: Who, to: -1 | 0 | 1, art: string) {
     super(who, to, art, mannerOf(art, who), (name) => moveOf(name, art));
     const { looks, eyes } = waysOf(art);
-    this.mimic = new Mimic(looks);
+    this.school = ["haruka", "yu", "mai", "renako"].includes(art);
+    this.mimic = new Mimic(looks, Math.random, this.school);
     this.eyeline = eyes;
+    this.restingLook = { x: to * 0.8, y: to ? (art === "mai" ? 0.29 : art === "renako" ? -0.32 : 0) : 0 };
+    if (this.school) {
+      // The first paint is also the only paint when motion is reduced.
+      this.look = { ...this.restingLook };
+      poseOf(this.motion.draw(this.t, this.self), this.pose.shown);
+    }
   }
 
   get shown(): Pose {
@@ -55,6 +65,11 @@ export class ModelActor extends Performer<Move> {
     this.moved = (this.x - from) / PER_METRE;
     const { target, seen, wind } = this;
     poseOf(this.motion.draw(this.t, this.self), target);
+    if (this.art === "yu" && this.name === "stand") {
+      const reaching = reachesSleeve(this.self);
+      if (this.reaching !== reaching) this.fresh = true;
+      this.reaching = reaching;
+    }
     const reaction = this.reaction;
     if (reaction) {
       const { shift = 0, turn = 0, nod = 0, tilt = 0, left = 0, right = 0 } = reaction;
@@ -64,7 +79,9 @@ export class ModelActor extends Performer<Move> {
       if (this.name !== "hold" && this.name !== "hug" && !this.motion.front) {
         target.hx += shift / 1000;
         target.br -= 0.16 * shift;
-        if (!this.motion.carried) {
+        // Keep the fitted clearance from the skirt and between clapping palms.
+        const fitted = this.school && (this.name === "walk" || this.name === "clap");
+        if (!this.motion.carried && !fitted) {
           target.Lx += left / 480;
           target.Rx += right / 480;
           target.Lex += left / 60;

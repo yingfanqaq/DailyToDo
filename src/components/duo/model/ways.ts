@@ -4,15 +4,21 @@ import type { MotionName } from "../rig/motions";
 import { clamp, curve, smooth, wave } from "../rig/pose";
 import type { Looks } from "./faces";
 import { walking } from "./going";
-import { type Arm, FLAT, FOLDED, HIP, type Move, SIDE } from "./hands";
+import { type Arm, FOLDED, HIP, type Move, PER_METRE, SIDE } from "./hands";
 import { on, type Sketch } from "./pose";
 
 export interface Ways {
   /** How high her eyes are, in metres. */
   eyes: number;
+  /** Height of the wrists on the folded skirt, and the extra space for half of the hem. */
+  lap?: { left: number; right: number; z: number; clearance: number };
   stance: (t: number, me: Self) => Sketch;
   looks?: Partial<Looks>;
   moves?: Partial<Record<MotionName, Move>>;
+}
+
+export function reachesSleeve(me: Self) {
+  return me.art === "yu" && me.to !== 0 && (me.beside?.() ?? me.close ?? 0) < 0.408 * PER_METRE;
 }
 
 /** On a stage even when nothing happens: weight on one leg, slowly over to the other. */
@@ -112,8 +118,18 @@ const WAYS: Record<string, Ways> = {
 
   // Looks after everyone, hands folded, always a little turned towards 优.
   haruka: {
-    eyes: 1.54,
-    stance: (t, me) => rest(t, { hz: 0.09, sway: 0.5 }, { bw: 5 * me.to, nw: 9 * me.to, nr: 4 * me.to + 1.5 * wave(t, 0.08), np: 3, L: { ...FOLDED, y: 1.12 }, R: { ...FOLDED, y: 1.1, x: 0.03, z: 0.27 }, legs: { x: -0.034, t: -2 } }),
+    eyes: 1.41043,
+    lap: { left: 1.097, right: 1.089, z: 0.295, clearance: 0.065 },
+    stance: (t, { to }) => {
+      const folded = { ...FOLDED, ex: 0.68, ey: -1, ez: -0.66, fy: -0.52, fx: -0.9, fz: 0.04, k: 0.92, i: 0.12, m: 0.18, o: 0.25 };
+      return rest(t, { hz: 0.09, sway: to ? 0.088 : 0.16, hip: -0.46 }, {
+        breath: 0.5 + (to ? 0.2 : 0.5) * wave(t, 0.24),
+        hy: -0.004, bw: 9 * to, br: 4 * to, nw: 5 * to, nr: 3 * to + wave(t, 0.08), np: 3, gaze: 0.42,
+        L: { ...folded, x: 0.055, y: 1.186, z: 0.28 },
+        R: { ...folded, x: 0.056, y: 1.164, z: 0.25, fy: -0.44 },
+        legs: { x: -0.023, t: 3 }, r: { z: 0.062, p: 5, t: -7 }
+      });
+    },
     looks: {
       smile: { shape: { smile: 0.8, browSad: 0.15 }, blush: 0.5 },
       beam: { shape: { smile: 0.7, laugh: 0.45, browHigh: 0.35 }, blush: 0.7 },
@@ -121,14 +137,25 @@ const WAYS: Record<string, Ways> = {
       worried: { shape: { browSad: 1, upset: 0.5, half: 0.15 }, blush: 0.4 },
       pout: { shape: { browCross: 0.45, browSad: 0.3, upset: 0.9 }, blush: 0.9, look: [-0.5, 0.2] }
     },
-    moves: { walk: walking({ length: 1.04, reach: 0.135, lift: 0.055, bounce: 0.8, sway: 1.2, lean: 1.5, nod: 2, carry: (t) => ({ L: { ...FOLDED, y: 1.12 + 0.006 * wave(t, 1.9) }, R: { ...FOLDED, y: 1.1 + 0.006 * wave(t, 1.9), x: 0.03, z: 0.27 } }) }) }
+    moves: { walk: walking({ length: 1.04, reach: 0.135, lift: 0.052, legScale: 0.826, wristRadius: 0.256, swing: 0.61, sway: 1.2, lean: 1.5, nod: 2 }) }
   },
   // Never both feet on the ground for long.
   yu: {
-    eyes: 1.5,
-    stance: (t) => {
-      const up = Math.abs(wave(t, 0.72)) * smooth(wave(t, 0.11) * 3 + 0.5);
-      return rest(t, { hz: 0.19, sway: 0.8, deep: 0.3 }, { y: 0.016 * up, hy: -0.012 - 0.018 * (1 - up), np: -2, nr: 5 * wave(t, 0.19, 0.1), arms: { ...SIDE, x: 0.4 + 0.03 * up, y: 1.1 + 0.05 * up, z: 0.06, fx: 0.85, fy: -0.35, ...FLAT }, legs: { x: -0.005, t: 13, p: 20 * up } });
+    eyes: 1.39001,
+    lap: { left: 1.089, right: 1.085, z: 0.295, clearance: 0.065 },
+    stance: (t, me) => {
+      const near = reachesSleeve(me);
+      const gap = near && me.close ? ((me.beside?.() ?? me.close) - me.close) / PER_METRE : 0;
+      const swing = wave(t, 0.32);
+      const loose = { ...SIDE, x: 0.226 + 0.006 * swing, y: 0.978, z: 0.078 + 0.026 * swing,
+        ex: 0.11, ey: -0.34, ez: -1, fx: 0.09, fy: -1, fz: 0.14, k: 0.92, px: -1, py: -0.07, pz: -0.28 };
+      return rest(t, { hz: 0.19, sway: near ? 0.06 : 0.15, hip: -0.48 }, {
+        breath: 0.5 + (near ? 0.275 : 0.5) * wave(t, 0.3),
+        hy: -0.003, br: 5 * me.to, bw: 5 * me.to, np: -3, nr: 3 * me.to + 1.5 * swing, nw: 6 * me.to, gaze: 0.44,
+        [inner(me)]: near ? { x: 0.192 + 0.9 * gap, y: 1.268, z: 0.228, ex: 0.06, ey: -1, ez: -0.6, k: 1,
+          fx: 0.89, fy: -0.32, fz: 0.11, px: 0, py: -0.92, pz: -0.44, i: 0.23, m: 0.28, o: 0.35, t: 0.31 } : loose,
+        [outer(me)]: loose, legs: { x: -0.01, t: 4, p: 0 }, l: { p: 0, z: 0 }, r: { x: 0.005, p: 0, t: 3, z: -0.021 }
+      });
     },
     looks: {
       smile: { shape: { smile: 0.7, laugh: 0.3, browHigh: 0.4 }, blush: 0.55 },
@@ -138,13 +165,20 @@ const WAYS: Record<string, Ways> = {
       pout: { shape: { browCross: 0.8, upset: 1.2, wide: 0.2 }, blush: 1.1 },
       surprise: { shape: { wide: 1.1, browHigh: 1.1, wow: 0.8, pupil: 0.5 }, blush: 0.5 }
     },
-    moves: { walk: walking({ length: 0.74, reach: 0.15, lift: 0.12, bounce: 2, swing: 1.5, sway: 2, lean: 4, nod: -3 }) }
+    moves: { walk: walking({ length: 0.84, reach: 0.15, lift: 0.077, legScale: 0.815, wristRadius: 0.274, swing: 0.96, sway: 1.38, lean: 2.2, nod: -2 }) }
   },
 
   // Every street is a runway.
   mai: {
-    eyes: 1.6,
-    stance: (t, me) => rest(t, { hz: 0.06, sway: 0.18, hip: -0.8 * sideOf(me) }, { bw: 5 * me.to, nw: 6 * me.to, nr: 3.5 * me.to + 1.5 * wave(t, 0.08), np: -2, bp: -2, [outer(me)]: HIP, [inner(me)]: { ...SIDE, x: 0.33 }, [me.to < 0 ? "l" : "r"]: { z: 0.06, x: 0.02, t: 16, p: 4 } }),
+    eyes: 1.53118,
+    lap: { left: 1.093, right: 1.109, z: 0.295, clearance: 0.066 },
+    stance: (t, me) => rest(t, { hz: 0.06, sway: 0.14, hip: -0.78 * sideOf(me) }, {
+      hy: -0.003, bw: 7 * me.to, br: 4 * me.to, nw: 7 * me.to, nr: 3 * me.to + wave(t, 0.08),
+      np: 2 + 4 * Math.abs(me.to), bp: -1, gaze: 0.4,
+      [outer(me)]: { ...HIP, x: 0.164, y: 1.15, z: 0.06, ex: 0.61, ey: -0.35, ez: -0.78, fx: -0.21, fy: -0.61, fz: 0.77, px: -1, py: 0.1, pz: -0.23, i: 0.12, m: 0.17, o: 0.22 },
+      [inner(me)]: { ...SIDE, x: 0.282, y: 0.956, z: 0.145, fx: 0.115, fy: -1, fz: 0.18, k: 0.92, ex: 0.15, ez: -0.9 },
+      legs: { x: -0.014, t: 6 }, [me.to < 0 ? "l" : "r"]: { z: 0.088, x: -0.009, t: 12, p: 6 }
+    }),
     looks: {
       smile: { shape: { smile: 0.85, half: 0.18, browLow: 0.15 }, blush: 0.35 },
       beam: { shape: { smile: 0.9, laugh: 0.35, browHigh: 0.35 }, blush: 0.5 },
@@ -153,12 +187,23 @@ const WAYS: Record<string, Ways> = {
       pout: { shape: { browLow: 0.6, browCross: 0.4, upset: 0.7, half: 0.3 }, blush: 0.6, look: [0.6, 0.1] },
       surprise: { shape: { wide: 0.7, browHigh: 0.9, o: 0.5 }, blush: 0.5 }
     },
-    moves: { walk: walking({ length: 1.06, reach: 0.2, lift: 0.07, bounce: 0.8, swing: 1, hips: 2, sway: 1.2, lean: -1, nod: -3 }) }
+    moves: { walk: walking({ length: 1.06, reach: 0.18, lift: 0.057, legScale: 0.9, wristRadius: 0.274, swing: 0.81, hips: 1.2, sway: 1.12, lean: -1, nod: -1.5 }) }
   },
   // Playing a cheerful girl at full strain; the battery is at four percent.
   renako: {
-    eyes: 1.51,
-    stance: (t, me) => rest(t, { hz: 0.3, sway: 0.25, deep: 0.42 }, { hy: -0.016, bp: 2, np: 3, nw: 14 * wave(t, 0.13) - 4 * me.to, nr: 2 * wave(t, 0.21), L: { ...CLASPED, x: 0.02 + 0.006 * wave(t, 1.1) }, R: { ...CLASPED, y: 1.27, x: 0.025 + 0.006 * wave(t, 1.1, 0.5) }, legs: { x: -0.034, t: -7 } }),
+    eyes: 1.40567,
+    lap: { left: 1.125, right: 1.122, z: 0.375, clearance: 0.078 },
+    stance: (t, me) => {
+      const grip = { ...CLASPED, ex: 0.53, ey: -1, ez: -0.59, fx: -0.65, fy: 0.86, fz: 0.08, px: -0.33, i: 0.23, m: 0.33, o: 0.38 };
+      const lift = 0.004 * wave(t, 0.44);
+      return rest(t, { hz: 0.21, hip: 0.44, sway: 0.22, deep: 0.36 }, {
+        hy: -0.004, bp: 2, br: 2 * me.to, bw: 6 * me.to, np: -1 - 7 * Math.abs(me.to),
+        nw: 7 * me.to + 2.5 * wave(t, 0.13), nr: 4 * me.to + 1.4 * wave(t, 0.21), gaze: 0.41,
+        L: { ...grip, x: 0.041, y: 1.31 + lift, z: 0.263, fy: 0.69, fz: 0.14 },
+        R: { ...grip, x: 0.041, y: 1.333 + lift, z: 0.203, pz: 0.75, fx: -0.58 },
+        legs: { x: -0.022, t: -5 }, l: { z: 0.053, p: 5, k: -0.04 }
+      });
+    },
     looks: {
       smile: { shape: { smile: 0.75, browSad: 0.6, laugh: 0.12 }, blush: 0.6 },
       beam: { shape: { laugh: 0.75, browSad: 0.75 }, blush: 0.8 },
@@ -170,7 +215,7 @@ const WAYS: Record<string, Ways> = {
       surprise: { shape: { wide: 1.2, browHigh: 1, pupil: 1, wow: 0.9 }, blush: 0.9 }
     },
     // Small quick steps, and one eye on every exit.
-    moves: { walk: walking({ length: 0.62, reach: 0.095, lift: 0.055, hips: 0.5, sway: 0.7, lean: 6, nod: 4, carry: (t, { dir }) => ({ nw: -dir * 20 + 26 * wave(t, 1 / 1.24), L: CLASPED, R: { ...CLASPED, y: 1.27 } }) }) }
+    moves: { walk: walking({ length: 0.85, reach: 0.112, lift: 0.051, legScale: 0.815, wristRadius: 0.326, swing: 0.68, hips: 0.64, sway: 0.88, lean: 3.2, nod: 3, carry: (t, { dir }) => ({ nw: -dir * 21 + 14 * wave(t, 1 / 1.7) }) }) }
   }
 };
 
