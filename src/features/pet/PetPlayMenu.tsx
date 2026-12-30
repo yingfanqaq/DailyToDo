@@ -23,6 +23,20 @@ const tile = "flex items-center justify-center gap-1.5 rounded-row bg-subtle py-
 
 export function PetPlayMenu({ name, greeting, style, onChoose, onReact, onClose, onImprovise, expressions, onExpression, generating }: Props) {
   const [playing, setPlaying] = useState(false);
+  const [tab, setTab] = useState(0);
+  const groups = style.menuGroups?.length
+    ? style.menuGroups
+    : style.menu.length > 5
+      ? Array.from({ length: Math.ceil(style.menu.length / 5) }, (_, i) => ({
+          label: `${i + 1}/${Math.ceil(style.menu.length / 5)}`,
+          items: style.menu.slice(i * 5, (i + 1) * 5)
+        }))
+      : null;
+  const activeTab = groups ? Math.min(tab, groups.length - 1) : 0;
+  const visibleMenu = groups ? groups[activeTab].items : style.menu;
+  useEffect(() => {
+    setTab(0);
+  }, [style]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -42,11 +56,27 @@ export function PetPlayMenu({ name, greeting, style, onChoose, onReact, onClose,
       </header>
       {playing ? <Janken style={style} name={name} onReact={onReact} /> : (
         <>
-          <div className={`grid gap-1.5 ${style.menu.length === 3 ? "grid-cols-2" : "grid-cols-3"}`}>
+          {groups && (
+            <div role="tablist" aria-label="动作分类" className="flex items-center gap-1">
+              {groups.map((group, index) => (
+                <button
+                  key={group.label}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === index}
+                  onClick={() => setTab(index)}
+                  className={`flex-1 rounded-full py-1 text-[11px] font-semibold transition ${activeTab === index ? "bg-sage text-white" : "bg-subtle text-ink-muted hover:bg-sage-soft hover:text-ink"}`}
+                >
+                  {group.label}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className={`grid gap-1.5 ${visibleMenu.length === 3 ? "grid-cols-2" : "grid-cols-3"}`}>
             <button type="button" disabled={generating} className={`${tile} bg-sage-soft`} onClick={() => setPlaying(true)}>
               <span aria-hidden className="text-base">✊</span>猜拳
             </button>
-            {style.menu.map((move) => (
+            {visibleMenu.map((move) => (
               <button key={move} type="button" className={tile} onClick={() => onChoose(move)}>
                 <span aria-hidden className="text-base">{activities[move][0]}</span>{move === "wave" && greeting ? greeting : activities[move][1]}
               </button>

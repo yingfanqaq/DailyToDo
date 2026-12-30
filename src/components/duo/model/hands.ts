@@ -49,7 +49,7 @@ export const FOLDED: Arm = { x: 0.055, y: 1.13, z: 0.255, ex: 1, ey: -0.1, ez: -
 /** On her hip. */
 export const HIP: Arm = { x: 0.185, y: 1.2, z: 0.045, ex: 1, ey: 0.1, ez: -0.35, k: 1, fx: -0.5, fy: -0.35, fz: 0.75, px: -0.85, py: -0.1, pz: -0.55, i: 0.2, m: 0.25, o: 0.3, t: 0.1, hips: 0.7 };
 /** Up beside her head, palm to the front. */
-export const RAISED: Arm = { x: 0.34, y: 1.62, z: 0.14, ex: 0.8, ey: -1, ez: -0.1, k: 1, fx: 0.12, fy: 1, fz: 0.05, px: 0, py: 0, pz: 1, ...FLAT, spread: 0.6 };
+export const RAISED: Arm = { x: 0.34, y: 1.62, z: 0.14, ex: 0.8, ey: -1, ez: -0.1, k: 0.62, fx: 0.12, fy: 1, fz: 0.05, px: 0, py: 0, pz: 1, ...FLAT, spread: 0.6 };
 /** At her chest, over the ribbon. */
 export const HEART: Arm = { x: 0.06, y: 1.36, z: 0.24, ex: 0.9, ey: -0.7, ez: -0.2, k: 1, fx: -0.75, fy: 0.6, fz: 0.1, px: -0.1, py: 0, pz: -1, ...EASY };
 /** A finger to her chin. */

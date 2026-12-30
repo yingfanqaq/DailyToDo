@@ -207,3 +207,57 @@ it("stands and smiles like herself", () => {
   expect(new Set(girls.map(({ me, ways }) => JSON.stringify(poseOf(ways.stance(1.3, me))))).size).toBe(girls.length);
   expect(new Set(girls.map(({ ways }) => JSON.stringify(ways.looks))).size).toBe(girls.length);
 });
+
+it("gives mahoro3d 10 smooth cute moves and fixes old wrist teleports", () => {
+  const me = selfOf(mannerOf("mahoro3d", "mimi"), "mimi", 0, "mahoro3d");
+  const kanoNew: MotionName[] = ["twintail", "blowkiss", "bigHeart", "cheekpoke", "tiptoe", "deerhop", "idolstep", "ribbonshow", "cheerup", "sitPlay"];
+  const fixedOld: MotionName[] = ["pose", "tuck", "shy", "startle", "stretch", "curl", "fists"];
+  for (const name of [...kanoNew, ...fixedOld]) {
+    const move = moveOf(name, "mahoro3d");
+    expect(move, name).not.toBe(MOVES.pose === move && name !== "pose" ? MOVES.pose : null);
+    const dt = 1 / 60;
+    let prev = poseOf(move.draw(0, me));
+    let maxSpeed = 0;
+    for (let t = dt; t <= move.length; t += dt) {
+      const cur = poseOf(move.draw(t, me));
+      for (const side of ["L", "R"] as const) {
+        const dx = cur[`${side}x`] - prev[`${side}x`];
+        const dy = cur[`${side}y`] - prev[`${side}y`];
+        const dz = cur[`${side}z`] - prev[`${side}z`];
+        const speed = Math.hypot(dx, dy, dz) / dt;
+        if (speed > maxSpeed) maxSpeed = speed;
+      }
+      prev = cur;
+    }
+    expect(maxSpeed, `${name} max wrist target speed`).toBeLessThan(4.2);
+  }
+  // sitPlay should smoothly enter and exit seiza.
+  const sitMid = poseOf(moveOf("sitPlay", "mahoro3d").draw(3, me));
+  expect(sitMid.kneel).toBeGreaterThan(0.95);
+  expect(sitMid.hy).toBeLessThan(-0.7);
+});
+
+it("routes front-to-back hand transitions around the body and guards solo pair gestures", () => {
+  const renako = selfOf(mannerOf("renako", "mimi"), "mimi", -1, "renako");
+  const front = poseOf(moveOf("stand", "renako").draw(0.5, renako));
+  const peekMid = poseOf(moveOf("peek", "renako").draw(0.25, renako));
+  // Midway between front-clasped hands and behind-back, hands arc outward rather than cutting through chest.
+  expect(peekMid.Lx).toBeGreaterThan(front.Lx + 0.08);
+  expect(peekMid.Rx).toBeGreaterThan(front.Rx + 0.08);
+
+  // Solo mode (to === 0) keeps paired moves facing the user instead of stepping sideways into empty air.
+  const maiSolo = selfOf(mannerOf("mai", "sheena"), "sheena", 0, "mai");
+  for (const name of ["hug", "hold", "nestle", "stroke", "tug", "offer"] as const) {
+    const p = poseOf(moveOf(name, "mai").draw(1.5, maiSolo));
+    expect(Math.abs(p.x), name).toBeLessThan(0.01);
+  }
+
+  // Mai adapts her outer arm clearance when wearing wide sleeves (kimono / tea) and uses a gallant bow.
+  const maiPair = selfOf(mannerOf("mai", "sheena"), "sheena", 1, "mai");
+  maiPair.outfit = "uniform";
+  const uniformPose = poseOf(moveOf("stand", "mai").draw(1, maiPair));
+  maiPair.outfit = "kimono";
+  const kimonoPose = poseOf(moveOf("stand", "mai").draw(1, maiPair));
+  expect(kimonoPose.Lx).toBeGreaterThan(uniformPose.Lx + 0.03);
+  expect(moveOf("curtsy", "mai")).toBe(moveOf("bow", "mai"));
+});

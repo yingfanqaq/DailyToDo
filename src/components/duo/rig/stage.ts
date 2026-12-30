@@ -267,6 +267,14 @@ export class Director {
   constructor(readonly stage: Stage, private readonly roll: () => number = Math.random) {
     for (const actor of Object.values(stage.cast)) actor.self.close = stage.room ? stage.close : stage.apart;
     const { sheena, mimi } = stage.cast;
+    if (sheena && mimi) {
+      const gap = () => stage.apart + mimi.x - sheena.x;
+      sheena.self.gap = gap;
+      mimi.self.gap = gap;
+      const tallOf = (actor: Performer) => ("tall" in actor && typeof actor.tall === "number" ? actor.tall : 1.58);
+      sheena.self.partnerTall = () => tallOf(mimi);
+      mimi.self.partnerTall = () => tallOf(sheena);
+    }
     if (sheena && mimi?.art === "yu") {
       mimi.self.beside = () => sheena.name === "stand" ? stage.apart + mimi.x - sheena.x : Infinity;
     }

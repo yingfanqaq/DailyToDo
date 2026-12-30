@@ -4,7 +4,8 @@ import { clamp } from "../rig/pose";
 /** The shapes her face can take, as `build_model.py` names them. */
 export const SHAPES = [
   "wide", "shutL", "shutR", "napL", "napR", "half", "browSad", "browCross", "browLow", "browHigh",
-  "smile", "laugh", "flat", "upset", "open", "o", "wow", "lookX", "lookY", "pupil"
+  "smile", "laugh", "flat", "upset", "open", "o", "wow", "lookX", "lookY", "pupil",
+  "winceL", "winceR", "puff", "tear"
 ] as const;
 export type Shape = (typeof SHAPES)[number];
 type Weights = Partial<Record<Shape, number>>;
@@ -80,6 +81,7 @@ export class Mimic {
 
     const shut = look.shut ?? 0;
     const nap = look.nap ?? 0;
+    const wince = Math.max(goal.winceL ?? 0, goal.winceR ?? 0);
     this.blinkIn -= dt;
     if (this.blinkIn < 0 && this.blink <= 0) {
       this.blink = 1;
@@ -88,7 +90,7 @@ export class Mimic {
       this.blinkIn = this.again ? 0.28 : 1.8 + this.roll() * 4.2;
     }
     if (this.blink > 0) this.blink = Math.max(0, this.blink - dt / 0.17);
-    const lid = shut + nap > 0.3 ? 0 : Math.sin(Math.PI * clamp(this.blink)) ** 0.7;
+    const lid = shut + nap + wince > 0.3 ? 0 : Math.sin(Math.PI * clamp(this.blink)) ** 0.7;
 
     const ease = this.started ? 1 - Math.exp(-13 * dt) : 1;
     const quick = this.started ? 1 - Math.exp(-34 * dt) : 1;
@@ -112,12 +114,12 @@ export class Mimic {
     const put = (s: Shape, value: number) => (this.weights[SHAPES.indexOf(s)] = value);
     // Lids that are on their way down already have less way to go.
     for (const side of ["L", "R"] as const) {
-      const closed = clamp(at[`shut${side}`] + at[`nap${side}`]);
+      const closed = clamp(at[`shut${side}`] + at[`nap${side}`] + at[`wince${side}`]);
       const smile = this.curvedLids ? 0 : 0.55;
       put(`shut${side}`, at[`shut${side}`] + lid * smile * (1 - closed));
       put(`nap${side}`, at[`nap${side}`] + lid * (1 - smile) * (1 - closed));
     }
-    const eyesShut = clamp((at.shutL + at.napL + at.shutR + at.napR) / 2 + lid);
+    const eyesShut = clamp((at.shutL + at.napL + at.winceL + at.shutR + at.napR + at.winceR) / 2 + lid);
     put("half", at.half * (1 - eyesShut));
     put("wide", at.wide * (1 - eyesShut));
     // World directions: +x is the right of the picture, +y is up.

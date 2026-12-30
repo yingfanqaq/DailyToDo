@@ -107,16 +107,34 @@ function around(axis: Vector3, a: Vector3, b: Vector3) {
 }
 
 /** Two bones that have to reach `to`: which way each points, with the joint in between towards `pole`. */
-function reach(from: Vector3, to: Vector3, a: number, b: number, towards: Vector3) {
+function reach(from: Vector3, to: Vector3, a: number, b: number, towards: Vector3, minDist = 0.12) {
   dir.copy(to).sub(from);
   const far = dir.length();
-  const d = Math.min(Math.max(far, 0.12), (a + b) * 0.998);
+  const d = Math.min(Math.max(far, minDist), (a + b) * 0.998);
   dir.divideScalar(far || 1);
   across.crossVectors(towards, dir).normalize();
   const c = clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1);
   const s = sqrt(1 - c * c);
   high.crossVectors(dir, across).multiplyScalar(s).addScaledVector(dir, c).normalize();
   low.copy(dir).multiplyScalar(d).addScaledVector(high, -a).normalize();
+}
+
+/** Pushes point `p` outside a capsule from `segA` to `segB` of given `radius`, biased gently along `bias`. */
+function clearCapsule(p: Vector3, segA: Vector3, segB: Vector3, radius: number, bias: Vector3) {
+  cSeg.subVectors(segB, segA);
+  const lenSq = cSeg.lengthSq();
+  const u = lenSq > 1e-8 ? clamp(cDiff.subVectors(p, segA).dot(cSeg) / lenSq, 0, 1) : 0;
+  cClose.copy(segA).addScaledVector(cSeg, u);
+  cDiff.subVectors(p, cClose);
+  const dist = cDiff.length();
+  if (dist >= radius) return;
+  if (dist < 1e-4) cDiff.copy(bias).normalize();
+  else {
+    cDiff.divideScalar(dist);
+    const push = 0.35 * smooth((radius - dist) / (radius * 0.65));
+    cDiff.addScaledVector(bias, push).normalize();
+  }
+  p.copy(cClose).addScaledVector(cDiff, radius);
 }
 
 const SIDES = [
@@ -208,8 +226,9 @@ export class Skeleton {
 
   private arm(p: Pose, S: "L" | "R", s: number) {
     const v = (key: ArmKey) => p[(S + key) as PoseKey];
-    const { chest, head, hips } = this.joints;
+    const { hips, waist, chest, neck, head } = this.joints;
     const { [`${S}collar` as const]: collar, [`${S}upper` as const]: upper, [`${S}fore` as const]: fore, [`${S}hand` as const]: hand } = this.joints;
+    const size = this.fit?.legs ?? 1;
 
     // Where the hand belongs, carried along by chest, head or hips.
     const onHead = clamp(v("head"));
@@ -226,6 +245,14 @@ export class Skeleton {
     palm.set(s * v("px"), v("py"), v("pz")).normalize().applyQuaternion(frame);
     pole.set(s * v("ex"), v("ey"), v("ez")).normalize().applyQuaternion(chest.turn);
 
+    if (this.fit?.school) {
+      // Keep school wrists out of the torso capsule and skull sphere during cross-body & overhead arcs.
+      cBias.set(s, 0, 0.25).normalize().applyQuaternion(chest.turn);
+      clearCapsule(goal, waist.at, neck.at, 0.105 * size, cBias);
+      cHead.set(0, 0.125 * size, 0.01 * size).applyQuaternion(head.turn).add(head.at);
+      clearCapsule(goal, cHead, cHead, 0.112 * size, cBias);
+    }
+
     // The shoulder goes up and forward with the arm.
     chest.bring(upper.rest, a2);
     a2.subVectors(goal, a2).normalize().applyQuaternion(BACK.copy(chest.turn).invert());
@@ -236,7 +263,23 @@ export class Skeleton {
 
     const a = fore.rest.distanceTo(upper.rest);
     const b = hand.rest.distanceTo(fore.rest);
-    reach(upper.at, goal, a, b, pole);
+    const minDist = this.fit?.school ? (a + b) * 0.38 : 0.12;
+    reach(upper.at, goal, a, b, pole, minDist);
+    if (this.fit?.school) {
+      // Keep elbows clear of the ribcage during cross-chest / tug / nestle poses.
+      cElbow.copy(upper.at).addScaledVector(high, a);
+      cSeg.subVectors(chest.at, hips.at);
+      const lenSq = cSeg.lengthSq();
+      const u = lenSq > 1e-8 ? clamp(cDiff.subVectors(cElbow, hips.at).dot(cSeg) / lenSq, 0, 1) : 0;
+      cClose.copy(hips.at).addScaledVector(cSeg, u);
+      const eDist = cElbow.distanceTo(cClose);
+      if (eDist < 0.112 * size) {
+        const blend = smooth((0.112 * size - eDist) / (0.04 * size));
+        cBias.set(s, -0.25, 0.15).normalize().applyQuaternion(chest.turn);
+        pole.lerp(cBias, 0.72 * blend).normalize();
+        reach(upper.at, goal, a, b, pole, minDist);
+      }
+    }
     // Bones turn the short way, and only part of what is left is a twist of the upper arm.
     out.set(s, 0, 0).applyQuaternion(collar.turn);
     upper.turn.setFromUnitVectors(out, high).multiply(collar.turn);
@@ -346,3 +389,9 @@ const q3 = new Quaternion();
 const out = new Vector3();
 const hinge = new Vector3();
 const palmNow = new Vector3();
+const cSeg = new Vector3();
+const cClose = new Vector3();
+const cDiff = new Vector3();
+const cBias = new Vector3();
+const cHead = new Vector3();
+const cElbow = new Vector3();

@@ -31,12 +31,13 @@ export class Figure {
   private readonly worn: Array<{ mesh: SkinnedMesh; wear: string[] }> = [];
   private readonly crown: Vector3;
   /** Everything that has the shapes of her face, and which is which. */
-  private readonly shaped: Array<{ influence: number[]; order: number[] }> = [];
+  private readonly shaped: Array<{ influence: number[]; order: Array<number | undefined> }> = [];
   private readonly lap: Array<{ influence: number[]; index: number }> = [];
   private readonly materials: ShaderMaterial[] = [];
   private readonly prop: Mesh<PlaneGeometry, MeshBasicMaterial>;
   private held: Carried | null = null;
   private grip = 0;
+  private outfit = "uniform";
 
   constructor(private readonly model: Model, canvas: HTMLCanvasElement, view: View) {
     // The canvas has the size it should have already.
@@ -102,17 +103,19 @@ export class Figure {
   /** Shows what belongs to an outfit; one she doesn't have is her uniform. */
   dress(outfit: string) {
     const has = this.worn.some((w) => w.wear.includes(outfit));
-    for (const { mesh, wear } of this.worn) mesh.visible = wear.includes(has ? outfit : "uniform");
+    this.outfit = has ? outfit : "uniform";
+    for (const { mesh, wear } of this.worn) mesh.visible = wear.includes(this.outfit);
   }
 
   /** Puts the actor's pose and face on the model. */
   step(actor: ModelActor, dt: number) {
+    actor.self.outfit = this.outfit;
     this.skeleton.solve(actor.shown);
     for (const { influence, index } of this.lap) influence[index] = smooth(this.skeleton.kneel);
     this.springs.step(dt, actor.wind, actor.moved);
     const { weights, blush } = actor.mimic;
     this.irisGaze?.set(weights[SHAPES.indexOf("lookX")], weights[SHAPES.indexOf("lookY")], weights[SHAPES.indexOf("pupil")]);
-    for (const { influence, order } of this.shaped) order.forEach((at, i) => (influence[at] = weights[i]));
+    for (const { influence, order } of this.shaped) order.forEach((at, i) => { if (at !== undefined) influence[at] = weights[i]; });
     this.face.material.uniforms.blush.value = blush;
     const { head } = this.skeleton.joints;
     actor.tall = head.bring(this.crown, v).y;

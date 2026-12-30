@@ -68,7 +68,11 @@ export default function ModelPuppet({ actor, expression, talking = false, scale,
         } catch {
           return setFailed(true);
         }
-        dress.current = (o) => figure.dress(o);
+        dress.current = (o) => {
+          actor.self.outfit = o;
+          figure.dress(o);
+        };
+        actor.self.outfit = live.current.outfit;
         figure.dress(live.current.outfit);
         let high = -1;
         const draw = (dt: number) => {

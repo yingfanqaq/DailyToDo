@@ -32,6 +32,7 @@ export class ModelActor extends Performer<Move> {
     this.school = ["haruka", "yu", "mai", "renako"].includes(art);
     this.mimic = new Mimic(looks, Math.random, this.school);
     this.eyeline = eyes;
+    this.self.myTall = () => this.tall;
     this.restingLook = { x: to * 0.8, y: to ? (art === "mai" ? 0.29 : art === "renako" ? -0.32 : 0) : 0 };
     if (this.school) {
       // The first paint is also the only paint when motion is reduced.
@@ -66,7 +67,7 @@ export class ModelActor extends Performer<Move> {
     const { target, seen, wind } = this;
     poseOf(this.motion.draw(this.t, this.self), target);
     if (this.art === "yu" && this.name === "stand") {
-      const reaching = reachesSleeve(this.self);
+      const reaching = reachesSleeve(this.self, this.reaching);
       if (this.reaching !== reaching) this.fresh = true;
       this.reaching = reaching;
     }

@@ -129,5 +129,14 @@ export function between(a: Sketch, b: Sketch, k: number): Sketch {
     else mixed[key[0]][key.slice(1)] = value;
   }
   const { body, ...limbs } = mixed;
+  // Route wrists around the waist whenever blending between front-of-body and behind-back.
+  const bend = Math.sin(k * Math.PI);
+  for (const side of ["L", "R"] as const) {
+    const fz = from[`${side}z`];
+    const tz = to[`${side}z`];
+    if (fz * tz < -0.004 && (from[`${side}x`] + to[`${side}x`]) * 0.5 < 0.25) {
+      limbs[side].x += 0.18 * bend;
+    }
+  }
   return { ...body, ...limbs };
 }

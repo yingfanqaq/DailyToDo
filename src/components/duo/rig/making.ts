@@ -17,6 +17,13 @@ export interface Self {
   close?: number;
   /** Current distance to a resting partner, for gestures which need contact. */
   beside?: () => number;
+  /** Current centre-to-centre distance to her partner (drawing pixels), regardless of motion. */
+  gap?: () => number;
+  /** Her own standing crown height and her partner's crown height in metres, for 3D contact alignment. */
+  myTall?: () => number;
+  partnerTall?: () => number;
+  /** Current worn outfit key (for outfit-aware 3D poses). */
+  outfit?: string;
   /** Which way she walks. */
   dir: -1 | 1;
   /** How big her movements are: 0 as small as シーナ's, 1 as big as ミミ's. */

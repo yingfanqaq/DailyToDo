@@ -6,7 +6,7 @@ import { clamp, curve, smooth, wave } from "../rig/pose";
 import { foot, walking } from "./going";
 import { type Arm, type Move, PER_METRE, beats, CHIN, EASY, FIST, FLAT, FOLDED, HEART, HIP, hold, MIC, PEACE, RAISED, SIDE } from "./hands";
 import { between, on, type Sketch } from "./pose";
-import { REPERTOIRE } from "./repertoire";
+import { arc, REPERTOIRE } from "./repertoire";
 import { TOGETHER } from "./together";
 import { stand, waysOf } from "./ways";
 
@@ -47,7 +47,7 @@ function skip(t: number, { dir }: Self): Sketch {
 function kneeling(t: number, me: Self): Sketch {
   const skirt = waysOf(me.art).lap;
   const pose = gestureOf(me.art ?? me.who).lap(t);
-  const lap: Arm = { z: skirt?.z ?? 0.255, ex: 1, ey: 0, ez: -0.4, k: 1, fx: -0.25, fy: -0.12, fz: 0.96, px: -0.1, py: -1, pz: -0.2, ...EASY, hips: 1 };
+  const lap: Arm = { z: skirt?.z ?? 0.255, ex: 1, ey: 0, ez: -0.4, k: 0.52, fx: -0.25, fy: -0.12, fz: 0.96, px: -0.1, py: -1, pz: -0.2, ...EASY, hips: 1 };
   if (skirt) Object.assign(lap, { ex: 0.35, ey: -0.72, ez: -0.55, fy: -0.32 });
   return {
     x: -me.to * (skirt?.clearance ?? 0),
@@ -70,18 +70,37 @@ function kneeling(t: number, me: Self): Sketch {
 /** Down on the floor, the skirt spread around her. */
 function sitting(t: number, me: Self): Sketch {
   if (me.art !== "mahoro3d") return kneeling(t, me);
-  const lap: Arm = { x: 0.105, y: 1.12, z: 0.31, ex: 1, ey: 0, ez: -0.5, k: 1, fx: -0.42, fy: -0.15, fz: 0.82, px: -0.1, py: -1, pz: -0.3, ...EASY, hips: 1 };
+  const hum = wave(t, 0.11);
+  const tiltPhrase = beats(t % 9.5, 2.2, 5.8, 1);
+  const lap: Arm = {
+    x: 0.105 + 0.006 * hum,
+    y: 1.12 + 0.008 * tiltPhrase,
+    z: 0.31,
+    ex: 1,
+    ey: 0,
+    ez: -0.5,
+    k: 0.65,
+    fx: -0.42,
+    fy: -0.15,
+    fz: 0.82,
+    px: -0.1,
+    py: -1,
+    pz: -0.3,
+    ...EASY,
+    hips: 1
+  };
   return {
     hy: -0.735,
     kneel: 1,
-    hx: 0.012 * wave(t, 0.08),
-    bp: 2,
-    br: 2 * wave(t, 0.08),
-    np: 2,
-    nr: 4 * wave(t, 0.09, 0.2),
+    hx: 0.014 * hum,
+    bp: 2 + 1.4 * tiltPhrase,
+    br: 2.6 * hum,
+    np: 2 + 2.5 * wave(t, 0.22) - 2 * tiltPhrase,
+    nr: 4.5 * wave(t, 0.09, 0.2) + 5.5 * tiltPhrase * (wave(t, 0.05) >= 0 ? 1 : -1),
+    nw: 4 * wave(t, 0.07, 0.35),
     breath: 0.5 + 0.5 * wave(t, 0.22),
     L: lap,
-    R: { ...lap, x: 0.09, y: 1.13 },
+    R: { ...lap, x: 0.09 - 0.006 * hum, y: 1.13 + 0.006 * hum },
     legs: { x: -0.015, y: 0.035, z: -0.34, p: 154, k: -0.05 }
   };
 }
@@ -139,7 +158,7 @@ const readBook = (seated: boolean): Move => ({
     const { x, y, roll, left, right, nod, tilt, turn } = readerAt(t, me);
     const hand = (side: number, down: number): Arm => ({
       x: 0.13 + side * x / 1000, y: 1.26 + (870 - y - down - side * 1.85 * roll) / 1000, z: 0.31,
-      ex: 0.55, ey: -0.8, ez: -0.25, k: 1, fx: -0.3, fy: 0.8, fz: 0.24, px: -0.5, py: 0.25, pz: -0.8,
+      ex: 0.55, ey: -0.8, ez: -0.25, k: 0.54, fx: -0.3, fy: 0.8, fz: 0.24, px: -0.5, py: 0.25, pz: -0.8,
       i: 0.25, m: 0.25, o: 0.3, t: 0.5
     });
     return on(seated ? sitting(t, me) : stand(t, me), {
@@ -160,7 +179,7 @@ export const MOVES: Partial<Record<MotionName, Move>> = {
     draw: (t, me) => {
       const k = hold(t, 2.4, 0.32, 0.5);
       const tilt = way(me) * curve(t, [[0, 0], [0.48, 1], [1, 1], [1.45, -0.6], [1.9, -0.6], [2.4, 0]]);
-      const ear = { ...RAISED, x: 0.19, y: 1.61, z: 0.09, head: 1, px: -0.45, spread: 0.3 };
+      const ear = { ...RAISED, x: 0.19, y: 1.61, z: 0.09, k: 0.55, head: 1, px: -0.45, spread: 0.3 };
       const base = stand(t, me);
       return on(between(base, { ...base, [me.to < 0 ? "R" : "L"]: ear }, k), {
         hx: -0.02 * tilt, br: 4 * tilt, nr: 14 * tilt, bp: 7 * k, np: -9 * k
@@ -234,7 +253,7 @@ export const MOVES: Partial<Record<MotionName, Move>> = {
         hy: -0.012 - 0.1 * low,
         bp: 8 * low,
         np: -6 * arms + 4 * low,
-        arms: { x: 0.35 + 0.1 * arms, y: 1.05 + 0.32 * arms, z: 0.05 + 0.08 * arms, fx: 0.7, fy: -0.8 + 1.2 * arms, ...FLAT },
+        arms: { x: 0.35 + 0.1 * arms, y: 1.05 + 0.32 * arms, z: 0.05 + 0.08 * arms, k: 0.52, fx: 0.7, fy: -0.8 + 1.2 * arms, ...FLAT },
         legs: { x: -0.02, z: -0.08 * smooth(y / 0.1), p: 30 * smooth(y / 0.08) + 6 * low },
         r: { z: -0.2 * smooth(y / 0.12), y: 0.1 * smooth(y / 0.12) }
       });
@@ -266,10 +285,30 @@ export const MOVES: Partial<Record<MotionName, Move>> = {
     once: true,
     face: { mimi: "soft" },
     draw: (t, me) => {
-      const k = hold(t, 3.8, 0.9, 0.7);
+      const k = hold(t, 3.8, 0.95, 0.8);
       const sway = curve(t, [[0.9, 0], [1.6, 1], [2.4, -1], [3.1, 0]]);
-      const up: Arm = { x: 0.055, y: 2.0, z: 0.05, ex: 1, ey: 0, ez: -0.5, k: 1, fx: -0.5, fy: 0.6, fz: 0, px: 0, py: 1, pz: 0.1, i: 0.4, m: 0.4, o: 0.4, t: 0.3 };
-      return on(between(stand(t, me), { ...stand(t, me), L: up, R: { ...up, y: 2.012 } }, k), { bp: -6 * k, br: 9 * sway, nr: 5 * sway, np: -6 * k, breath: k, legs: { p: 20 * k, x: -0.018 } });
+      const up: Arm = {
+        x: 0.125,
+        y: 1.97,
+        z: 0.09,
+        ex: 1,
+        ey: 0,
+        ez: -0.25,
+        k: 0.56,
+        fx: -0.34,
+        fy: 0.92,
+        fz: 0.12,
+        px: -0.25,
+        py: 0.88,
+        pz: 0.4,
+        i: 0.4,
+        m: 0.4,
+        o: 0.4,
+        t: 0.3
+      };
+      return on(arc(stand(t, me), { L: up, R: { ...up, y: 1.982 } }, k, true), {
+        bp: -6 * k, br: 9 * sway, nr: 5 * sway, np: -6 * k, breath: k, legs: { p: 20 * k, x: -0.018 }
+      });
     }
   },
 
@@ -291,16 +330,32 @@ export const MOVES: Partial<Record<MotionName, Move>> = {
     face: { mimi: "beam" },
     draw: (t, me) => {
       const turn = smooth(t / 1.15);
-      const k = smooth((t - 0.95) / 0.4) * smooth((4 - t) / 0.5);
+      const k = smooth((t - 0.95) / 0.45) * smooth((4 - t) / 0.55);
       const spin = Math.sin(clamp(t / 1.15) * Math.PI);
-      return on(between(stand(t, me), { ...stand(t, me), L: HIP, R: { ...RAISED, x: 0.2, y: 1.6, z: 0.22, fx: -0.18, fy: 1, ...PEACE, head: 1 } }, k), {
+      const base = stand(t, me);
+      const flared: Arm = {
+        ...SIDE,
+        x: 0.35 + 0.14 * spin,
+        y: 1.05 + 0.2 * spin,
+        z: 0.05,
+        k: 0.45 + 0.18 * spin,
+        fx: 0.8,
+        fy: -0.5 + 0.5 * spin,
+        fz: 0.12,
+        ...FLAT
+      };
+      const spun = between(base, { ...base, L: flared, R: flared }, spin);
+      const end = {
+        L: { ...HIP, k: 0.52 },
+        R: { ...RAISED, x: 0.21, y: 1.6, z: 0.225, fx: -0.18, fy: 0.96, fz: 0.18, k: 0.54, ...PEACE, head: 1 }
+      };
+      return on(arc(spun, end, k), {
         yaw: 360 * turn + 8 * k,
         hx: 0.03 * k,
         hr: -4 * k,
         br: 6 * k,
         nr: 8 * k,
         nw: -8 * k,
-        ...(spin > 0.02 && k < 0.02 && { arms: { x: 0.35 + 0.14 * spin, y: 1.05 + 0.2 * spin, z: 0.05, fx: 0.8, fy: -0.5 + 0.5 * spin, ...FLAT } }),
         legs: { x: -0.02, p: 14 * spin },
         r: { z: 0.07 * k, x: 0.02 * k, t: 18 * k, p: 8 * k }
       });
@@ -318,7 +373,7 @@ export const MOVES: Partial<Record<MotionName, Move>> = {
         yaw: 360 * smooth(t / 1.5),
         y: 0.02 * spin,
         np: -3 * spin,
-        arms: { x: 0.35 + 0.15 * spin, y: 1.05 + 0.3 * spin, z: 0.04, fx: 0.8, fy: -0.6 + 0.9 * spin, ...FLAT },
+        arms: { x: 0.35 + 0.15 * spin, y: 1.05 + 0.3 * spin, z: 0.04, k: 0.52, fx: 0.8, fy: -0.6 + 0.9 * spin, ...FLAT },
         legs: { x: -0.03, p: 24 * spin },
         r: { y: 0.06 * spin, z: -0.07 * spin }
       });
@@ -341,7 +396,7 @@ export const MOVES: Partial<Record<MotionName, Move>> = {
     draw: (t, me) => {
       const k = hold(t, 2.4, 0.3, 0.5);
       const punch = beats(t, 0.25, 1.85, 2);
-      const up: Arm = { x: 0.23 + 0.04 * punch, y: 1.62 + 0.3 * punch, z: 0.13 - 0.06 * punch, ex: 1, ey: -0.6, ez: 0, k: 1, fx: 0.05, fy: 1, fz: 0, px: -0.6, py: 0, pz: 0.8, ...FIST };
+      const up: Arm = { x: 0.23 + 0.04 * punch, y: 1.62 + 0.3 * punch, z: 0.13 - 0.06 * punch, ex: 1, ey: -0.6, ez: 0, k: 0.54, fx: 0.05, fy: 1, fz: 0, px: -0.6, py: 0, pz: 0.8, ...FIST };
       return on(between(stand(t, me), { ...stand(t, me), L: up, R: up }, k), {
         y: 0.06 * punch * k,
         hy: -0.012 - 0.05 * (1 - punch) * k,
@@ -360,7 +415,7 @@ export const MOVES: Partial<Record<MotionName, Move>> = {
     draw: (t, me) => {
       const k = hold(t, 2.2, 0.35, 0.45);
       const apart = 0.5 + 0.5 * Math.cos((t - 0.35) * 21);
-      const hand: Arm = { x: 0.035 + 0.09 * apart, y: 1.36, z: 0.25, ex: 1, ey: -0.6, ez: -0.2, k: 1, fx: -0.05, fy: 0.85, fz: 0.5, px: -1, py: 0, pz: 0, ...FLAT, i: 0.1, m: 0.1, o: 0.14 };
+      const hand: Arm = { x: 0.035 + 0.09 * apart, y: 1.36, z: 0.25, ex: 1, ey: -0.6, ez: -0.2, k: 0.58, fx: -0.05, fy: 0.85, fz: 0.5, px: -1, py: 0, pz: 0, ...FLAT, i: 0.1, m: 0.1, o: 0.14 };
       if (waysOf(me.art).lap) {
         // Contact is set by the thickness of the palms, including in solo mode.
         const contact = me.art === "mai" ? 0.033 : me.art === "renako" ? 0.034 : 0.036;
@@ -390,9 +445,29 @@ export const MOVES: Partial<Record<MotionName, Move>> = {
     once: true,
     face: { mimi: "shy" },
     draw: (t, me) => {
-      const k = hold(t, 3.2, 0.5, 0.6);
-      const cheek: Arm = { x: 0.13, y: 1.545, z: 0.15, ex: 0.6, ey: -1, ez: 0.2, k: 1, fx: -0.2, fy: 0.95, fz: -0.1, px: -0.75, py: 0, pz: -0.6, ...FLAT, i: 0.12, m: 0.14, o: 0.2, t: 0.1, head: 1 };
-      return on(between(stand(t, me), { ...stand(t, me), L: cheek, R: cheek }, k), {
+      const k = hold(t, 3.2, 0.55, 0.62);
+      const cheek: Arm = {
+        x: 0.158,
+        y: 1.515,
+        z: 0.21,
+        ex: 0.75,
+        ey: -1,
+        ez: -0.12,
+        k: 0.52,
+        fx: -0.35,
+        fy: 0.9,
+        fz: 0.12,
+        px: -0.78,
+        py: 0.1,
+        pz: -0.58,
+        ...FLAT,
+        i: 0.12,
+        m: 0.14,
+        o: 0.2,
+        t: 0.1,
+        head: 1
+      };
+      return on(arc(stand(t, me), { L: cheek, R: cheek }, k), {
         bw: (-10 + 6 * Math.sin(t * 4.2)) * k,
         nw: (-8 + 4 * Math.sin(t * 4.2)) * k,
         np: 9 * k,
@@ -574,7 +649,7 @@ export const MOVES: Partial<Record<MotionName, Move>> = {
     draw: (t, me) => {
       const k = hold(t, 3.4, 0.4, 0.5);
       const pan = curve(t, [[0.4, 0], [1, -1], [1.5, -1], [2.4, 1], [2.8, 1], [3.3, 0]]);
-      const shade: Arm = { x: 0.15, y: 1.76, z: 0.19, ex: 1, ey: -0.4, ez: 0.1, k: 1, fx: -0.95, fy: 0.12, fz: 0.15, px: 0, py: -0.9, pz: 0.25, ...FLAT, i: 0.08, m: 0.08, o: 0.12, head: 1 };
+      const shade: Arm = { x: 0.15, y: 1.76, z: 0.19, ex: 1, ey: -0.4, ez: 0.1, k: 0.54, fx: -0.95, fy: 0.12, fz: 0.15, px: 0, py: -0.9, pz: 0.25, ...FLAT, i: 0.08, m: 0.08, o: 0.12, head: 1 };
       return on(between(stand(t, me), { ...stand(t, me), R: shade, L: HIP }, k), { bw: 16 * pan, nw: 22 * pan, br: 4 * pan, hx: 0.02 * pan, bp: 6 * k, gaze: 1 - k, legs: { x: -0.018, t: 7, p: 10 * k } });
     }
   },
@@ -597,10 +672,31 @@ export const MOVES: Partial<Record<MotionName, Move>> = {
     once: true,
     face: { mimi: "calm" },
     draw: (t, me) => {
-      const k = hold(t, 3.6, 0.5, 0.5);
-      const down = curve(t, [[0.5, 0], [1.6, 1], [1.9, 0.1], [3, 1]]);
-      const comb: Arm = { x: 0.24 + 0.03 * down, y: 1.58 - 0.32 * down, z: 0.09 + 0.03 * down, ex: 0.5, ey: -1, ez: -0.3, k: 1, fx: 0.15, fy: 0.55 - 0.8 * down, fz: -0.45, px: 0.6, py: 0, pz: -0.8, i: 0.3, m: 0.32, o: 0.36, t: 0.35, head: 0.4 };
-      return on(between(stand(t, me), { ...stand(t, me), R: comb, L: { ...HEART, y: 1.24, x: 0.02, fy: 0.1 } }, k), { nr: 11 * k, nw: 9 * k, np: 4 * k, br: -3 * k, gaze: 1 - 0.6 * k });
+      const k = hold(t, 3.6, 0.56, 0.56);
+      const down = curve(t, [[0.5, 0], [1.6, 1], [1.95, 0.12], [3, 1]]);
+      const comb: Arm = {
+        x: 0.278 + 0.03 * down,
+        y: 1.55 - 0.28 * down,
+        z: 0.155 + 0.025 * down,
+        ex: 0.85,
+        ey: -0.82,
+        ez: -0.25,
+        k: 0.48,
+        fx: -0.24 + 0.16 * down,
+        fy: 0.72 - 1.12 * down,
+        fz: 0.34,
+        px: -0.72,
+        py: 0.08,
+        pz: -0.62,
+        i: 0.3,
+        m: 0.32,
+        o: 0.36,
+        t: 0.35,
+        head: 0.35
+      };
+      return on(arc(stand(t, me), { R: comb, L: { ...HEART, y: 1.24, x: 0.04, fx: -0.82, fy: 0.15, fz: 0.48, k: 0.52 } }, k), {
+        nr: 11 * k, nw: 9 * k, np: 4 * k, br: -3 * k, gaze: 1 - 0.6 * k
+      });
     }
   },
 
@@ -624,9 +720,27 @@ export const MOVES: Partial<Record<MotionName, Move>> = {
     once: true,
     face: { mimi: "surprise" },
     draw: (t, me) => {
-      const k = curve(t, [[0, 0], [0.12, 1], [0.8, 0.8], [1.5, 0]]);
-      const hands: Arm = { x: 0.2, y: 1.45, z: 0.2, ex: 1, ey: -0.8, ez: -0.2, k: 1, fx: 0.2, fy: 0.95, fz: 0, px: 0, py: 0, pz: 1, ...FLAT, spread: 1.2 };
-      return on(between(stand(t, me), { ...stand(t, me), L: hands, R: hands }, k), { y: curve(t, [[0, 0], [0.14, 0.07], [0.32, 0]]), bp: -7 * k, np: -4 * k, hy: -0.012 - 0.03 * k, legs: { x: 0, p: 12 * k, t: 2 } });
+      const k = curve(t, [[0, 0], [0.28, 1], [0.82, 0.82], [1.55, 0]]);
+      const hands: Arm = {
+        x: 0.225,
+        y: 1.46,
+        z: 0.22,
+        ex: 0.86,
+        ey: -0.9,
+        ez: -0.15,
+        k: 0.5,
+        fx: -0.12,
+        fy: 0.94,
+        fz: 0.28,
+        px: 0.12,
+        py: -0.14,
+        pz: 0.95,
+        ...FLAT,
+        spread: 1.2
+      };
+      return on(arc(stand(t, me), { L: hands, R: hands }, k), {
+        y: curve(t, [[0, 0], [0.22, 0.055], [0.46, 0]]), bp: -6 * k, np: -4 * k, hy: -0.012 - 0.026 * k, legs: { x: 0, p: 12 * k, t: 2 }
+      });
     }
   },
 

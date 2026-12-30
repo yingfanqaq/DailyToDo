@@ -3,7 +3,7 @@ import { COUPLES, figureOf, girlOf, isModel, placesOf } from "../../components/d
 import { parseRuby } from "../../components/duo/lines";
 import { MOVES, moveOf } from "../../components/duo/model/moves";
 import { motionOf, type MotionName } from "../../components/duo/rig/motions";
-import { activities, hands, outcome, styles } from "./petPlay";
+import { activities, hands, holdPool, hoverPool, idlePool, outcome, pickFresh, styles } from "./petPlay";
 
 it("scores all nine combinations from the pet's point of view", () => {
   expect(hands.map((you) => hands.map((pet) => outcome(you, pet)))).toEqual([
@@ -19,15 +19,33 @@ it("gives every role a distinct long press, with the same personality in both di
       const built = styles[girlOf(figureOf(key, "3d"), who).art];
       expect(drawn, key).toBeDefined();
       expect(built).toEqual(drawn);
-      const [, ja, zh] = drawn.hold;
-      expect(parseRuby(ja).filter((p) => !p.reading).map((p) => p.text).join("")).not.toMatch(/[一-龥]/);
-      expect(lines.has(zh)).toBe(false);
-      lines.add(zh);
-      expect(new Set(drawn.menu).size).toBe(5);
+      const holds = holdPool(drawn);
+      expect(holds.length).toBeGreaterThanOrEqual(1);
+      for (const [, ja, zh] of holds) {
+        expect(parseRuby(ja).filter((p) => !p.reading).map((p) => p.text).join("")).not.toMatch(/[一-龥]/);
+        expect(lines.has(zh)).toBe(false);
+        lines.add(zh);
+      }
+      if (drawn.menuGroups) {
+        expect(new Set(drawn.menu).size).toBe(drawn.menu.length);
+        expect(drawn.menu.length).toBeGreaterThanOrEqual(5);
+        expect(drawn.menuGroups.flatMap((g) => g.items)).toEqual(drawn.menu);
+      } else {
+        expect(new Set(drawn.menu).size).toBe(5);
+      }
       for (const key of drawn.menu) expect(activities[key]).toBeDefined();
     }
   }
-  expect(lines.size).toBe(19);
+  expect(lines.size).toBeGreaterThanOrEqual(19);
+});
+
+it("rotates hover, idle, and hold pools without immediately repeating recent moves", () => {
+  expect(styles.mahoro3d.menu).toHaveLength(15);
+  expect(hoverPool(styles.mahoro3d).length).toBeGreaterThanOrEqual(4);
+  expect(idlePool(styles.mahoro3d).length).toBeGreaterThanOrEqual(8);
+  expect(holdPool(styles.mahoro3d).length).toBeGreaterThanOrEqual(5);
+  const picked = pickFresh(["a", "b", "c", "d"], ["a", "b", "c"], (x) => x, () => 0);
+  expect(picked).toBe("d");
 });
 
 it("all interaction moves finish and have a real animation for the selected figure", () => {
@@ -37,8 +55,16 @@ it("all interaction moves finish and have a real animation for the selected figu
       for (const who of placesOf(couple)) {
         const art = girlOf(couple, who).art;
         const style = styles[art];
-        const actions: MotionName[] = [style.hover, ...style.idle, style.hold[0], ...style.menu, style.win[0], style.lose[0], "think", "nod"];
-        if (style.hold[3]) actions.push(style.hold[3]);
+        const actions: MotionName[] = [
+          ...hoverPool(style),
+          ...idlePool(style).flat(),
+          ...holdPool(style).flatMap((r) => (r[3] ? [r[0], r[3]] : [r[0]])),
+          ...style.menu,
+          style.win[0],
+          style.lose[0],
+          "think",
+          "nod"
+        ];
         if (style.encore) {
           actions.push(style.encore[0]);
           if (style.encore[3]) actions.push(style.encore[3]);
@@ -50,7 +76,7 @@ it("all interaction moves finish and have a real animation for the selected figu
         if (actions.includes("highfive")) actions.push("slap");
         for (const name of actions) {
           const move = isModel(couple) ? moveOf(name, art) : motionOf(name);
-          if (isModel(couple)) expect(move, art + " " + name).not.toBe(MOVES.pose);
+          if (isModel(couple) && name !== "pose") expect(move, art + " " + name).not.toBe(MOVES.pose);
           expect(move.once || move.rounds, art + " " + name).toBeTruthy();
         }
       }

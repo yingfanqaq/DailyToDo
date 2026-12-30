@@ -362,5 +362,79 @@ export const SINGER = {
       const rub = Math.sin(t * 19) * smooth((1.6 - t) / 0.2);
       return on(me.stance(t, me), { x: 2.4 * Math.sin(t * 46) * cold * k, hipY: 12 * k, headNod: 0.26 * k, headY: 8 * k, headTilt: 4 * (1 - cold) * k, gaze: 1 - 0.6 * k, L: { ...at(24, 640 + 10 * rub), k }, R: { ...at(24, 640 - 10 * rub), k } });
     }
+  },
+  twintail: {
+    length: 3.6, once: true, face: { mimi: "beam" },
+    wink: (t) => hold(t - 1.35, 0.58, 0.12, 0.16),
+    draw: (t, me) => {
+      const k = hold(t, 3.6, 0.6, 0.6);
+      return on(me.stance(t, me), { arms: { ...at(232, 680 - 25 * wave(t, 1.4)), k }, headTilt: 10 * k });
+    }
+  },
+  blowkiss: {
+    length: 3, once: true, face: { mimi: "beam" },
+    wink: (t) => hold(t - 1.24, 0.58, 0.12, 0.16),
+    draw: (t, me) => {
+      const k = hold(t, 3, 0.6, 0.6);
+      return on(me.stance(t, me), { R: { ...at(42 + 120 * smooth((t - 1) / 0.6), 630), k }, headTilt: -7 * k });
+    }
+  },
+  bigHeart: {
+    length: 3.8, once: true, face: { mimi: "joy" },
+    draw: (t, me) => {
+      const k = hold(t, 3.8, 0.6, 0.6);
+      return on(me.stance(t, me), { arms: { ...at(84, 215), k }, y: -18 * k });
+    }
+  },
+  cheekpoke: {
+    length: 3.2, once: true, face: { mimi: "beam" },
+    draw: (t, me) => {
+      const k = hold(t, 3.2, 0.6, 0.6);
+      return on(me.stance(t, me), { R: { ...at(110, 593), k }, headTilt: 14 * k });
+    }
+  },
+  tiptoe: {
+    length: 3.8, once: true, face: { mimi: "smile" },
+    draw: (t, me) => {
+      const k = hold(t, 3.8, 0.6, 0.6);
+      return on(me.stance(t, me), { headTurn: 0.32 * wave(t, 0.42) * k, headTilt: 8 * wave(t, 0.42) * k, y: -16 * k });
+    }
+  },
+  deerhop: {
+    length: 3.4, once: true, face: { mimi: "joy" },
+    draw: (t, me) => {
+      const k = hold(t, 3.4, 0.6, 0.6);
+      return on(me.stance(t, me), { arms: { ...at(180, 336), k }, y: -54 * beats(t, 0.8, 2.6, 3) });
+    }
+  },
+  idolstep: {
+    length: 6, once: true, face: { mimi: "beam" },
+    wink: (t) => hold(t - 2.16, 0.58, 0.12, 0.16),
+    draw: (t, me) => {
+      const k = hold(t, 6, 0.6, 0.6);
+      return on(me.stance(t, me), { hipX: 32 * wave(t, 1) * k, arms: { ...at(175, 674 + 85 * wave(t, 1)), k }, y: -26 * beats(t, 0.5, 5.5, 10) });
+    }
+  },
+  ribbonshow: {
+    length: 3.6, once: true, face: { mimi: "beam" },
+    wink: (t) => hold(t - 2.17, 0.58, 0.12, 0.16),
+    draw: (t, me) => {
+      const k = hold(t, 3.6, 0.6, 0.6);
+      return on(me.stance(t, me), { arms: { ...at(320, 1080), k }, turn: 0.52 * wave(t, 0.36) * k });
+    }
+  },
+  cheerup: {
+    length: 2.8, once: true, face: { mimi: "joy" },
+    draw: (t, me) => {
+      const k = hold(t, 2.8, 0.6, 0.6);
+      return on(me.stance(t, me), { L: { ...at(117, 765 + 78 * wave(t, 1)), k }, R: { ...at(117, 765 - 78 * wave(t, 1)), k }, y: -24 * beats(t, 0.4, 2.4, 4) });
+    }
+  },
+  sitPlay: {
+    length: 6, once: true, face: { mimi: "soft" },
+    draw: (t, me) => {
+      const k = hold(t, 6, 0.6, 0.6);
+      return on(me.stance(t, me), { hipY: 350 * k, kneel: k, headTilt: 9 * wave(t, 0.45) * k, arms: { ...at(85, 910), k } });
+    }
   }
 } satisfies Record<string, Motion>;

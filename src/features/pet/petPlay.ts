@@ -12,28 +12,66 @@ export const activities = {
   stretch: ["🌤️", "伸懒腰"], doze: ["💤", "打个盹"], lamp: ["💡", "看星空"], memo: ["📝", "记一笔"],
   letter: ["💌", "递封信"], phone: ["📱", "看手机"], act: ["🎭", "排练"], game: ["🎮", "打游戏"],
   boomerang: ["🪃", "回旋镖"], hush: ["🤫", "嘘"], wave: ["👋", "打招呼"], clap: ["👏", "鼓掌"],
-  hop: ["🫧", "蹦一蹦"], rock: ["🍃", "摇一摇"], shy: ["🌷", "害羞摇摆"], nope: ["🙅", "不行不行！"]
+  hop: ["🫧", "蹦一蹦"], rock: ["🍃", "摇一摇"], shy: ["🌷", "害羞摇摆"], nope: ["🙅", "不行不行！"],
+  twintail: ["🎀", "提双马尾"], blowkiss: ["💋", "甜蜜飞吻"], bigHeart: ["🫶", "比大爱心"],
+  cheekpoke: ["👉", "戳戳脸颊"], tiptoe: ["👀", "踮脚偷看"], deerhop: ["🦌", "小鹿蹦跳"],
+  idolstep: ["💃", "偶像舞步"], ribbonshow: ["🍒", "秀蝴蝶结"], cheerup: ["📣", "元气应援"],
+  sitPlay: ["🧸", "坐下抱鹿"]
 } satisfies Partial<Record<MotionName, [string, string]>>;
 
 export type Activity = keyof typeof activities;
-type Reaction = [motion: MotionName, ja: string, zh: string, then?: MotionName];
+export type Reaction = [motion: MotionName, ja: string, zh: string, then?: MotionName];
+export interface MenuGroup {
+  label: string;
+  items: Activity[];
+}
 export interface PlayStyle {
-  hover: MotionName;
-  idle: [MotionName, MotionName];
-  hold: Reaction;
+  hover: MotionName | MotionName[];
+  idle: [MotionName, MotionName] | MotionName[][];
+  hold: Reaction | Reaction[];
   encore?: Reaction;
   partner?: Partial<Record<MotionName, MotionName>>;
   menu: Activity[];
+  menuGroups?: MenuGroup[];
   /** From the pet's point of view. */
   win: [motion: MotionName, line: string];
   lose: [motion: MotionName, line: string];
 }
 
+export const hoverPool = (style: PlayStyle): MotionName[] => (Array.isArray(style.hover) ? style.hover : [style.hover]);
+export const idlePool = (style: PlayStyle): MotionName[][] => (Array.isArray(style.idle[0]) ? (style.idle as MotionName[][]) : [style.idle as [MotionName, MotionName]]);
+export const holdPool = (style: PlayStyle): Reaction[] => (Array.isArray(style.hold[0]) ? (style.hold as Reaction[]) : [style.hold as Reaction]);
+
+/** Picks one item avoiding the last few keys whenever the pool has alternatives. */
+export function pickFresh<T>(pool: readonly T[], recent: readonly string[], keyOf: (item: T) => string, rng = Math.random): T {
+  if (pool.length <= 1) return pool[0];
+  for (let keep = Math.min(recent.length, 3); keep >= 0; keep--) {
+    const blocked = new Set(recent.slice(-keep));
+    const fresh = keep === 0 ? pool : pool.filter((item) => !blocked.has(keyOf(item)));
+    if (fresh.length > 0) return fresh[Math.floor(rng() * fresh.length)];
+  }
+  return pool[0];
+}
+
+const SINGER_GROUPS: MenuGroup[] = [
+  { label: "卖萌", items: ["twintail", "cheekpoke", "deerhop", "ribbonshow", "paws"] },
+  { label: "舞台", items: ["idolstep", "mic", "groove", "cheerup", "highfive"] },
+  { label: "贴贴", items: ["blowkiss", "bigHeart", "tiptoe", "sitPlay", "strawberry"] }
+];
+
 const singer: PlayStyle = {
-  hover: "curious", idle: ["countin", "groove"],
-  hold: ["paws", "にゃ、にゃっ。いまの、ちゃんと{拍子|ひょうし}に{合|あ}ってた？", "喵、喵！刚才有踩准拍子吗？"],
+  hover: ["curious", "tiptoe", "cheekpoke", "peace"],
+  idle: [["twintail"], ["cheekpoke"], ["blowkiss"], ["deerhop"], ["countin", "groove"], ["ribbonshow"], ["tiptoe"], ["fawn"]],
+  hold: [
+    ["paws", "にゃ、にゃっ。いまの、ちゃんと{拍子|ひょうし}に{合|あ}ってた？", "喵、喵！刚才有踩准拍子吗？"],
+    ["deerhop", "こんどは、{小鹿|こじか}ステップ！ ふふっ、{可愛|かわい}い？", "这次是小鹿蹦跳步！嘿嘿，可爱吗？"],
+    ["twintail", "えへへ、ツインテール、ふわって{揺|ゆ}れるんだよ〜", "嘿嘿，双马尾会软乎乎地晃起来哦～"],
+    ["blowkiss", "ちゅっ！ ちゃんと{受|う}け{取|と}ってくれた？", "啾！你有好好接住这个飞吻吗？"],
+    ["bigHeart", "おおきなハート、きみに{届|とど}けっ！", "把大大的爱心，送给你！"]
+  ],
   encore: ["antlers", "こんどは、{鹿|しか}のポーズ！ ふふっ、{似|に}てる？", "这次是小鹿的姿势！嘿嘿，像不像？", "peace"],
-  menu: ["highfive", "strawberry", "groove", "mic", "fingerheart"],
+  menu: SINGER_GROUPS.flatMap((group) => group.items),
+  menuGroups: SINGER_GROUPS,
   win: ["peace", "嘿嘿，节拍抓得刚好！"], lose: ["pout", "再来一局，当作安可嘛。"]
 };
 

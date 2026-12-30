@@ -31,7 +31,7 @@ import { petLayout } from "./petLayout";
 import { dragWindow, getPetVisibleBounds, onPetBounds, onPetDropped, onWindowMove, setPetOpen, showMain, useDesktopPointer, type VisibleBounds, windowDropped } from "./petWindow";
 import { PetPlayMenu } from "./PetPlayMenu";
 import { gestureOf } from "../../components/duo/rig/gestures";
-import { styles, type Activity } from "./petPlay";
+import { holdPool, hoverPool, idlePool, pickFresh, styles, type Activity } from "./petPlay";
 import { usePetGestures, type PetGestures } from "./usePetGestures";
 
 /**
@@ -150,6 +150,7 @@ export function PetApp() {
   const [mochiMove, setMochiMove] = useState<MotionName | null>(null);
   const mochiTimer = useRef(0);
   const lastHover = useRef({ sheena: 0, mimi: 0 });
+  const recentMoves = useRef<string[]>([]);
   const encore = useRef(false);
   const [, setMotions] = useState(0);
   const [hearts, setHearts] = useState<Array<{ id: number; who: Who; x: number }>>([]);
@@ -363,6 +364,7 @@ export function PetApp() {
     closePlay();
     hush();
     setChosenFaces({});
+    recentMoves.current = [];
     encore.current = false;
     setMochiMove(null);
     return () => {
@@ -400,13 +402,25 @@ export function PetApp() {
     return () => window.clearTimeout(id);
   }, [choosingFaces, chosenFaces]);
 
+  const rememberMove = (move: string) => {
+    recentMoves.current = [...recentMoves.current.slice(-2), move];
+  };
+
   const holdPet = (by: Who) => {
     if (dragging.current || (talk && talk.kind !== "line")) return;
     hush();
     setDozing(false);
     const style = playStyle(by);
-    const [move, ja, zh, then] = encore.current && style.encore ? style.encore : style.hold;
-    encore.current = Boolean(style.encore && !encore.current);
+    const holds = holdPool(style);
+    const picked =
+      holds.length > 1
+        ? pickFresh(holds, recentMoves.current, (item) => item[0])
+        : encore.current && style.encore
+          ? style.encore
+          : holds[0];
+    if (holds.length === 1) encore.current = Boolean(style.encore && !encore.current);
+    const [move, ja, zh, then] = picked;
+    rememberMove(move);
     perform(by, move, then);
     setTalk({ kind: "line", line: { who: by, ja, zh } });
     setSpeaker(by);
@@ -420,7 +434,9 @@ export function PetApp() {
     if (!mochi && (!director.free || troupe.cast[by]?.name === "highfive")) return;
     if (timer?.startedAt || settings.petChatter === "quiet" || at < spoken.current.quietUntil) return;
     lastHover.current[by] = at;
-    perform(by, playStyle(by).hover);
+    const move = pickFresh(hoverPool(playStyle(by)), recentMoves.current, (item) => item);
+    rememberMove(move);
+    perform(by, move);
   };
 
   const touch = (by: Who) => {
@@ -573,8 +589,9 @@ export function PetApp() {
       }
       if (playful && Math.random() < 0.28) {
         const actor = actors[next++ % actors.length];
-        const [first, second] = styles[actor.art].idle;
-        perform(actor.who, first, second);
+        const seq = pickFresh(idlePool(styles[actor.art]), recentMoves.current, (item) => item[0]);
+        rememberMove(seq[0]);
+        perform(actor.who, seq[0], seq[1]);
         return;
       }
       void director.improvise(mood === "focused" ? "focus" : mood === "sleepy" ? "sleepy" : "any");
