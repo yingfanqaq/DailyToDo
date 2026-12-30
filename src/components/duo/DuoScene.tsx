@@ -4,7 +4,7 @@ import type { MascotMood } from "../../types";
 import { playSfx } from "../../utils/sfx";
 import type { Expression } from "./Face";
 import { Body } from "./Body";
-import { coupleName, girlOf, isModel, isSolo, isTheatrePair, placed, placesOf } from "./cast";
+import { coupleName, girlOf, isModel, isSolo, placed, placesOf } from "./cast";
 import { MOOD_FACES } from "./Girl";
 import { type Cue, type Line, type Moment, type Who, hoursOf, linesFor, pauseAfter } from "./lines";
 import { MARKS } from "./marks";
@@ -22,8 +22,6 @@ import { type Backdrop as SongBackdrop, songOf } from "./songs";
 const BASES: Record<MascotMood, MotionName> = { happy: "stand", focused: "study", thinking: "think", worried: "stand", sleepy: "drowse", celebrate: "hum" };
 /** Where they stand in the picture (300×240): the middle of each girl and of her face. */
 const PLACES: Record<Who, [x: number, y: number]> = { sheena: [84, 122], mimi: [213, 132] };
-/** The little theatre shows the whole body. Its touch zones still centre on the eyes. */
-const LITTLE = { x: { sheena: 83, mimi: 217 }, y: 122, feet: 233, scale: 0.156 };
 /** Units of the picture per pixel of the drawings. */
 const SCALE = 0.262;
 /** Someone on her own stands in the middle, and a little further away, so that her hands are in the picture. */
@@ -80,14 +78,12 @@ export function DuoScene({ mood, moment, outfit, trigger, onSay, onPat }: {
   const { couple } = moment;
   const model = isModel(couple);
   const solo = isSolo(couple);
-  const little = isTheatrePair(couple);
   const near = useMemo(() => framing(couple, solo), [couple, solo]);
   const views = useMemo(() => viewsOf(near), [near]);
   const director = useMemo(() => {
-    const apart = model ? ((near.at.mimi - near.at.sheena) / near.metre) * PER_METRE :
-      little ? (LITTLE.x.mimi - LITTLE.x.sheena) / LITTLE.scale : 490;
+    const apart = model ? ((near.at.mimi - near.at.sheena) / near.metre) * PER_METRE : 490;
     return new Director({ cast: castOf(couple), apart, close: apart });
-  }, [couple, little, model, near]);
+  }, [couple, model, near]);
   const { sheena, mimi } = director.stage.cast;
   const [, setMotions] = useState(0);
 
@@ -260,8 +256,7 @@ export function DuoScene({ mood, moment, outfit, trigger, onSay, onPat }: {
     hoursOf(hour) === "morning" ? ["#ffd9dc", "#fff1d6"] : hour >= 11 && hour < 17 ? ["#8cc4f3", "#e8f5fd"] : hour >= 17 && hour < 19 ? ["#ffc3b0", "#dcc3f0"] : ["#2b2a55", "#6a5a9e"];
   const night = hour >= 19 || hour < 5;
   /** The middle of her face, and how large she is. */
-  const placeOf = (who: Who) => (solo ? ALONE : little ? { x: LITTLE.x[who], y: LITTLE.y, scale: LITTLE.scale }
-    : { x: PLACES[who][0], y: PLACES[who][1], scale: SCALE });
+  const placeOf = (who: Who) => (solo ? ALONE : { x: PLACES[who][0], y: PLACES[who][1], scale: SCALE });
 
   return (
     <div ref={frame} className="duo-scene" role="group" aria-label={coupleName(couple)}>
@@ -281,7 +276,7 @@ export function DuoScene({ mood, moment, outfit, trigger, onSay, onPat }: {
           const { who } = actor;
           const place = placeOf(who);
           const [x, feet, scale] = model ? [near.at[who], 240 + near.floor * near.metre, near.metre / PER_METRE] :
-            [place.x, little ? LITTLE.feet : place.y + (GROUND - 430) * place.scale, place.scale];
+            [place.x, place.y + (GROUND - 430) * place.scale, place.scale];
           return (
             <div key={who} className="absolute h-0 w-0" style={{ left: (x / 300) * width, top: (feet / 300) * width }}>
               <Body actor={actor} couple={couple} outfit={outfit} expression={faces[who] ?? actor.face ?? MOOD_FACES[mood][who]} talking={speaker === who} scale={(scale / 300) * width} view={views[who]} />
@@ -304,7 +299,7 @@ export function DuoScene({ mood, moment, outfit, trigger, onSay, onPat }: {
               touch(who, { clientX: 0, clientY: 0 });
             }}
             transform={model ? `translate(${near.at[who]} ${240 - (near.eyes - near.floor) * near.metre}) scale(${solo ? 0.8 : 0.7} 1.1)` :
-              `translate(${placeOf(who).x} ${placeOf(who).y}) scale(${little ? 0.76 : 1} 1)`}
+              `translate(${placeOf(who).x} ${placeOf(who).y})`}
           >
             {/* what can be touched: head and body, not the drawing's empty corners */}
             <path d="M-84 -10 C-84 -110 84 -110 84 -10 C84 40 60 52 40 56 L52 130 H-52 L-40 56 C-60 52 -84 40 -84 -10 Z" fill="none" pointerEvents="all" />

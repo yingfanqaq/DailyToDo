@@ -21,6 +21,8 @@ type Extra = "ahoge" | Sided<"tail" | "bow">;
 export interface HeadRig {
   back?: Piece;
   front: Piece;
+  /** Painted jaw tip when it is off centre or the base continues into the neck. */
+  chin?: [x: number, y: number];
   meta?: {
     hasAntlers?: boolean;
     hasHat?: boolean;
@@ -65,7 +67,7 @@ export const MIDDLE = 512;
 /** The soles of the feet. */
 export const GROUND = 1476;
 export const NECK = 604;
-export const THEATRE = { head: 1.11, height: 0.70, width: 0.84, chin: 604 };
+export const THEATRE = { head: 1.02, height: 0.98, width: 0.98, chin: 604 };
 export const isTheatre = (art?: string) => art === "adachi" || art === "shimamura";
 const PETITE = { head: .96, height: .96, width: .96, chin: NECK };
 const NORMAL = { head: 1, height: 1, width: 1, chin: NECK };
@@ -164,7 +166,9 @@ const FIT: Record<string, [number, number, number, number, number, number]> = {
   koito:  [-2, 0.94, 0.93, -3, 0.96, 0.74],
   touko:  [-5, 0.96, 1.02, 2, 0.88, 0.72],
   yori:   [-4, 0.97, 1.03, 2, 0.85, 0.67],
-  himari: [-3, 0.94, 0.92, -5, 0.9, 0.9]
+  himari: [-3, 0.94, 0.92, -5, 0.9, 0.9],
+  hinako: [0, 1, 1, 0, 1, 0.72],
+  airi:   [0, 1, 1, 0, 1, 0.72]
 };
 const ORIGINAL: typeof FIT[string] = [0, 1, 1, 0, 1, 1];
 export const faceFit = (art: string) => FIT[art] ?? ORIGINAL;
@@ -232,7 +236,9 @@ export class Skin {
     for (const name of Object.keys(GRID) as PartName[]) {
       const piece = pieces[name];
       if (!piece) continue;
-      const [cols, rows] = GRID[name];
+      const [cols, minRows] = GRID[name];
+      // Keep at least two rows in the 56px jaw transition on tall portraits.
+      const rows = name === "base" ? Math.max(minRows, Math.ceil(piece[7] / 24)) : minRows;
       const cuts = name === "armL" || name === "armR" ? 2 : 0;
       const grid = { piece, cols, rows, first: points, count: (cols + 1) * (rows + 1), firstIndex: indices, indices: cols * (rows - cuts) * 6 };
       this.parts[name] = grid;
@@ -440,10 +446,12 @@ export class Skin {
     // --- head: moves as one piece, but its surface shifts like a ball that turns
     const top = up[STEPS];
     const [trunkNeckX, trunkNeckY] = trunk(MIDDLE, NECK);
+    const base = this.head.live?.base;
+    const headChinY = base ? base[5] + base[7] - 2 : chin;
+    const [chinX, chinY] = this.head.chin ?? [MIDDLE, headChinY];
     const sharedChin = this.outfit !== "uniform" ? SHARED_CHIN[this.who][this.outfit] : undefined;
     let neckSeat = this.head.meta?.chinSeat ?? 0;
     if (sharedChin !== undefined) {
-      const headChinY = this.head.live ? this.head.live.base[5] + this.head.live.base[7] - 2 : chin;
       const currentChinY = NECK + (headChinY - chin) * this.headScale / bodyScale;
       neckSeat = clamp(sharedChin - currentChinY, -8, 26);
     }
@@ -452,10 +460,13 @@ export class Skin {
     const neckY = trunkNeckY + p.headY + p.headNod * 6 - breath * 2 + (NECK - chin) * this.headScale / bodyScale + neckSeat;
     const headCos = Math.cos(headR);
     const headSin = Math.sin(headR);
+    // Roll around the painted jaw tip. Its height above the neck varies with
+    // the crop, and rotating that gap would slide the chin across the collar.
+    const pivotY = (chinY - NECK) * this.headScale;
     const onHead = (x: number, y: number): [number, number] => {
-      const dx = (x - MIDDLE) * this.headScale;
-      const dy = (y - NECK) * this.headScale;
-      return [neckX + (dx * headCos - dy * headSin) / bodyWidth, neckY + (dx * headSin + dy * headCos) / bodyScale];
+      const dx = (x - chinX) * this.headScale;
+      const dy = (y - chinY) * this.headScale;
+      return [neckX + (dx * headCos - dy * headSin) / bodyWidth, neckY + (pivotY + dx * headSin + dy * headCos) / bodyScale];
     };
     const TURN = 50;
     const NOD = 34;
@@ -493,8 +504,8 @@ export class Skin {
     const onFront = (x: number, y: number, wobble = 1): [number, number] => {
       const d = dome(x, y);
       const u = x - MIDDLE;
-      const chinDamp = 1 - 0.85 * smooth((y - 500) / 100);
-      let nx = x + p.headTurn * TURN * d * chinDamp - u * 0.05 * Math.abs(p.headTurn);
+      const chinDamp = 1 - 0.82 * smooth((y - 538) / 66);
+      let nx = x + p.headTurn * (0.82 * TURN) * d * chinDamp - u * 0.05 * Math.abs(p.headTurn);
       const pivot = theatre ? smooth((y - 490) / (NECK - 490)) : 0;
       let ny = y + p.headNod * NOD * d * (1 - pivot * 0.72);
       // Hair beside the cheeks is loose, the face itself is not; locks in front of the shoulders hang from the chin.
@@ -528,21 +539,39 @@ export class Skin {
     }
     if (this.head.live) this.putLive(p, loose, put, onHead, dome);
 
-    const faceDome = dome(MIDDLE, 440);
     this.faceTurn = p.headTurn;
-    const [fx, fy] = place(...onHead(MIDDLE + p.headTurn * TURN * faceDome, 440 + p.headNod * NOD * faceDome));
     const faceR = headR + p.lean * RAD;
-    const narrow = (1 - 0.09 * Math.abs(p.headTurn)) * wide * this.headScale;
-    const short = (1 - 0.05 * Math.abs(p.headNod)) * tall * this.headScale / bodyScale;
     const [fc, fs] = [Math.cos(faceR), Math.sin(faceR)];
-    this.face = [
-      fc * narrow,
-      fs * narrow,
-      -fs * short,
-      fc * short,
-      fx - fc * narrow * MIDDLE + fs * short * 440,
-      fy - fs * narrow * MIDDLE - fc * short * 440
-    ];
+    if (this.head.live && !this.baseOnly) {
+      // Tears uses the lower left lid and its mirror in SVG space. Fit those
+      // two anchors to the actual lower rims, including asymmetric sockets.
+      const { ballL } = this.head.live;
+      const [spacing, , height] = faceFit(this.art);
+      const half = MIDDLE - ballL[4] - ballL[6] / 2 + spacing;
+      const y = ballL[5] + ballL[7] * (1 + height) / 2;
+      const rim = (g: Grid) => {
+        const start = g.first + g.rows * (g.cols + 1);
+        const i = 4 * (start + Math.floor(g.cols / 2)), j = 4 * (start + Math.ceil(g.cols / 2));
+        return [(this.points[i] + this.points[j]) / 2, (this.points[i + 1] + this.points[j + 1]) / 2];
+      };
+      const [lx, ly] = rim(this.parts.ballL!), [rx, ry] = rim(this.parts.ballR!);
+      const a = (rx - lx) / (2 * half), b = (ry - ly) / (2 * half);
+      const short = (1 - 0.05 * Math.abs(p.headNod)) * tall * this.headScale / bodyScale;
+      this.face = [a, b, -fs * short, fc * short,
+        (lx + rx) / 2 - a * MIDDLE + fs * short * y,
+        (ly + ry) / 2 - b * MIDDLE - fc * short * y];
+    } else {
+      // Fit the SVG's vertical axis through the same two points as the face
+      // on the front mesh. The mouth turns less than the eyes on the dome.
+      const eyeY = 440, lipY = 535;
+      const [fx, fy] = place(...onFront(MIDDLE, eyeY));
+      const [mx, my] = place(...onFront(MIDDLE, lipY));
+      const c = (mx - fx) / (lipY - eyeY), d = (my - fy) / (lipY - eyeY);
+      const narrow = (1 - 0.09 * Math.abs(p.headTurn)) * wide * this.headScale;
+      this.face = [fc * narrow, fs * narrow, c, d,
+        fx - fc * narrow * MIDDLE - c * eyeY,
+        fy - fs * narrow * MIDDLE - d * eyeY];
+    }
     const [hx, hy] = place(...onHead(MIDDLE, 380));
     this.spots.head = { x: hx, y: hy };
 
@@ -684,14 +713,18 @@ export class Skin {
   /** The layers of a face taken apart. What is further to the front goes further when she turns her head. */
   private putLive(p: Pose, loose: Loose, put: (g: Grid, bend: (x: number, y: number) => [number, number]) => void, onHead: (x: number, y: number) => [number, number], dome: (x: number, y: number) => number) {
     const { parts, live, roam } = this;
+    const chinBot = this.head.chin?.[1] ?? (parts.base ? parts.base.piece[5] + parts.base.piece[7] : NECK);
+    const chinStart = chinBot - 56;
     const lay = (slot: Slot, depth: number, bend: (x: number, y: number) => [number, number] = (x, y) => [x, y], xDepth = depth) => {
       const g = parts[slot];
       if (!g) return;
       put(g, (x0, y0) => {
         const [x, y] = bend(x0, y0);
         const dm = dome(x, y);
-        // Anchor horizontal turn near the chin/jaw so the head pivots cleanly over the neck.
-        const chinAnchor = slot === "base" ? 1 - 0.90 * smooth((y - 500) / 96) : 1;
+        // Anchor horizontal turn near the lower chin tip so the head pivots cleanly over the neck
+        // while keeping nose, cheeks, eyes, and mouth locked together in tight 2.5D coherence.
+        const chinT = smooth((y - chinStart) / 56);
+        const chinAnchor = slot === "base" ? 1 - 0.90 * chinT : slot === "mouth" ? 1 - 0.28 * chinT : 1;
         // The far side gets narrower.
         const u = x - MIDDLE;
         return onHead(
@@ -700,10 +733,10 @@ export class Skin {
         );
       });
     };
-    lay("base", 0.74, undefined, 0.48);
+    lay("base", 0.74, undefined, 0.66);
     if (this.baseOnly) return;
-    lay("blush", 0.95);
-    lay("flush", 0.95);
+    lay("blush", 0.95, undefined, 0.72);
+    lay("flush", 0.95, undefined, 0.72);
     const [spacing, width, height, lift, , gaze] = faceFit(this.art);
     roam[0] = live.iris.x * (ROAM[0] * gaze + 6 * live.reading);
     roam[1] = live.iris.y * (ROAM[1] * gaze + 18 * live.reading);
@@ -715,9 +748,9 @@ export class Skin {
         x + spacing * out + (x - ex - ew / 2) * (width - 1),
         y + (y - ey - eh / 2) * (height - 1) + (ey + eh - y) * .30 * live.reading
       ];
-      lay(`ball${side}`, 0.98, eye);
-      lay(`iris${side}`, 0.98, (x, y) => eye(x + roam[0], y + roam[1]));
-      lay(`lid${side}`, 0.98, eye);
+      lay(`ball${side}`, 0.98, eye, 0.78);
+      lay(`iris${side}`, 0.98, (x, y) => eye(x + roam[0], y + roam[1]), 0.78);
+      lay(`lid${side}`, 0.98, eye, 0.78);
       const { y: up, tilt, arch } = live.brows;
       const [, , , , bx, by, bw, bh] = (parts[`brow${side}`] as Grid).piece;
       const [cx, cy] = [bx + bw / 2, by + bh / 2];
@@ -727,7 +760,7 @@ export class Skin {
         const dx = x - cx;
         const dy = y - cy - arch * (1 - u * u) + arch * 0.4;
         return [cx + out * spacing + dx * width * Math.cos(r) - dy * Math.sin(r), cy - up - lift + dx * Math.sin(r) + dy * Math.cos(r)];
-      });
+      }, 0.80);
       // The tail hangs from its ribbon, whatever the head does.
       const tail = parts[`tail${side}`];
       if (tail) {
@@ -772,7 +805,7 @@ export class Skin {
     lay("mouth", 1, (x, y) => [
       cx + (x - cx) * scale * (0.85 + 0.15 * live.part),
       top + scale * ((y - mouth[5]) * live.part + mouth[7] * (1 - live.part) * 0.2)
-    ]);
+    ], 0.72);
     if (!parts.ahoge) return;
     const [, , , , ax, ay, aw, ah] = parts.ahoge.piece;
     const root = [ax + aw * 0.42, ay + ah];

@@ -22,6 +22,7 @@ in vec2 joint;
 uniform sampler2D art;
 uniform float alpha;
 uniform vec4 clip;
+uniform vec4 eyeBounds;
 uniform int panel;
 uniform vec4 seam;
 uniform vec2 fold;
@@ -58,7 +59,11 @@ void main() {
       color *= (1. - smoothstep(edge-.014,edge+.014,x)) * (1. - smoothstep(end-.04,end+.04,y));
     }
   } else if (panel == 0 && clip.x > 0.) {
-    color *= texture(art, uv * clip.xy + clip.zw).a;
+    // A moving iris can reach past the eye white and into another atlas tile.
+    vec2 eye = uv * clip.xy + clip.zw;
+    vec2 bounded = clamp(eye, eyeBounds.xy, eyeBounds.zw);
+    float mask = texture(art, bounded).a;
+    color *= all(equal(eye, bounded)) ? mask : 0.;
   }
   if (panel == 1 || panel == 5) {
     // Two capped segments share one outline. Each pass still covers only
@@ -136,6 +141,7 @@ export class Painter {
   private buffers: Array<WebGLBuffer | null> = [];
   private alpha: WebGLUniformLocation | null = null;
   private clip: WebGLUniformLocation | null = null;
+  private eyeBounds: WebGLUniformLocation | null = null;
   private panel: WebGLUniformLocation | null = null;
   private seam: WebGLUniformLocation | null = null;
   private fold: WebGLUniformLocation | null = null;
@@ -181,6 +187,7 @@ export class Painter {
     gl.uniform4fv(gl.getUniformLocation(program, "frame"), this.frame);
     this.alpha = gl.getUniformLocation(program, "alpha");
     this.clip = gl.getUniformLocation(program, "clip");
+    this.eyeBounds = gl.getUniformLocation(program, "eyeBounds");
     this.panel = gl.getUniformLocation(program, "panel");
     this.seam = gl.getUniformLocation(program, "seam");
     this.fold = gl.getUniformLocation(program, "fold");
@@ -244,6 +251,10 @@ export class Painter {
       else if (panel === "collar") mode = this.pinafore ? 4 : 2;
       else if (name === "torso" && this.pinafore) mode = 3;
       gl.uniform1i(this.panel, mode);
+      if (name === "irisL" || name === "irisR") {
+        const [u, v, u2, v2] = skin.parts[name === "irisL" ? "ballL" : "ballR"]!.piece;
+        gl.uniform4f(this.eyeBounds, u, v, u2, v2);
+      }
       if (mode === 1 || mode === 5) {
         const [u, v, u2, v2, x, y, w, h] = part.piece;
         const [centre, radius, , bare, cut = 0] = skin.seam;

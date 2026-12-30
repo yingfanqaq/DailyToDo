@@ -9,13 +9,13 @@ import { EYES } from "../EyeRig";
 import type { Who } from "../lines";
 import { Actor } from "./actor";
 import { mannerOf, selfOf } from "./manners";
-import { LiveFace } from "./live";
+import { type Lips, LiveFace, liveLook } from "./live";
 import { MOTIONS, type MotionName, motionOf } from "./motions";
 import { curve, REST } from "./pose";
 import { dress, lookOf, PROPS } from "./rigs";
 import { OWN } from "./signature";
 import { SINGER } from "./singer";
-import { GROUND, MIDDLE, type Skin } from "./skin";
+import { type Grid, GROUND, MIDDLE, NECK, type Piece, type Skin, STILL } from "./skin";
 import { Director } from "./stage";
 import { mouthAt } from "./puppetMotion.mjs";
 
@@ -542,6 +542,131 @@ describe("Section 5.2 regression gates", () => {
     ["mahoro2d", "mimi"],
     ...DRAWN.flatMap((couple) => GIRLS.map((who) => [couple, who] as [string, Who]))
   ];
+  const mouths: Lips[] = ["smile", "beam", "chirp", "laugh", "roar", "tiny", "flat", "oh", "dot", "pout", "wavy", "timid", "la", "ah"];
+  const cx = (p: Piece) => p[4] + p[6] / 2;
+  const cy = (p: Piece) => p[5] + p[7] / 2;
+
+  // Normalised coordinates within each base crop, measured from the nose ink
+  // and the bottom of the jaw. Some crops also contain a neck or loose hair.
+  const landmarks: Record<string, [noseU: number, noseV: number, chinU: number, chinV: number]> = {
+    sheena:   [.51149, .75594, .51533, .97913],
+    mimi:     [.50539, .82721, .50633, .99632],
+    mei:      [.50943, .79932, .51224, .99401],
+    yuzu:     [.45910, .73208, .45483, .94795],
+    haruka:   [.51977, .77119, .52320, .99529],
+    yu:       [.50169, .68541, .50611, .99544],
+    koito:    [.50791, .79019, .50676, .99577],
+    touko:    [.50570, .75790, .50730, .96256],
+    mai:      [.50000, .63462, .50303, .99260],
+    renako:   [.49836, .66138, .49993, .99568],
+    yori:     [.50629, .78055, .50324, .99570],
+    himari:   [.51166, .77652, .50947, .97141],
+    airi:     [.49871, .77767, .49951, .99531],
+    hinako:   [.49741, .76471, .50000, .99706],
+    kano:     [.49819, .62704, .50163, .99147],
+    mahoro:   [.49819, .62704, .50086, .99147],
+    mahoro2d: [.50664, .81821, .50629, .99595]
+  };
+  // Interpolate on the same two triangles as the renderer, including odd-sized grids.
+  const meshX = (skin: Skin, g: Grid, u = .5, v = .5, roll = 0) => {
+    const x = u * g.cols, y = v * g.rows;
+    const i = Math.min(Math.floor(x), g.cols - 1), j = Math.min(Math.floor(y), g.rows - 1);
+    const a = x - i, b = y - j;
+    const at = (col: number, row: number) => {
+      const k = 4 * (g.first + (j + row) * (g.cols + 1) + i + col);
+      return skin.points[k] * Math.cos(roll) + skin.points[k + 1] * Math.sin(roll);
+    };
+    return a + b <= 1
+      ? (1 - a - b) * at(0, 0) + a * at(1, 0) + b * at(0, 1)
+      : (a + b - 1) * at(1, 1) + (1 - a) * at(0, 1) + (1 - b) * at(1, 0);
+  };
+
+  it("keeps both eyes and all 14 mouths registered to each of the 17 painted faces", () => {
+    const checked = new Set<string>();
+    for (const [couple, who] of ALL_ROLES) {
+      const { skin } = dress(couple, who, "uniform");
+      const { live } = skin.head;
+      if (!live) continue;
+      const { art } = skin;
+      checked.add(art);
+      expect(Math.abs(live.irisL[5] - live.irisR[5]), art).toBeLessThanOrEqual(3);
+      expect(Math.abs(live.irisL[6] - live.irisR[6]), art).toBeLessThanOrEqual(4);
+      const centers = mouths.map((name) => cx(live[name]));
+      expect(Math.max(...centers) - Math.min(...centers), art).toBeLessThanOrEqual(5);
+      for (const side of ["L", "R"] as const) {
+        const shift = cy(live[`wow${side}`]) - cy(live[`ball${side}`]);
+        expect(Math.abs(shift), `${art} wow${side}`).toBeLessThanOrEqual(9);
+      }
+    }
+    expect(checked.size).toBe(17);
+  });
+
+  it.each([-1, 1] as const)("keeps each painted face aligned at full turn and resting partner gaze %i", (to) => {
+    const pose = { ...REST, headTurn: .56 * to };
+    for (const [couple, who] of ALL_ROLES) {
+      const { skin } = dress(couple, who, "uniform");
+      if (!skin.head.live) continue;
+      const { art, parts } = skin;
+      const [nu, nv, cu, cv] = landmarks[art];
+      const face = new LiveFace(art);
+      face.step(0, "smile", { x: to, y: .06 }, false, 0, 1);
+      skin.live = face;
+      skin.solve(pose, STILL);
+      const [, , , , x, y, w, h] = skin.body.torso;
+      const check = (roll: number) => {
+        // Measure the chin in stage space. Undo head tilt for the nose-to-mouth axis.
+        const neck = meshX(skin, parts.torso!, (MIDDLE - x) / w, (NECK - y) / h);
+        const chin = meshX(skin, parts.base!, cu, cv);
+        const nose = meshX(skin, parts.base!, nu, nv, roll);
+        const center = (g: Grid) => meshX(skin, g, .5, .5, roll);
+        const eyes = (center(parts.ballL!) + center(parts.ballR!)) / 2;
+        expect(Math.abs(chin - neck), `${art} chin`).toBeLessThanOrEqual(2.5);
+        expect(Math.abs(eyes - nose), `${art} eyes`).toBeLessThanOrEqual(4.5);
+        expect(Math.abs(center(parts.mouth!) - nose), `${art} ${face.lips}`).toBeLessThanOrEqual(3);
+      };
+      for (const name of mouths) {
+        face.lips = name;
+        skin.solve(pose, STILL);
+        check(0);
+      }
+      const actor = new Actor(who, to, art);
+      actor.look = { x: .85 * to, y: .06 };
+      face.step(0, "smile", actor.look, false, 0, 1);
+      run(actor, skin, 1, undefined, 1 / 20);
+      check(Math.atan2(-skin.face[2], skin.face[3]));
+    }
+  });
+
+  it.each([-1, 1] as const)("tracks the theatre face from brows to lips at partner gaze %i", (to) => {
+    for (const who of GIRLS) {
+      const { skin } = dress("adashima", who, "uniform");
+      const front = skin.parts.front!;
+      const [, , , , x, y, w, h] = front.piece;
+      const check = () => {
+        const [a, , c, , tx] = skin.face;
+        for (const at of [366, 440, 450, 535, 552]) {
+          const svg = a * MIDDLE + c * at + tx;
+          const mesh = meshX(skin, front, (MIDDLE - x) / w, (at - y) / h);
+          expect(Math.abs(svg - mesh), `${skin.art} y=${at}`).toBeLessThanOrEqual(at === 440 || at === 535 ? 2.5 : 4.5);
+        }
+      };
+      skin.solve({ ...REST, headTurn: .56 * to }, STILL);
+      check();
+      const actor = new Actor(who, to, skin.art);
+      actor.look = { x: .42 * to, y: .06 };
+      run(actor, skin, 1, check, 1 / 20);
+    }
+  });
+
+  it("keeps the character's surprise mouth when the jaw track opens", () => {
+    for (const art of Object.keys(landmarks)) {
+      const face = new LiveFace(art);
+      face.step(0, "surprise", { x: 0, y: 0 }, false, 0, 1, mouthAt("stand", 1, "surprise", 1));
+      expect(face.lips, art).toBe(liveLook(art, "surprise").lips);
+    }
+    expect(liveLook("touko", "surprise").lips).toBe("ah");
+  });
+
   const GATE_MOTIONS: MotionName[] = [
     "stand", "walk", "skip", "sit", "sleep", "read", "hug", "cheer", "curious", "wave",
     "shy", "hide", "fold", "cocoa", "tease", "act", "blossom", "antlers", "guitar", "reach", "matcha"
